@@ -68,3 +68,8 @@ RecordMap, pushes inverse ops onto its undo stack and emits `EditorEffect::Commi
 
 Until the real editor exists, the app may render a placeholder; the app must compile against this API, so the
 editor agent creates the stub signatures FIRST (within its first steps) so the app agent can integrate.
+
+## Host hooks (added in wave 2, wired in app/src/main.rs)
+
+- `App::on_ime(|s, ev, tx| AppState::editor_lens(s).on_ime(ev, tx))` — IME goes to the active editor.
+- In `AppSpec::poll`: `tab.editor.poll(tx, AppState::editor_lens)` — drives drag-selection autoscroll.

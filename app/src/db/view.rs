@@ -4,7 +4,7 @@
 use super::{Cell, ColumnKind};
 use crate::state::AppState;
 use crate::tabs::Location;
-use notion_ui::{EditorMetrics, Pal, TextStyles as T, widgets};
+use notion_ui::{EditorMetrics, Pal, TextStyles as T, icons, widgets};
 use rune::{Color, El, col, row, text};
 
 /// The whole database view for one collection_view block.
@@ -90,7 +90,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 }
             }
         })
-        .child(text("+").font(T::CHROME_MEDIUM).color(pal.text_muted))
+        .child(icons::ic(&icons::PLUS, 14.0, pal.text_muted))
         .child(text("New").font(T::CHROME_MEDIUM).color(pal.text));
 
     let hint = non_table.then(|| {
@@ -119,12 +119,10 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
             let sort_block = block_id.to_owned();
             let property = column.id.clone();
             let sort = state.sort.clone().filter(|sort| sort.property == column.id);
-            let label = match (&sort, column.kind) {
-                (Some(sort), _) if sort.descending => format!("{} ▼", column.name),
-                (Some(_), _) => format!("{} ▲", column.name),
-                (None, ColumnKind::Title) => column.name.clone(),
-                (None, _) => column.name.clone(),
-            };
+            let label = column.name.clone();
+            let direction = sort.as_ref().map(|sort| {
+                if sort.descending { &icons::ARROW_DOWN } else { &icons::ARROW_UP }
+            });
             row()
                 .key(format!("db-col-{}", column.id))
                 .w(column.width)
@@ -150,6 +148,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                         .color(if sort.is_some() { pal.text } else { pal.text_muted })
                         .truncate(),
                 )
+                .children(direction.map(|icon| icons::ic(icon, 12.0, pal.text_muted)))
         })
         .collect();
 
@@ -266,9 +265,11 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
 fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal) -> El {
     let value = super::cell(&s.records, row_id, column);
     let body = match (&value, column.kind) {
-        (Cell::Checkbox(checked), _) => text(if *checked { "☑" } else { "☐" })
-            .font(T::CHROME)
-            .color(if *checked { pal.accent } else { pal.text_faint }),
+        (Cell::Checkbox(checked), _) => icons::ic(
+            if *checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
+            16.0,
+            if *checked { pal.accent } else { pal.text_faint },
+        ),
         (Cell::Pills(pills), _) => row().gap(4.0).children(
             pills
                 .iter()
@@ -301,6 +302,7 @@ fn empty_state(pal: &'static Pal) -> El {
         .py(40.0)
         .center()
         .gap(8.0)
+        .child(icons::ic(&icons::DATABASE, 24.0, pal.text_faint))
         .child(text("No rows yet").font(T::CHROME_LARGE).color(pal.text_muted))
         .child(text("Use New to add the first entry").font(T::CHROME_SMALL).color(pal.text_faint))
 }

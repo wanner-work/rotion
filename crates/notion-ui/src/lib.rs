@@ -1,4 +1,5 @@
 //! Theme, typography, page geometry and controls for Notion Rune.
+pub mod icons;
 mod palette;
 pub mod style;
 pub mod widgets;

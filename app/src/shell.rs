@@ -6,8 +6,8 @@ use crate::quick_find::{FindHit, QuickFind};
 use crate::state::{AppState, Phase};
 use crate::tabs::Location;
 use crate::{page_host, session, sidebar};
-use notion_ui::{Pal, TextStyles as T, widgets};
-use rune::{Color, Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use notion_ui::{Pal, TextStyles as T, icons, widgets};
+use rune::{Color, Cx, El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 
 /// The titlebar's height (macOS traffic lights sit inside it).
 pub const TITLEBAR_H: f32 = 44.0;
@@ -110,6 +110,7 @@ fn titlebar(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 s.quick_find.open(false);
                 tx.instant();
             })
+            .child(icons::ic(&icons::SEARCH, 14.0, pal.text_faint))
             .child(text("Search").font(T::CHROME).color(pal.text_faint))
             .child(widgets::kbd(pal, "⌘P")),
     );
@@ -167,7 +168,7 @@ fn titlebar(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                                     s.persist_tabs();
                                     tx.instant();
                                 })
-                                .child(text("✕").font(T::CHROME_SMALL).color(pal.text_faint)),
+                                .child(icons::ic(&icons::X, 12.0, pal.text_faint)),
                         )
                 },
             ),
@@ -192,7 +193,7 @@ fn titlebar(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 s.persist_tabs();
                 tx.instant();
             })
-            .child(text("+").font(T::CHROME_MEDIUM).color(pal.text_muted)),
+            .child(icons::ic(&icons::PLUS, 15.0, pal.text_muted)),
     );
     bar
 }
@@ -333,8 +334,8 @@ fn quick_find_dialog(s: &AppState, pal: &'static Pal) -> El {
         .key("quick-find-input")
         .label("Search pages")
         .single_line()
-        .w(560.0)
-        .px(14.0)
+        .grow(1.0)
+        .px(0.0)
         .py(12.0)
         .color(pal.text)
         .placeholder("Search pages…", pal.text_faint)
@@ -365,24 +366,32 @@ fn quick_find_dialog(s: &AppState, pal: &'static Pal) -> El {
         .px(12.0)
         .gap(12.0)
         .center_y()
-        .child(widgets::kbd(pal, "↑↓"))
+        .child(kbd_keys(pal, &[&icons::ARROW_UP, &icons::ARROW_DOWN]))
         .child(text("navigate").font(T::CHROME_SMALL).color(pal.text_faint))
-        .child(widgets::kbd(pal, "↵"))
+        .child(kbd_keys(pal, &[&icons::CORNER_DOWN_LEFT]))
         .child(
             text(if s.quick_find.new_tab { "open in new tab" } else { "open" })
                 .font(T::CHROME_SMALL)
                 .color(pal.text_faint),
         )
-        .child(widgets::kbd(pal, "⌘↵"))
+        .child(kbd_keys(pal, &[&icons::COMMAND, &icons::CORNER_DOWN_LEFT]))
         .child(text("new tab").font(T::CHROME_SMALL).color(pal.text_faint));
 
+    let search_row = row()
+        .w_full()
+        .h(46.0)
+        .px(14.0)
+        .gap(10.0)
+        .center_y()
+        .child(icons::ic(&icons::SEARCH, 17.0, pal.text_faint))
+        .child(field);
     col()
         .key("quick-find")
         .radius(10.0)
         .fill(pal.surface)
         .border(1.0, pal.border)
         .shadow(8.0, 28.0, pal.shadow)
-        .child(field)
+        .child(search_row)
         .child(
             col()
                 .key("qf-list")
@@ -416,11 +425,10 @@ fn find_row(s: &AppState, hit: &FindHit, selected: bool, pal: &'static Pal) -> E
             s.open_location(Location::Page(page_id.clone()), new_tab, tx);
             s.quick_find.close();
         })
-        .child(
-            text(hit.icon.clone().unwrap_or_else(|| "📄".to_owned()))
-                .font(T::CHROME)
-                .color(pal.text_muted),
-        )
+        .child(match &hit.icon {
+            Some(icon) => text(icon.clone()).font(T::CHROME).color(pal.text_muted),
+            None => icons::ic(&icons::FILE_TEXT, 16.0, pal.text_muted),
+        })
         .child(
             hit_title(hit, selected, pal)
                 .font(T::CHROME)
@@ -510,6 +518,18 @@ fn undo_ops(action: &crate::toasts::ToastAction) -> Vec<notion_model::Operation>
     }
 }
 
+/// A keycap holding small stroke icons (arrows, Return, Command).
+fn kbd_keys(pal: &'static Pal, keys: &[&'static Icon]) -> El {
+    row()
+        .px(4.0)
+        .h(18.0)
+        .gap(2.0)
+        .center()
+        .radius(4.0)
+        .border(1.0, pal.border)
+        .children(keys.iter().map(|key| icons::ic(key, 12.0, pal.text_muted)))
+}
+
 fn toast_stack(s: &AppState, pal: &'static Pal) -> El {
     let mut stack = col()
         .key("toast-stack")
@@ -537,7 +557,22 @@ fn toast_stack(s: &AppState, pal: &'static Pal) -> El {
                 })
                 .child(text(label.clone()).font(T::CHROME_SMALL).color(pal.accent))
         });
-        stack = stack.child(widgets::toast(pal, &toast.message, action));
+        let close = widgets::icon_button(
+            pal,
+            "Dismiss",
+            icons::ic(&icons::X, 12.0, pal.text_faint),
+            move |s: &mut AppState, tx| {
+                s.toasts.dismiss(id);
+                tx.instant();
+            },
+        )
+        .size(20.0, 20.0);
+        let controls = row()
+            .gap(2.0)
+            .center_y()
+            .children(action)
+            .child(close);
+        stack = stack.child(widgets::toast(pal, &toast.message, Some(controls)));
     }
     stack
 }

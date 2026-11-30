@@ -6,6 +6,7 @@ use crate::state::{AppEvent, AppState, Phase, StartupData};
 use notion_api::keychain;
 use notion_api::session::Session;
 use notion_store::{Store, StoreHandle};
+use notion_ui::icons;
 use rune::{Color, Cx, El, Tx, col, row, text};
 use std::sync::Arc;
 
@@ -317,6 +318,8 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 tx.instant();
             }
         })
+        .gap(8.0)
+        .child(icons::ic(&icons::LOG_IN, 16.0, Color::WHITE))
         .child(text(button_label).font(notion_ui::TextStyles::CHROME_LARGE).color(Color::WHITE));
     let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
         .on_edit(|s: &mut AppState| &mut s.onboarding.token);
@@ -346,7 +349,9 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .px(10.0)
                 .py(6.0)
                 .radius(6.0)
-                .fill(p.danger.alpha(0.10))
+                .border(1.0, p.danger.alpha(0.22))
+                .gap(7.0)
+                .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
                 .child(text(message).font(notion_ui::TextStyles::CHROME).color(p.danger))
         });
 

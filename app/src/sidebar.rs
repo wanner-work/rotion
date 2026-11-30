@@ -5,7 +5,7 @@
 use crate::sidebar_tree::{self, SectionKind, SidebarRow};
 use crate::state::{AppState, RowMenu};
 use crate::tabs::Location;
-use notion_ui::{Pal, TextStyles as T, widgets};
+use notion_ui::{Pal, TextStyles as T, icons, widgets};
 use rune::{Color, Cx, El, col, row, text};
 
 /// Height of the section header rows.
@@ -96,11 +96,10 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
                 .radius(6.0)
                 .fill(pal.surface)
                 .border(1.0, pal.border)
-                .child(
-                    text(icon.as_deref().unwrap_or("⌘"))
-                        .font(T::CHROME)
-                        .color(pal.text),
-                ),
+                .child(match icon {
+                    Some(icon) => text(icon).font(T::CHROME).color(pal.text),
+                    None => icons::ic(&icons::HOUSE, 14.0, pal.text_muted),
+                }),
         )
         .child(
             text(name)
@@ -109,7 +108,7 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
                 .truncate()
                 .grow(1.0),
         )
-        .child(text("⌄").font(T::CHROME_SMALL).color(pal.text_faint))
+        .child(icons::ic(&icons::CHEVRON_DOWN, 14.0, pal.text_faint))
 }
 
 fn section_header(_s: &AppState, pal: &'static Pal, kind: SectionKind, empty: bool) -> El {
@@ -142,7 +141,7 @@ fn section_header(_s: &AppState, pal: &'static Pal, kind: SectionKind, empty: bo
                         s.open_location(Location::Page(id), false, tx);
                     }
                 })
-                .child(text("+").font(T::CHROME_MEDIUM).color(pal.text_muted)),
+                .child(icons::ic(&icons::PLUS, 14.0, pal.text_muted)),
         );
     }
     header
@@ -160,9 +159,10 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
     let expandable = item.is_team || item.has_children || !item.children_known;
     let expanded = s.sidebar.is_expanded(&item.page_id);
 
-    let icon = text(item.icon.clone().unwrap_or_else(|| "📄".to_owned()))
-        .font(T::CHROME)
-        .color(pal.text_muted);
+    let icon = match &item.icon {
+        Some(icon) => text(icon.clone()).font(T::CHROME).color(pal.text_muted),
+        None => icons::ic(&icons::FILE_TEXT, 16.0, pal.text_muted),
+    };
 
     let chevron = expandable.then(|| {
         widgets::disclosure(pal, expanded, move |s: &mut AppState, tx| {
@@ -177,7 +177,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
         row()
             .gap(2.0)
             .child(
-                widgets::icon_button(pal, "New subpage", text("+").font(T::CHROME_SMALL).color(pal.text_muted), move |s: &mut AppState, tx| {
+                widgets::icon_button(pal, "New subpage", icons::ic(&icons::PLUS, 13.0, pal.text_muted), move |s: &mut AppState, tx| {
                     if let Some(new_id) = s.create_subpage(&plus_id, tx) {
                         s.open_location(Location::Page(new_id), false, tx);
                     }
@@ -185,7 +185,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
                 .size(18.0, 22.0),
             )
             .child(
-                widgets::icon_button(pal, "More", text("⋯").font(T::CHROME_SMALL).color(pal.text_muted), move |s: &mut AppState, tx| {
+                widgets::icon_button(pal, "More", icons::ic(&icons::MORE_HORIZONTAL, 14.0, pal.text_muted), move |s: &mut AppState, tx| {
                     s.row_menu = Some(RowMenu { page_id: menu_id.clone(), row_key: menu_key.clone() });
                     s.workspace_menu = false;
                     tx.instant();
@@ -237,6 +237,7 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
     if s.wq.is_read_only() {
         footer = footer.child(banner(
             pal,
+            &icons::LOCK,
             "Read-only: the Notion API changed. Edits are disabled.",
             pal.danger,
         ));
@@ -247,9 +248,15 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
         } else {
             format!("Offline — {} changes pending", s.wq.pending)
         };
-        footer = footer.child(banner(pal, &label, pal.text_muted));
+        let icon = if s.wq.needs_login() { &icons::LOCK } else { &icons::WIFI_OFF };
+        footer = footer.child(banner(pal, icon, &label, pal.text_muted));
     } else if s.wq.pending > 0 {
-        footer = footer.child(banner(pal, &format!("{} changes pending", s.wq.pending), pal.text_muted));
+        footer = footer.child(banner(
+            pal,
+            &icons::CLOUD_OFF,
+            &format!("{} changes pending", s.wq.pending),
+            pal.text_muted,
+        ));
     }
     if s.session_expiring() {
         footer = footer.child(
@@ -263,6 +270,7 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                 .center_y()
                 .radius(6.0)
                 .fill(pal.hover)
+                .child(icons::ic(&icons::LOCK, 13.0, pal.text_muted))
                 .child(
                     text("Session expires soon")
                         .font(T::CHROME_SMALL)
@@ -284,15 +292,18 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
     footer
 }
 
-fn banner(pal: &'static Pal, label: &str, color: Color) -> El {
+fn banner(pal: &'static Pal, icon: &'static rune::Icon, label: &str, color: Color) -> El {
     row()
         .w_full()
         .h_fit()
         .px(8.0)
         .py(6.0)
+        .gap(6.0)
+        .items_start()
         .radius(6.0)
         .fill(pal.hover)
-        .child(text(label).font(T::CHROME_SMALL).color(color).wrap())
+        .child(icons::ic(icon, 13.0, color))
+        .child(text(label).font(T::CHROME_SMALL).color(color).wrap().grow(1.0))
 }
 
 /// The workspace menu contents (anchored at the root view).
@@ -316,11 +327,10 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
                 .on_press_tx(move |s: &mut AppState, tx| {
                     crate::flows::switch_space(s, &space_id, tx);
                 })
-                .child(
-                    text(space.icon.clone().unwrap_or_else(|| "⌘".to_owned()))
-                        .font(T::CHROME)
-                        .color(pal.text_muted),
-                )
+                .child(match &space.icon {
+                    Some(icon) => text(icon.clone()).font(T::CHROME).color(pal.text_muted),
+                    None => icons::ic(&icons::HOUSE, 14.0, pal.text_muted),
+                })
                 .child(
                     text(space.name.clone())
                         .font(T::CHROME)
@@ -328,7 +338,7 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
                         .truncate()
                         .grow(1.0),
                 )
-                .children(active.then(|| text("✓").font(T::CHROME_SMALL).color(pal.accent))),
+                .children(active.then(|| icons::ic(&icons::CHECK, 14.0, pal.accent))),
         );
     }
     menu
@@ -347,12 +357,14 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
                 .w(220.0)
                 .h(32.0)
                 .px(8.0)
+                .gap(8.0)
                 .center_y()
                 .radius(5.0)
                 .hover_fill(pal.hover)
                 .on_press_tx(|s: &mut AppState, tx| {
                     s.logout(tx);
                 })
+                .child(icons::ic(&icons::LOG_OUT, 14.0, pal.danger))
                 .child(
                     text("Log out")
                         .font(T::CHROME)
@@ -375,12 +387,14 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
                 .w(200.0)
                 .h(32.0)
                 .px(8.0)
+                .gap(8.0)
                 .center_y()
                 .radius(5.0)
                 .hover_fill(pal.hover)
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.open_location(Location::Page(new_tab_id.clone()), true, tx);
                 })
+                .child(icons::ic(&icons::ARROW_UP_RIGHT, 14.0, pal.text_muted))
                 .child(
                     text("Open in new tab")
                         .font(T::CHROME)
@@ -395,12 +409,14 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
                 .w(200.0)
                 .h(32.0)
                 .px(8.0)
+                .gap(8.0)
                 .center_y()
                 .radius(5.0)
                 .hover_fill(pal.hover)
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.archive_page(&page_id, tx);
                 })
+                .child(icons::ic(&icons::ARCHIVE, 14.0, pal.danger))
                 .child(
                     text("Archive")
                         .font(T::CHROME)

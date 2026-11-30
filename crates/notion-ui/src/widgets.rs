@@ -1,5 +1,5 @@
 //! Stateless chrome. The host owns focus, menus and their selection; no widget performs I/O.
-use crate::{Pal, TextStyles as T};
+use crate::{Pal, TextStyles as T, icons};
 use rune::{Color, Cursor, El, Key, TextEdit, Tx, col, row, text, text_input};
 use std::rc::Rc;
 
@@ -149,15 +149,10 @@ pub fn disclosure<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let label = if expanded { "Collapse" } else { "Expand" };
-    let arrow = if expanded { "▾" } else { "▸" };
-    icon_button(
-        p,
-        label,
-        text(arrow).font(T::CHROME_SMALL).color(p.text_muted),
-        toggle,
-    )
-    .size(18.0, 22.0)
-    .expanded(expanded)
+    let arrow = if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
+    icon_button(p, label, icons::ic(arrow, 14.0, p.text_muted), toggle)
+        .size(18.0, 22.0)
+        .expanded(expanded)
 }
 
 pub fn sidebar_row<S: 'static>(

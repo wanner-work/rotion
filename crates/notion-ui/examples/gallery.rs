@@ -1,24 +1,13 @@
 //! Run with --snap gallery.png --theme light (or dark).
-use notion_ui::{Pal, TextStyles as T, widgets::*};
+use notion_ui::{Pal, TextStyles as T, icons, widgets::*};
 use rune::{App, AppSpec, Cx, El, Icon, TextEdit, Tx, col, el, icon, row, text};
 
-static PAGE: Icon = Icon {
-    name: "gallery-page",
-    view: 16.0,
-    body: r#"<path d="M4 1.75h5l3.25 3.5v8.5H4z M9 2v3.5h3 M6 8.25h4 M6 10.5h3" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"/>"#,
-};
-static SEARCH: Icon = Icon {
-    name: "gallery-search",
-    view: 16.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5" stroke-linecap="round"/></g>"#,
-};
-
 const PAGES: [&str; 3] = ["Field notes", "Reading list", "Project index"];
-const BLOCKS: [(&str, &str, &str); 4] = [
-    ("Text", "Aa", "/text"),
-    ("Heading 1", "H₁", "/h1"),
-    ("To-do list", "☑", "/todo"),
-    ("Quote", "❝", "/quote"),
+const BLOCKS: [(&str, &Icon, &str); 4] = [
+    ("Text", &icons::TYPE, "/text"),
+    ("Heading 1", &icons::HEADING_1, "/h1"),
+    ("To-do list", &icons::SQUARE_CHECK, "/todo"),
+    ("Quote", &icons::QUOTE, "/quote"),
 ];
 struct Gallery {
     page: usize,
@@ -102,7 +91,7 @@ fn sidebar(s: &Gallery, p: &Pal) -> El {
         .radius(6.0)
         .hover_fill(p.hover)
         .on_press_tx(Gallery::show_menu)
-        .child(icon(&SEARCH, 15.0).color(p.text_muted))
+        .child(icons::ic(&icons::SEARCH, 15.0, p.text_muted))
         .child(
             text("Block library")
                 .font(T::CHROME)
@@ -126,14 +115,14 @@ fn sidebar(s: &Gallery, p: &Pal) -> El {
         let action = icon_button(
             p,
             "Insert block",
-            text("+").font(T::CHROME).color(p.text_muted),
+            icons::ic(&icons::PLUS, 14.0, p.text_muted),
             Gallery::show_menu,
         );
         let item = SidebarRow {
             title,
             depth: usize::from(i == 1),
             selected: i == s.page,
-            icon: icon(&PAGE, 15.0).color(p.text_muted),
+            icon: icons::ic(&icons::FILE_TEXT, 16.0, p.text_muted),
             chevron: (i == 0)
                 .then(|| disclosure(p, s.expanded, |s: &mut Gallery, _| s.expanded = !s.expanded)),
             actions: Some(action),
@@ -169,7 +158,7 @@ fn insert_menu(s: &Gallery, p: &Pal) -> El {
                         .radius(4.0)
                         .border(1.0, p.border)
                         .center()
-                        .child(text(glyph).font(T::CHROME_MEDIUM).color(p.text_muted)),
+                        .child(icon(glyph, 15.0).color(p.text_muted)),
                 ),
             }
         })
@@ -197,6 +186,40 @@ fn insert_menu(s: &Gallery, p: &Pal) -> El {
                 .child(label(p, "Basic blocks").pl(3.0)),
         )
         .child(menu_list(p, items, s.active, Gallery::action))
+}
+
+/// A labelled grid of every icon in the vended Lucide set.
+fn icon_grid(p: &Pal) -> El {
+    let caption = rune::TextStyle::new(9.0, 440.0).family(rune::tok::Family::Named("Inter"));
+    let mut grid = col().gap(10.0);
+    for chunk in icons::ALL.chunks(8) {
+        let mut line = row().gap(2.0);
+        for (name, static_icon) in chunk {
+            line = line.child(
+                col()
+                    .key(format!("icon-{name}"))
+                    .size(64.0, 42.0)
+                    .center()
+                    .gap(3.0)
+                    .radius(5.0)
+                    .hover_fill(p.hover)
+                    .help(*name)
+                    .child(icon(*static_icon, 18.0).color(p.text_muted))
+                    .child(
+                        text(name.to_lowercase().replace('_', "-"))
+                            .font(caption)
+                            .color(p.text_faint)
+                            .truncate(),
+                    ),
+            );
+        }
+        grid = grid.child(line);
+    }
+    col()
+        .pt(16.0)
+        .gap(8.0)
+        .child(label(p, "ICONS · LUCIDE 1.84 · STROKE 1.75"))
+        .child(grid)
 }
 
 fn page(s: &Gallery, p: &Pal) -> El {
@@ -227,7 +250,7 @@ fn page(s: &Gallery, p: &Pal) -> El {
     let add = icon_button(
         p,
         "Insert block",
-        text("+").font(T::CHROME_LARGE).color(p.text_muted),
+        icons::ic(&icons::PLUS, 16.0, p.text_muted),
         Gallery::show_menu,
     )
     .key("add-block")
@@ -249,11 +272,12 @@ fn page(s: &Gallery, p: &Pal) -> El {
             row()
                 .gap(8.0)
                 .center_y()
-                .child(icon(&PAGE, 15.0).color(p.text_muted))
+                .child(icons::ic(&icons::FILE_TEXT, 15.0, p.text_muted))
                 .child(label(p, "Studio notebook   /   Private")),
         )
         .child(text(PAGES[s.page]).font(T::TITLE).color(p.text))
         .child(text(description).font(T::BODY).color(p.text_muted).wrap())
+        .child(icon_grid(p))
         .child(
             row()
                 .mt(13.0)
@@ -293,7 +317,7 @@ fn page(s: &Gallery, p: &Pal) -> El {
         let dismiss = icon_button(
             p,
             "Dismiss",
-            text("×").font(T::CHROME).color(p.text_muted),
+            icons::ic(&icons::X, 14.0, p.text_muted),
             |s: &mut Gallery, _| s.notice = None,
         );
         main = main.child(row().justify_end().pr(18.0).pb(15.0).child(toast(

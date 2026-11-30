@@ -7,8 +7,8 @@
 
 use crate::state::AppState;
 use crate::tabs::Location;
-use notion_ui::{EditorMetrics, Pal, TextStyles};
-use rune::{Color, Cx, El, Span, col, rich, row, text};
+use notion_ui::{EditorMetrics, Pal, TextStyles, icons};
+use rune::{Color, Cx, El, Span, col, el, rich, row, text};
 
 /// Use the real notion-editor page view. The editor crate is being built in
 /// parallel; its stub renders an empty column, so until it lands the
@@ -236,7 +236,7 @@ fn block_view(s: &AppState, block: &FlatBlock, pal: &'static Pal) -> El {
                 "sub_sub_header" => text_row(value, TextStyles::H3, pal, "Heading 3")
                     .pt(EditorMetrics::H3_MARGIN_TOP)
                     .pb(2.0),
-                "bulleted_list" => marker_row("•", false, value, pal),
+                "bulleted_list" => marker_row(bullet_marker(pal), value, pal),
                 "numbered_list" => {
                     let label = match number {
                         Some(1) => "1.".to_owned(),
@@ -245,13 +245,29 @@ fn block_view(s: &AppState, block: &FlatBlock, pal: &'static Pal) -> El {
                         Some(n) => format!("{n}."),
                         None => "1.".to_owned(),
                     };
-                    marker_row(&label, false, value, pal)
+                    marker_row(number_marker(&label, pal), value, pal)
                 }
                 "to_do" => {
                     let checked = value["properties"]["checked"][0][0].as_str() == Some("Yes");
-                    marker_row(if checked { "☑" } else { "☐" }, checked, value, pal)
+                    marker_row(
+                        marker_box(icons::ic(
+                            if checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
+                            16.0,
+                            if checked { pal.text_faint } else { pal.text_muted },
+                        )),
+                        value,
+                        pal,
+                    )
                 }
-                "toggle" => marker_row(if open { "▾" } else { "▸" }, false, value, pal),
+                "toggle" => marker_row(
+                    marker_box(icons::ic(
+                        if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT },
+                        14.0,
+                        pal.text_muted,
+                    )),
+                    value,
+                    pal,
+                ),
                 "quote" => col()
                     .w_full()
                     .pl(EditorMetrics::QUOTE_PADDING_LEFT)
@@ -341,20 +357,32 @@ fn text_row(value: &serde_json::Value, style: rune::TextStyle, pal: &'static Pal
     rich(content, spans).font(style).color(pal.text).wrap()
 }
 
+/// A fixed marker cell, as wide as the list marker column.
+fn marker_box(child: El) -> El {
+    row()
+        .w(EditorMetrics::MARKER_WIDTH - 6.0)
+        .h(24.0)
+        .center()
+        .child(child)
+}
+
+/// A bullet: Notion's small filled disc, drawn rather than typed.
+fn bullet_marker(pal: &'static Pal) -> El {
+    marker_box(el().size(5.0, 5.0).radius(2.5).fill(pal.text_muted))
+}
+
+fn number_marker(label: &str, pal: &'static Pal) -> El {
+    marker_box(text(label).font(TextStyles::BODY).color(pal.text_muted))
+}
+
 /// A list row with its marker column.
-fn marker_row(marker: &str, strike: bool, value: &serde_json::Value, pal: &'static Pal) -> El {
+fn marker_row(marker: El, value: &serde_json::Value, pal: &'static Pal) -> El {
     let body = text_row(value, TextStyles::BODY, pal, "");
-    let muted = if strike { pal.text_faint } else { pal.text_muted };
     row()
         .w_full()
         .gap(4.0)
         .items_start()
-        .child(
-            text(marker)
-                .font(TextStyles::BODY)
-                .color(muted)
-                .w(EditorMetrics::MARKER_WIDTH - 6.0),
-        )
+        .child(marker)
         .child(body.grow(1.0))
 }
 
@@ -362,7 +390,7 @@ fn marker_row(marker: &str, strike: bool, value: &serde_json::Value, pal: &'stat
 fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El {
     let title = plain(value);
     let title = if title.is_empty() { "Untitled".to_owned() } else { title };
-    let icon = value["format"]["page_icon"].as_str().unwrap_or("📄");
+    let icon = value["format"]["page_icon"].as_str().map(str::to_owned);
     let owned = id.to_owned();
     row()
         .w_full()
@@ -375,7 +403,10 @@ fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El 
         .on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(owned.clone()), false, tx);
         })
-        .child(text(icon).font(TextStyles::BODY).color(pal.text))
+        .child(match icon {
+            Some(icon) => text(icon).font(TextStyles::BODY).color(pal.text),
+            None => icons::ic(&icons::FILE_TEXT, 16.0, pal.text_muted),
+        })
         .child(
             text(title)
                 .font(TextStyles::BODY)
@@ -409,7 +440,7 @@ fn db_card(s: &AppState, value: &serde_json::Value, pal: &'static Pal, id: &str)
         .on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Db(owned.clone()), false, tx);
         })
-        .child(text("▦").font(TextStyles::BODY).color(pal.text_muted))
+        .child(icons::ic(&icons::DATABASE, 16.0, pal.text_muted))
         .child(
             text(name)
                 .font(TextStyles::CHROME_MEDIUM)

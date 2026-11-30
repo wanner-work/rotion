@@ -48,6 +48,12 @@ that measures and paints rich text using the very same layout allocation.
   take an optional action element. Press callbacks get `&mut S, &mut Tx`; they
   may dispatch work through the app’s own worker channels.
 
+## Icons
+
+Chrome icons come from the vendored Lucide set: `notion_ui::icons::ic(&icons::NAME, size, color)`.
+Use them instead of Unicode glyphs; see [ICONS.md](ICONS.md) for the full
+catalog, sizes and the glyph → icon mapping for the editor.
+
 ## Gallery
 
 From the workspace root:
