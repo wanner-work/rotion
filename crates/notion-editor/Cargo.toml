@@ -5,3 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rune.workspace = true
+rune-edit.workspace = true
+notion-model.workspace = true
+notion-ui.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

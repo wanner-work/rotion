@@ -1,14 +1,201 @@
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, text};
+//! Notion Rune: the app entry point. State, poll and keyboard routing
+//! live here; the shell's views are in shell.rs.
 
-#[derive(Default)]
-struct State;
+//! The scene fixture is one deep json! literal.
+#![recursion_limit = "256"]
 
-fn view(_: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    col().w_full().h_full().center().fill(t.bg).child(text("Notion Rune").font(type_::TITLE).color(t.text))
+mod db;
+mod flows;
+mod fuzzy;
+mod page_host;
+mod quick_find;
+mod scene;
+mod session;
+mod shell;
+mod sidebar;
+mod sidebar_tree;
+mod state;
+mod tabs;
+mod toasts;
+mod writes;
+
+mod sync;
+
+use rune::{App, AppSpec, KeyEvent, Titlebar, Tx, Waker};
+use state::{AppEvent, AppState};
+
+/// The app spec: fast first frame (no I/O in init), workers start in
+/// on_ready, scenes for headless verification.
+fn spec() -> AppSpec<AppState> {
+    AppSpec {
+        scenes: scene::scenes(),
+        fonts: notion_ui::style::CHROME_FONTS,
+        families: ("Inter", "ui-monospace"),
+        min_size: Some((720.0, 480.0)),
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        ..AppSpec::new("Notion Rune", (1280.0, 800.0), AppState::new, shell::root_view)
+    }
 }
 
 fn main() {
-    rune::run(AppSpec::new("Notion Rune", (1200.0, 800.0), State::default, view));
+    let app = App::new(spec())
+        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(16.0, 15.0))
+        .standard_menus()
+        .menu_item(
+            rune::MenuItem::new("Quick Find", menu_quick_find)
+                .id("quick-find")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+p"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("New Tab", menu_new_tab)
+                .id("new-tab")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+t"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Close Tab", menu_close_tab)
+                .id("close-tab")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+w"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("New Subpage", menu_new_subpage)
+                .id("new-subpage")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+n"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Back", menu_back)
+                .id("nav-back")
+                .menu("Navigate")
+                .key_equivalent(shortcut("cmd+bracketleft"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Forward", menu_forward)
+                .id("nav-forward")
+                .menu("Navigate")
+                .key_equivalent(shortcut("cmd+bracketright"))
+                .keys_first(),
+        )
+        .on_focus(|s: &mut AppState, focused: bool, tx: &mut Tx| {
+            if focused {
+                s.focus_refresh(tx);
+            }
+        })
+        .on_modifiers(|s: &mut AppState, mods: rune::Mods, _| {
+            s.cmd_held = mods.cmd;
+        })
+        .on_close(|s: &mut AppState, _| {
+            s.tabs.save_active_scroll();
+            s.persist_tabs();
+        });
+
+    // The first frame is up: start the slow work (keychain, store) now,
+    // never before.
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        handle.update(|s: &mut AppState, tx: &mut Tx| {
+            s.start_from_keychain(tx);
+            tx.instant();
+        });
+    })
+    .run();
 }
+
+fn shortcut(s: &str) -> rune::Shortcut {
+    s.parse().expect("valid shortcut")
+}
+
+/// Attaches the waker and the worker event channel.
+fn setup(s: &mut AppState, waker: Waker) {
+    let (tx, rx) = crossbeam_channel::unbounded::<AppEvent>();
+    s.events_tx = Some(tx);
+    s.events = Some(rx);
+    s.quick_find.remote.set_waker(waker.clone());
+    s.waker = Some(waker);
+}
+
+/// The tick: drain workers, apply results, advance timers. Returns true
+/// only when visible state changed.
+fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    changed |= s.drain_events(tx);
+    changed |= s.drain_pump(tx);
+    changed |= s.drain_worker(tx);
+    changed |= s.drain_quick_find(tx);
+    changed |= s.drain_editor_effects(tx);
+    changed |= s.refresh_flattened();
+    changed |= s.advance_timers(now, tx);
+    changed
+}
+
+/// Global shortcuts (headless and when nothing else has focus); the menu
+/// items with keys_first route here too.
+fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.phase != state::Phase::Ready {
+        return false;
+    }
+    if event.is_command('p') {
+        menu_quick_find(s, tx);
+        true
+    } else if event.is_command('t') {
+        menu_new_tab(s, tx);
+        true
+    } else if event.is_command('w') {
+        menu_close_tab(s, tx);
+        true
+    } else if event.is_command('n') {
+        menu_new_subpage(s, tx);
+        true
+    } else if event.is_command('[') {
+        menu_back(s, tx);
+        true
+    } else if event.is_command(']') {
+        menu_forward(s, tx);
+        true
+    } else {
+        false
+    }
+}
+
+fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
+    s.row_menu = None;
+    s.workspace_menu = false;
+    s.quick_find.open(false);
+    tx.instant();
+}
+
+fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
+    s.tabs.new_tab();
+    s.quick_find.open(true);
+    s.persist_tabs();
+    tx.instant();
+}
+
+fn menu_close_tab(s: &mut AppState, tx: &mut Tx) {
+    s.tabs.close(s.tabs.active);
+    s.open_current_page(tx);
+    s.persist_tabs();
+    tx.instant();
+}
+
+fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
+    s.new_subpage(tx);
+}
+
+fn menu_back(s: &mut AppState, tx: &mut Tx) {
+    s.go_history(false, tx);
+}
+
+fn menu_forward(s: &mut AppState, tx: &mut Tx) {
+    s.go_history(true, tx);
+}
+

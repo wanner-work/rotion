@@ -1,0 +1,402 @@
+//! Session flow: onboarding screen, the native login window, the paste-a-
+//! token fallback, and the startup worker that turns a session into a ready
+//! app (store open, cached records, tabs, spaces).
+
+use crate::state::{AppEvent, AppState, Phase, StartupData};
+use notion_api::keychain;
+use notion_api::session::Session;
+use notion_store::{Store, StoreHandle};
+use rune::{Color, Cx, El, Tx, col, row, text};
+use std::sync::Arc;
+
+/// The onboarding screen's fields and state.
+#[derive(Default)]
+pub struct OnboardingState {
+    pub token: rune::TextEdit,
+    pub user_id: rune::TextEdit,
+    pub error: Option<String>,
+    /// A login window or the startup worker is in flight.
+    pub busy: bool,
+}
+
+impl AppState {
+    // ------------------------------------------------------------------
+    // Entry points from the onboarding screen.
+    // ------------------------------------------------------------------
+
+    /// "Log in with Notion": opens the native WKWebView login window on the
+    /// main thread (where handlers run). Its completion fires on the main
+    /// thread too and only sends into the event channel, so the UI thread
+    /// never blocks.
+    pub fn start_login(&mut self) {
+        self.onboarding.busy = true;
+        self.onboarding.error = None;
+        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else { return };
+        notion_api::auth::login::open_login_window(Box::new(move |result| {
+            let _ = tx.send(AppEvent::LoginDone(result));
+            waker();
+        }));
+    }
+
+    /// The paste-a-token fallback: token_v2 + user id, then the same flow.
+    pub fn start_with_pasted_token(&mut self, tx: &mut Tx) {
+        let token = self.onboarding.token.text.trim().to_owned();
+        let user_id = self.onboarding.user_id.text.trim().to_owned();
+        if token.is_empty() || user_id.is_empty() {
+            self.onboarding.error = Some("Both token_v2 and user id are required".to_owned());
+            tx.instant();
+            return;
+        }
+        self.onboarding.busy = true;
+        self.onboarding.error = None;
+        self.begin_with_session(Session::new(token, user_id), tx);
+    }
+
+    /// App start (on_ready): read the keychain on a worker; a session
+    /// continues the normal startup, none shows onboarding.
+    pub fn start_from_keychain(&mut self, _tx: &mut Tx) {
+        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else { return };
+        std::thread::Builder::new()
+            .name("notion-keychain".into())
+            .spawn(move || {
+                let event = match keychain::load_session() {
+                    Ok(Some(session)) => AppEvent::LoginDone(Ok(session)),
+                    Ok(None) => AppEvent::NoSession,
+                    Err(err) => AppEvent::StartupFailed(format!("Keychain error: {err}")),
+                };
+                let _ = tx.send(event);
+                waker();
+            })
+            .expect("keychain thread");
+    }
+
+    /// A session exists (fresh login, pasted token): save it on a worker,
+    /// load the cached world, then switch to Ready.
+    pub fn begin_with_session(&mut self, session: Session, tx: &mut Tx) {
+        self.session = Some(session.clone());
+        self.phase = Phase::Launching;
+        self.onboarding_note = None;
+        tx.instant();
+        spawn_startup(session, self.events_tx.clone(), self.waker.clone());
+    }
+
+    // ------------------------------------------------------------------
+    // Logout (workspace menu): wipe store + keychain, back to onboarding.
+    // ------------------------------------------------------------------
+
+    pub fn logout(&mut self, tx: &mut Tx) {
+        self.phase = Phase::Onboarding;
+        self.session = None;
+        self.onboarding_note = None;
+        self.onboarding.busy = false;
+        self.tabs = crate::tabs::Tabs::default();
+        self.spaces.clear();
+        self.active_space = None;
+        self.sidebar = crate::sidebar_tree::Sidebar::default();
+        self.db.clear();
+        self.wq.step(crate::sync::WqEvent::Logout);
+        self.sync.disconnect();
+        // Wipe keychain + store off the UI thread.
+        if let Some(store) = self.store.take() {
+            std::thread::Builder::new()
+                .name("notion-logout".into())
+                .spawn(move || {
+                    let _ = keychain::delete_session();
+                    let _ = store.wipe_all();
+                })
+                .ok();
+        }
+        tx.instant();
+    }
+
+    // ------------------------------------------------------------------
+    // Startup worker result.
+    // ------------------------------------------------------------------
+
+    /// The startup worker finished: wire the engine and switch to Ready.
+    pub fn finish_startup(&mut self, data: StartupData, tx: &mut Tx) {
+        self.session = Some(data.session.clone());
+        self.store = Some(data.store);
+        self.phase = Phase::Ready;
+        self.client_id = Some(notion_model::ClientId::new());
+
+        // Records from cache.
+        for record in &data.records {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.value_json) else { continue };
+            self.records.merge_response(&serde_json::json!({
+                record.table_name.clone(): {
+                    record.id.clone(): { "value": { "value": value }, "version": record.version }
+                }
+            }));
+        }
+        // Toggles.
+        for entry in data.toggles {
+            if entry.open {
+                self.toggles_open.insert(entry.block_id);
+            }
+        }
+        // Tabs.
+        if let Some(json) = data.tabs_json
+            && let Ok(snapshot) = serde_json::from_str::<crate::tabs::TabsSnapshot>(&json)
+        {
+            self.tabs = crate::tabs::Tabs::restore(snapshot);
+        }
+        if self.tabs.tabs.is_empty() {
+            self.tabs.new_tab();
+        }
+
+        // Client + worker pool + write pump.
+        let client = Arc::new(notion_api::Client::new(data.session, data.version));
+        let store = self.store.as_ref().map(|store| store.handle().clone()).expect("store open");
+        let waker = self.waker.clone().expect("waker attached in setup");
+        self.sync.connect(client, store, waker);
+        if data.pending > 0 {
+            self.wq.pending = data.pending;
+            // The queue from a previous run goes out right away; failure
+            // handling (offline/retry) takes over if it cannot leave.
+            if !self.wq.needs_login() {
+                self.wq.state = crate::sync::WqState::Offline {
+                    attempt: rune::machine::Attempt(0),
+                    due: 0.0,
+                    step: 0,
+                };
+            }
+            if let Some(pump) = self.sync.pump() {
+                pump.resend_pending();
+            }
+        }
+        // A re-login (session expired, kept queue) puts the machine back
+        // online and resends whatever waited.
+        if self.wq.needs_login() {
+            let _ = self.wq.step(crate::sync::WqEvent::LoginRestored);
+            if let Some(pump) = self.sync.pump() {
+                pump.resend_pending();
+            }
+        }
+        // Stale-while-revalidate: show the cache, refresh from the server.
+        self.sync.submit_spaces_initial();
+        crate::session::refresh_client_version(self.store.as_ref().map(|s| s.handle().clone()).expect("store"));
+        self.open_current_page(tx);
+        tx.instant();
+    }
+
+    /// Spaces are in the record map after getSpacesInitial; rebuild the
+    /// workspace list and keep the active one valid.
+    pub fn refresh_spaces(&mut self) {
+        let user_id = self.user_id().unwrap_or_default().to_owned();
+        let mut spaces = Vec::new();
+        // user_root.space_view_pointers lists every workspace's view.
+        if let Some(root) = self.records.get("user_root", &user_id) {
+            for pointer in root.value["space_view_pointers"].as_array().into_iter().flatten() {
+                let Some(view_id) = pointer["id"].as_str() else { continue };
+                let space_id = pointer["spaceId"].as_str().map(str::to_owned).or_else(|| {
+                    self.records
+                        .get("space_view", view_id)
+                        .and_then(|view| view.space_id().map(str::to_owned))
+                });
+                let Some(space_id) = space_id else { continue };
+                let space = self.records.space(&space_id);
+                spaces.push(crate::state::SpaceInfo {
+                    name: space
+                        .and_then(|s| s.name())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("Workspace")
+                        .to_owned(),
+                    icon: space.and_then(|s| s.icon()).map(str::to_owned),
+                    id: space_id,
+                    space_view_id: Some(view_id.to_owned()),
+                });
+            }
+        }
+        if spaces.is_empty() {
+            // No user_root (unusual): fall back to every space_view record.
+            let views: Vec<(String, String)> = self
+                .records
+                .table("space_view")
+                .filter_map(|(id, record)| record.space_id().map(|space| (id.to_owned(), space.to_owned())))
+                .collect();
+            for (view_id, space_id) in views {
+                if spaces.iter().any(|s| s.id == space_id) {
+                    continue;
+                }
+                let space = self.records.space(&space_id);
+                spaces.push(crate::state::SpaceInfo {
+                    name: space
+                        .and_then(|s| s.name())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("Workspace")
+                        .to_owned(),
+                    icon: space.and_then(|s| s.icon()).map(str::to_owned),
+                    id: space_id,
+                    space_view_id: Some(view_id),
+                });
+            }
+        }
+        self.spaces = spaces;
+        if self.active_space.is_none() || !self.spaces.iter().any(|s| Some(&s.id) == self.active_space.as_ref()) {
+            self.active_space = self.spaces.first().map(|s| s.id.clone());
+        }
+        if let Some(client) = self.sync.client.clone() {
+            client.set_space_id(self.active_space.clone());
+        }
+    }
+}
+
+/// The startup worker: everything blocking (keychain, store, records, kv)
+/// off the UI thread, one message back through the event channel.
+fn spawn_startup(session: Session, events: Option<crossbeam_channel::Sender<AppEvent>>, waker: Option<rune::Waker>) {
+    let (Some(tx), Some(waker)) = (events, waker) else { return };
+    std::thread::Builder::new()
+        .name("notion-startup".into())
+        .spawn(move || {
+            // Persist the session (fresh logins and re-login after expiry).
+            let _ = keychain::save_session(&session);
+            let store = notion_store::user_dir(&session.user_id)
+                .as_deref()
+                .and_then(|dir| Store::open(dir).ok());
+            let Some(store) = store else {
+                let _ = tx.send(AppEvent::StartupFailed("Could not open local storage".into()));
+                waker();
+                return;
+            };
+            let handle = store.handle().clone();
+            let records = handle.load_all_records().unwrap_or_default();
+            let tabs_json = handle.kv_get("tabs").ok().flatten();
+            let toggles = handle.toggle_all().unwrap_or_default();
+            let pending = handle.pending_queue().map(|rows| rows.len()).unwrap_or(0);
+            let cached_version = handle.kv_get("client_version").ok().flatten();
+            // Start from the cached version or the pinned fallback; the real
+            // one is refreshed in the background once the app is ready.
+            let version = cached_version.unwrap_or_else(|| notion_api::FALLBACK_CLIENT_VERSION.to_owned());
+            let _ = tx.send(AppEvent::StartupLoaded(Box::new(StartupData {
+                session,
+                version,
+                store,
+                records,
+                tabs_json,
+                toggles,
+                pending,
+            })));
+            waker();
+        })
+        .expect("startup thread");
+}
+
+/// Refreshes the client version off the UI thread and caches it.
+pub fn refresh_client_version(store: StoreHandle) {
+    std::thread::Builder::new()
+        .name("notion-version".into())
+        .spawn(move || {
+            let version = notion_api::fetch_version::fetch_client_version();
+            store.kv_set("client_version", &serde_json::to_string(&version).unwrap_or_default());
+        })
+        .ok();
+}
+
+// ----------------------------------------------------------------------
+// Onboarding views.
+// ----------------------------------------------------------------------
+
+/// The onboarding screen: logo, primary login button, token fallback.
+pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    let p = notion_ui::Pal::from_cx(cx);
+    let busy = s.onboarding.busy;
+    let button_label = if busy { "Opening login…" } else { "Log in with Notion" };
+    let login = row()
+        .h(38.0)
+        .px(18.0)
+        .center()
+        .radius(8.0)
+        .fill(p.accent)
+        .hover(p.accent.mix(Color::WHITE, 0.12))
+        .role("button")
+        .label("Log in with Notion")
+        .on_press_tx(move |s: &mut AppState, tx| {
+            if !s.onboarding.busy {
+                s.start_login();
+                tx.instant();
+            }
+        })
+        .child(text(button_label).font(notion_ui::TextStyles::CHROME_LARGE).color(Color::WHITE));
+    let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
+        .on_edit(|s: &mut AppState| &mut s.onboarding.token);
+    let user = notion_ui::widgets::input(p, &s.onboarding.user_id, "notion_user_id cookie")
+        .on_edit(|s: &mut AppState| &mut s.onboarding.user_id);
+    let paste = row()
+        .h(38.0)
+        .px(18.0)
+        .center()
+        .radius(8.0)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .role("button")
+        .label("Continue with token")
+        .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
+        .child(text("Continue with token").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text));
+
+    let error = s
+        .onboarding
+        .error
+        .clone()
+        .or_else(|| s.onboarding_note.clone())
+        .map(|message| {
+            row()
+                .w_fit()
+                .h_fit()
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(p.danger.alpha(0.10))
+                .child(text(message).font(notion_ui::TextStyles::CHROME).color(p.danger))
+        });
+
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .fill(p.bg)
+        .child(
+            col()
+                .w(360.0)
+                .gap(14.0)
+                .child(
+                    col()
+                        .gap(8.0)
+                        .center()
+                        .child(
+                            row()
+                                .size(34.0, 34.0)
+                                .center()
+                                .fill(p.accent)
+                                .radius(10.0)
+                                .child(text("N").font(notion_ui::TextStyles::CHROME_LARGE).color(Color::WHITE)),
+                        )
+                        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text)),
+                )
+                .child(login)
+                .child(
+                    col()
+                        .gap(8.0)
+                        .child(
+                            text("SSO or Google blocked? Paste cookies from a signed-in browser:")
+                                .font(notion_ui::TextStyles::CHROME_SMALL)
+                                .color(p.text_muted),
+                        )
+                        .child(token)
+                        .child(user)
+                        .child(paste),
+                )
+                .children(error),
+        )
+}
+
+/// A tiny splash for the launch phase.
+pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
+    let p = notion_ui::Pal::from_cx(cx);
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .fill(p.bg)
+        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text_faint))
+}

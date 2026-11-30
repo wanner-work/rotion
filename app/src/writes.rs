@@ -1,0 +1,175 @@
+//! The write path (spec 3.4/3.5): ops the editor (or an app action) already
+//! applied locally become durable first (the store's queue, via the pump
+//! thread), then batch to the server. Acks clear rows; failures resync the
+//! touched records, and the machine in sync/write_queue.rs drives offline
+//! retries, the kill switch and re-login.
+
+use crate::flows::TOAST_SECS;
+use crate::state::AppState;
+use crate::tabs::Location;
+use crate::toasts::ToastAction;
+use notion_model::actions::{self, Action, PageDestination};
+use notion_model::Transaction;
+use rustc_hash::FxHashSet;
+use rune::Tx;
+
+impl AppState {
+    /// Ops already applied locally by the editor (Commit effect) or by an
+    /// app action: persist the touched records, make the transactions
+    /// durable, then batch them to the server (structural: immediately).
+    pub fn commit_transactions(&mut self, transactions: &[Transaction], flush_now: bool) {
+        let Some(pump) = self.sync.pump() else { return };
+        let mut touched = FxHashSet::default();
+        for transaction in transactions {
+            for op in &transaction.operations {
+                if op.pointer.table == "block" {
+                    touched.insert(op.pointer.id.clone());
+                }
+            }
+            let Ok(value) = serde_json::to_value(transaction) else { continue };
+            pump.queue(value, flush_now);
+        }
+        self.persist_blocks(&touched);
+    }
+
+    /// Applies an app-owned action locally, persists, and queues it.
+    fn apply_action(&mut self, action: &Action, tx: &mut Tx) -> Result<(), notion_model::ModelError> {
+        action.apply(&mut self.records)?;
+        let transactions: Vec<Transaction> = action.clone().into_transactions().collect();
+        self.commit_transactions(&transactions, true);
+        let touched: FxHashSet<String> = transactions
+            .iter()
+            .flat_map(|t| t.operations.iter().filter(|op| op.pointer.table == "block"))
+            .map(|op| op.pointer.id.clone())
+            .collect();
+        self.persist_blocks(&touched);
+        let _ = tx;
+        Ok(())
+    }
+
+    /// Writes the current state of the given blocks to the store
+    /// (fire-and-forget; version-guarded upsert).
+    fn persist_blocks(&mut self, ids: &FxHashSet<String>) {
+        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else { return };
+        let mut inputs = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(record) = self.records.get("block", id) else { continue };
+            let Ok(json) = serde_json::to_string(&record.value) else { continue };
+            inputs.push(notion_store::RecordInput::new("block", id, record.version as i64, json));
+        }
+        store.put_records(inputs);
+    }
+
+    /// Cmd-N / hover plus: a subpage of the parent. Returns the new page id.
+    pub fn create_subpage(&mut self, parent_id: &str, tx: &mut Tx) -> Option<String> {
+        let ctx = self.edit_context();
+        let action = actions::create_page(&self.records, &ctx, PageDestination::Child { parent_id }, "")
+            .ok()?;
+        if let Err(err) = self.apply_action(&action, tx) {
+            self.toasts.show(format!("Could not create page: {err}"), None, tx.clock(), TOAST_SECS);
+            return None;
+        }
+        Some(new_page_id(&action))
+    }
+
+    /// Plus on the Private section: a top-level private page.
+    pub fn create_private_page(&mut self, tx: &mut Tx) -> Option<String> {
+        let view_id = self.active_space_view_id()?.to_owned();
+        let ctx = self.edit_context();
+        let action = actions::create_page(
+            &self.records,
+            &ctx,
+            PageDestination::Private { space_view_id: &view_id },
+            "",
+        )
+        .ok()?;
+        if let Err(err) = self.apply_action(&action, tx) {
+            self.toasts.show(format!("Could not create page: {err}"), None, tx.clock(), TOAST_SECS);
+            return None;
+        }
+        Some(new_page_id(&action))
+    }
+
+    /// New entry in a database: a row via setParent + page_sort.
+    pub fn create_db_row(&mut self, collection_id: &str, view_id: &str, tx: &mut Tx) -> Option<String> {
+        let ctx = self.edit_context();
+        let action = actions::create_page(
+            &self.records,
+            &ctx,
+            PageDestination::Collection { collection_id, view_id },
+            "",
+        )
+        .ok()?;
+        if let Err(err) = self.apply_action(&action, tx) {
+            self.toasts.show(format!("Could not add row: {err}"), None, tx.clock(), TOAST_SECS);
+            return None;
+        }
+        Some(new_page_id(&action))
+    }
+
+    /// Sidebar context menu: archive with an undo toast.
+    pub fn archive_page(&mut self, page_id: &str, tx: &mut Tx) {
+        let ctx = self.edit_context();
+        let Ok(action) = actions::delete_blocks(&self.records, &ctx, &[page_id]) else {
+            self.toast("Could not archive page", tx);
+            return;
+        };
+        if let Err(err) = self.apply_action(&action, tx) {
+            self.toasts.show(format!("Could not archive: {err}"), None, tx.clock(), TOAST_SECS);
+            return;
+        }
+        let inverse = action.inverse.clone();
+        self.toasts.show(
+            "Page archived",
+            Some(("Undo".to_owned(), ToastAction::UndoArchive { ops: inverse })),
+            tx.clock(),
+            TOAST_SECS,
+        );
+        tx.instant();
+    }
+
+    /// The undo toast's action: restore locally and send one undo txn.
+    pub fn undo_archive(&mut self, ops: Vec<notion_model::Operation>, tx: &mut Tx) {
+        if let Err(err) = self.records.apply_operations(&ops) {
+            self.toasts.show(format!("Could not restore: {err}"), None, tx.clock(), TOAST_SECS);
+            return;
+        }
+        let touched: FxHashSet<String> = ops
+            .iter()
+            .filter(|op| op.pointer.table == "block")
+            .map(|op| op.pointer.id.clone())
+            .collect();
+        self.persist_blocks(&touched);
+        let ctx = self.edit_context();
+        let transaction = Transaction::undo(&ctx.space_id, &ctx.user_id, ctx.time_ms, ops);
+        self.commit_transactions(std::slice::from_ref(&transaction), true);
+        tx.instant();
+    }
+
+    /// Cmd-N: a subpage of the open page (or nothing on databases).
+    pub fn new_subpage(&mut self, tx: &mut Tx) {
+        let Some(page_id) = self.current_page().map(str::to_owned) else {
+            self.toast("Open a page first", tx);
+            return;
+        };
+        if let Some(new_id) = self.create_subpage(&page_id, tx) {
+            self.open_location(Location::Page(new_id), false, tx);
+            if let Some(tab) = self.tabs.active_tab_mut() {
+                tab.editor.focus_title();
+            }
+        }
+    }
+
+    pub fn toast(&mut self, message: impl Into<String>, tx: &mut Tx) {
+        self.toasts.show(message, None, tx.clock(), TOAST_SECS);
+        tx.instant();
+    }
+}
+
+/// The new page id an action's caret hint carries.
+fn new_page_id(action: &Action) -> String {
+    match &action.caret {
+        notion_model::CaretHint::Page(id) => id.clone(),
+        _ => String::new(),
+    }
+}

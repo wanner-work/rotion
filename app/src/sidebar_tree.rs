@@ -1,0 +1,187 @@
+//! Sidebar tree model (spec 5.1): the real Notion structure.
+//!
+//! Sections follow `getSidebarSections`'s order: Favorites from
+//! `space_view.bookmarked_pages`, Teamspaces from `joined_teams` →
+//! `team.team_pages`, Private from `private_pages`. No Shared section.
+//! Children load lazily from `block.content` when a row is expanded.
+
+use notion_model::{RecordMap, SpaceView};
+use rustc_hash::FxHashSet;
+use serde_json::Value;
+
+/// Which sidebar section a run of rows belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionKind {
+    Favorites,
+    Teamspaces,
+    Private,
+}
+
+impl SectionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            SectionKind::Favorites => "Favorites",
+            SectionKind::Teamspaces => "Teamspaces",
+            SectionKind::Private => "Private",
+        }
+    }
+}
+
+/// A flattened, displayable sidebar row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidebarRow {
+    /// Stable element key; unique within the sidebar.
+    pub key: String,
+    pub page_id: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub depth: usize,
+    /// A team header row (expandable without being a page).
+    pub is_team: bool,
+    /// The block record is loaded and its `content` list is known.
+    pub children_known: bool,
+    pub has_children: bool,
+}
+
+/// Expanded ids (pages and team headers) for one workspace.
+#[derive(Clone, Debug, Default)]
+pub struct Sidebar {
+    pub expanded: FxHashSet<String>,
+}
+
+impl Sidebar {
+    pub fn toggle(&mut self, id: &str) -> bool {
+        if self.expanded.contains(id) {
+            self.expanded.remove(id);
+            false
+        } else {
+            self.expanded.insert(id.to_owned());
+            true
+        }
+    }
+
+    pub fn is_expanded(&self, id: &str) -> bool {
+        self.expanded.contains(id)
+    }
+}
+
+/// One section's flattened rows.
+pub fn section_rows(map: &RecordMap, kind: SectionKind, view: Option<&SpaceView<'_>>, sidebar: &Sidebar) -> Vec<SidebarRow> {
+    let Some(view) = view else { return Vec::new() };
+    let top: Vec<&str> = match kind {
+        SectionKind::Favorites => view.bookmarked_pages().collect(),
+        SectionKind::Private => view.private_pages().collect(),
+        SectionKind::Teamspaces => return team_rows(map, view, sidebar),
+    };
+    top.into_iter()
+        .filter_map(|id| {
+            subtree(map, id, 0, "", sidebar)
+                .or_else(|| placeholder(map, id, 0, "").map(|row| vec![row]))
+        })
+        .flatten()
+        .collect()
+}
+
+fn team_rows(map: &RecordMap, view: &SpaceView<'_>, sidebar: &Sidebar) -> Vec<SidebarRow> {
+    let mut rows = Vec::new();
+    for team_id in view.joined_teams() {
+        let team = map.team(team_id);
+        let pages: Vec<&str> = team.map(|t| t.pages().collect()).unwrap_or_default();
+        rows.push(SidebarRow {
+            key: format!("team-{team_id}"),
+            page_id: team_id.to_owned(),
+            title: team.map(|t| t.name()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Team".into()),
+            icon: team.and_then(|t| t.icon()).map(str::to_owned),
+            depth: 0,
+            is_team: true,
+            children_known: true,
+            has_children: !pages.is_empty(),
+        });
+        if sidebar.is_expanded(team_id) {
+            rows.extend(
+                pages
+                    .into_iter()
+                    .filter_map(|id| {
+                        subtree(map, id, 1, &format!("team-{team_id}-"), sidebar)
+                            .or_else(|| placeholder(map, id, 1, "").map(|row| vec![row]))
+                    })
+                    .flatten(),
+            );
+        }
+    }
+    rows
+}
+
+/// Rows for `id` and its expanded descendants, or `None` when the record is
+/// not loaded yet (the caller shows a placeholder and fetches the page).
+fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &Sidebar) -> Option<Vec<SidebarRow>> {
+    let block = map.block(id)?;
+    let content = block.value().get("content");
+    let mut rows = vec![row_of(map, id, depth, key_prefix, false)];
+    if sidebar.is_expanded(id) && let Some(content) = content {
+        let children: Vec<SidebarRow> = content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str().or_else(|| value["id"].as_str()))
+            .filter(|child| map.block(child).is_none_or(|b| b.alive()))
+            .filter_map(|child| {
+                subtree(map, child, depth + 1, &format!("{key_prefix}page-{id}-"), sidebar)
+                    .or_else(|| placeholder(map, child, depth + 1, key_prefix).map(|row| vec![row]))
+            })
+            .flatten()
+            .collect();
+        rows.extend(children);
+    }
+    Some(rows)
+}
+
+/// A row for a page whose record is in the map.
+fn row_of(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, _team: bool) -> SidebarRow {
+    let block = map.block(id);
+    let title = block.map(|b| b.title()).unwrap_or_default();
+    let content = block.and_then(|b| b.value().get("content"));
+    SidebarRow {
+        key: format!("{key_prefix}page-{id}"),
+        page_id: id.to_owned(),
+        title: if title.is_empty() { "Untitled".to_owned() } else { title },
+        icon: block.and_then(|b| b.icon()).map(str::to_owned),
+        depth,
+        is_team: false,
+        children_known: content.is_some(),
+        has_children: has_content(content),
+    }
+}
+
+/// A row for a page whose record has not been loaded: expandable, children
+/// unknown, fetching on expand.
+fn placeholder(map: &RecordMap, id: &str, depth: usize, key_prefix: &str) -> Option<SidebarRow> {
+    // Already loaded? Then the normal row applies.
+    if map.block(id).is_some() {
+        return None;
+    }
+    Some(SidebarRow {
+        key: format!("{key_prefix}page-{id}"),
+        page_id: id.to_owned(),
+        title: "…".to_owned(),
+        icon: None,
+        depth,
+        is_team: false,
+        children_known: false,
+        has_children: true,
+    })
+}
+
+fn has_content(content: Option<&Value>) -> bool {
+    content.is_some_and(|c| c.as_array().is_none_or(|a| !a.is_empty()))
+}
+
+/// Whether expanding `id` needs a network fetch (its record or content is
+/// unknown).
+pub fn needs_fetch(map: &RecordMap, id: &str) -> bool {
+    map.block(id).is_none_or(|b| b.value().get("content").is_none())
+}
+
+#[cfg(test)]
+#[path = "sidebar_tree_tests.rs"]
+mod tests;

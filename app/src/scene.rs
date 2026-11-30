@@ -1,0 +1,244 @@
+//! Headless scenes (AppSpec::scenes) with fake data, so the shell can be
+//! verified without a session: onboarding, the full shell, quick find and
+//! a database view. Run with --snap <png> --scene <name>.
+
+use crate::state::{AppState, Phase, SpaceInfo};
+use crate::tabs::Location;
+use notion_api::Session;
+use serde_json::json;
+
+pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
+    &[
+        ("onboarding", onboarding),
+        ("shell", shell),
+        ("quick-find", quick_find),
+        ("db", db),
+    ]
+}
+
+/// A far-future expiry so the re-login banner stays away.
+fn far_future_session() -> Session {
+    let mut session = Session::new("fake-token", "user-1");
+    session.expires_at = Some(now_secs() + 300 * 24 * 3600);
+    session
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Installs the whole fake world into the state (records, spaces, tabs).
+pub fn install_world(s: &mut AppState) {
+    s.phase = Phase::Ready;
+    s.session = Some(far_future_session());
+    s.client_id = Some(notion_model::ClientId::new());
+    s.merge_records(&world());
+    s.spaces = vec![SpaceInfo {
+        id: "space-1".into(),
+        name: "Wanner Lab".into(),
+        icon: Some("🏠".into()),
+        space_view_id: Some("sv-1".into()),
+    }];
+    s.active_space = Some("space-1".into());
+    s.sidebar.expanded.insert("page-projects".into());
+    s.toggles_open.insert("b-toggle".into());
+    s.tabs = crate::tabs::Tabs::default();
+    crate::flows::set_tab_location(s, Location::Page("page-home".into()));
+    s.tabs.open_new(Location::Db("page-db".into()));
+    s.tabs.active = 0;
+    s.flattened = crate::page_host::flattened_blocks(s);
+}
+
+fn onboarding(s: &mut AppState) {
+    s.phase = Phase::Onboarding;
+}
+
+fn shell(s: &mut AppState) {
+    install_world(s);
+}
+
+fn quick_find(s: &mut AppState) {
+    install_world(s);
+    s.quick_find.open(false);
+    s.quick_find.query.replace_text("no");
+    s.quick_find_changed();
+}
+
+fn db(s: &mut AppState) {
+    install_world(s);
+    crate::flows::set_tab_location(s, Location::Db("page-db".into()));
+    let mut state = crate::db::DbState::default();
+    state.rows = vec!["row-1".into(), "row-2".into(), "row-3".into()];
+    state.loading = false;
+    s.db.insert("page-db".into(), state);
+}
+
+/// The fake record map: a small workspace with pages, blocks, a team and
+/// a database with three rows.
+fn world() -> serde_json::Value {
+    json!({
+        "recordMap": {
+            "space": {
+                "space-1": { "value": { "value": { "id": "space-1", "version": 3, "name": [["Wanner Lab"]], "icon": "🏠" } } },
+            },
+            "user_root": {
+                "user-1": { "value": { "value": {
+                    "id": "user-1", "version": 1,
+                    "space_view_pointers": [ { "id": "sv-1", "table": "space_view", "spaceId": "space-1" } ],
+                } } },
+            },
+            "space_view": {
+                "sv-1": { "value": { "value": {
+                    "id": "sv-1", "version": 1, "space_id": "space-1",
+                    "bookmarked_pages": ["page-projects"],
+                    "joined_teams": ["team-1"],
+                    "private_pages": ["page-home", "page-notes", "page-db"],
+                } } },
+            },
+            "team": {
+                "team-1": { "value": { "value": {
+                    "id": "team-1", "version": 1, "name": [["Jugendgruppe"]],
+                    "team_pages": ["page-team"],
+                } } },
+            },
+            "collection": {
+                "col-1": { "value": { "value": {
+                    "id": "col-1", "version": 4, "name": [["Tasks"]],
+                    "schema": {
+                        "title": { "name": "Name", "type": "title" },
+                        "St:a": { "name": "Status", "type": "select", "options": [
+                            { "id": "1", "color": "blue", "value": "In progress" },
+                            { "id": "2", "color": "red", "value": "Blocked" },
+                            { "id": "3", "color": "green", "value": "Done" },
+                        ] },
+                        "tgs": { "name": "Tags", "type": "multi_select", "options": [
+                            { "id": "x", "color": "purple", "value": "design" },
+                            { "id": "y", "color": "yellow", "value": "research" },
+                        ] },
+                        "due": { "name": "Due", "type": "date" },
+                        "ok": { "name": "Done", "type": "checkbox" },
+                        "pts": { "name": "Points", "type": "number" },
+                    },
+                } } },
+            },
+            "collection_view": {
+                "view-1": { "value": { "value": {
+                    "id": "view-1", "version": 2, "type": "table", "name": [["All tasks"]],
+                    "format": { "table_properties": [
+                        { "property": "St:a", "visible": true, "width": 130.0 },
+                        { "property": "tgs", "visible": true, "width": 150.0 },
+                        { "property": "due", "visible": true, "width": 110.0 },
+                        { "property": "ok", "visible": true, "width": 80.0 },
+                        { "property": "pts", "visible": true, "width": 80.0 },
+                    ] },
+                } } },
+                "view-2": { "value": { "value": {
+                    "id": "view-2", "version": 1, "type": "board", "name": [["By status"]],
+                } } },
+            },
+            "block": {
+                "page-home": { "value": { "value": {
+                    "id": "page-home", "version": 30, "type": "page", "alive": true, "space_id": "space-1",
+                    "parent_id": "space-1", "parent_table": "space",
+                    "format": { "page_icon": "🏠" },
+                    "properties": { "title": [["Home"]] },
+                    "content": ["b-h1", "b-intro", "b-b1", "b-b2", "b-t1", "b-t2", "b-quote", "b-code", "b-div", "b-toggle", "b-child", "b-inline-db"],
+                } } },
+                "b-h1": { "value": { "value": { "id": "b-h1", "type": "header", "alive": true, "version": 2,
+                    "properties": { "title": [["Welcome to Notion Rune"]] } } } },
+                "b-intro": { "value": { "value": { "id": "b-intro", "type": "text", "alive": true, "version": 4,
+                    "properties": { "title": [
+                        ["This page is rendered "],
+                        ["locally", [["c"]]],
+                        [" from the record map, with "],
+                        ["bold", [["b"]]],
+                        [", "],
+                        ["italic", [["i"]]],
+                        [" and "],
+                        ["red text", [["h", "red"]]],
+                        ["."] ] } } } },
+                "b-b1": { "value": { "value": { "id": "b-b1", "type": "bulleted_list", "alive": true, "version": 2,
+                    "properties": { "title": [["Dense, keyboard-first chrome in Inter"]] } } } },
+                "b-b2": { "value": { "value": { "id": "b-b2", "type": "bulleted_list", "alive": true, "version": 2,
+                    "properties": { "title": [["Notion metrics for the page itself"]] } } } },
+                "b-t1": { "value": { "value": { "id": "b-t1", "type": "to_do", "alive": true, "version": 3,
+                    "properties": { "title": [["Ship the shell"]], "checked": [["Yes"]] } } } },
+                "b-t2": { "value": { "value": { "id": "b-t2", "type": "to_do", "alive": true, "version": 1,
+                    "properties": { "title": [["Wire the editor"]], "checked": [["No"]] } } } },
+                "b-quote": { "value": { "value": { "id": "b-quote", "type": "quote", "alive": true, "version": 1,
+                    "properties": { "title": [["Seiten erscheinen über den eigenen Layout-Renderer nur lesend."]] } } } },
+                "b-code": { "value": { "value": { "id": "b-code", "type": "code", "alive": true, "version": 1,
+                    "properties": { "title": [["let answer = 42;"]], "language": [["Rust"]] } } } },
+                "b-div": { "value": { "value": { "id": "b-div", "type": "divider", "alive": true, "version": 1 } } },
+                "b-toggle": { "value": { "value": { "id": "b-toggle", "type": "toggle", "alive": true, "version": 2,
+                    "properties": { "title": [["Open questions"]] },
+                    "content": ["b-toggle-child"] } } },
+                "b-toggle-child": { "value": { "value": { "id": "b-toggle-child", "type": "text", "alive": true, "version": 1,
+                    "properties": { "title": [["How does the editor land? (expand me)"]] } } } },
+                "b-child": { "value": { "value": { "id": "b-child", "type": "page", "alive": true, "version": 5,
+                    "parent_id": "page-home", "parent_table": "block",
+                    "format": { "page_icon": "🌱" },
+                    "properties": { "title": [["Seedlings"]] } } } },
+                "b-inline-db": { "value": { "value": { "id": "b-inline-db", "type": "collection_view", "alive": true, "version": 3,
+                    "collection_id": "col-1", "view_ids": ["view-1"] } } },
+                "page-projects": { "value": { "value": {
+                    "id": "page-projects", "version": 9, "type": "page", "alive": true, "space_id": "space-1",
+                    "format": { "page_icon": "🚀" },
+                    "properties": { "title": [["Projects"]] },
+                    "content": ["page-roadmap", "page-lab"],
+                } } },
+                "page-roadmap": { "value": { "value": { "id": "page-roadmap", "version": 4, "type": "page", "alive": true,
+                    "parent_id": "page-projects", "parent_table": "block",
+                    "properties": { "title": [["Roadmap"]] } } } },
+                "page-lab": { "value": { "value": { "id": "page-lab", "version": 4, "type": "page", "alive": true,
+                    "parent_id": "page-projects", "parent_table": "block",
+                    "format": { "page_icon": "🧪" },
+                    "properties": { "title": [["Notion Rune Lab"]] } } } },
+                "page-notes": { "value": { "value": { "id": "page-notes", "version": 2, "type": "page", "alive": true,
+                    "format": { "page_icon": "📝" },
+                    "properties": { "title": [["Notes"]] } } } },
+                "page-team": { "value": { "value": { "id": "page-team", "version": 6, "type": "page", "alive": true,
+                    "format": { "page_icon": "⚽" },
+                    "properties": { "title": [["JGLU Sommer"]] } } } },
+                "page-db": { "value": { "value": {
+                    "id": "page-db", "version": 8, "type": "collection_view_page", "alive": true, "space_id": "space-1",
+                    "format": { "page_icon": "✅" },
+                    "properties": { "title": [["Tasks"]] },
+                    "collection_id": "col-1",
+                    "view_ids": ["view-1", "view-2"],
+                } } },
+                "row-1": { "value": { "value": { "id": "row-1", "type": "page", "alive": true, "version": 5,
+                    "parent_id": "col-1", "parent_table": "collection",
+                    "properties": {
+                        "title": [["Wire the sync engine"]],
+                        "St:a": [["1"]],
+                        "tgs": [["x"], ["y"]],
+                        "due": [["‣", [["d", { "start_date": "2026-12-02" }]]]],
+                        "ok": [["No"]],
+                        "pts": [["8"]]
+                    } } } },
+                "row-2": { "value": { "value": { "id": "row-2", "type": "page", "alive": true, "version": 3,
+                    "parent_id": "col-1", "parent_table": "collection",
+                    "properties": {
+                        "title": [["Polish the sidebar"]],
+                        "St:a": [["2"]],
+                        "tgs": [["x"]],
+                        "ok": [["No"]],
+                        "pts": [["3"]]
+                    } } } },
+                "row-3": { "value": { "value": { "id": "row-3", "type": "page", "alive": true, "version": 3,
+                    "parent_id": "col-1", "parent_table": "collection",
+                    "properties": {
+                        "title": [["Ship quick find"]],
+                        "St:a": [["3"]],
+                        "due": [["‣", [["d", { "start_date": "2026-11-28" }]]]],
+                        "ok": [["Yes"]],
+                        "pts": [["5"]]
+                    } } } },
+            },
+        },
+    })
+}

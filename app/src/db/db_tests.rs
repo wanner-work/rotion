@@ -1,0 +1,159 @@
+use super::*;
+use serde_json::json;
+
+/// A record map from a {table: {id: record}} JSON literal.
+fn map_json(value: serde_json::Value) -> RecordMap {
+    let mut map = RecordMap::new();
+    for (table, records) in value.as_object().into_iter().flatten() {
+        for (id, record) in records.as_object().into_iter().flatten() {
+            map.merge_response(&json!({ table.clone(): { id.clone(): record } }));
+        }
+    }
+    map
+}
+
+fn page(id: &str, title: &str) -> serde_json::Value {
+    json!({ "value": { "value": {
+        "id": id, "type": "page", "alive": true, "version": 2,
+        "properties": { "title": [[title]] },
+    } } })
+}
+
+fn db_records() -> RecordMap {
+    map_json(json!({
+        "block": {
+            "db-1": { "value": { "value": {
+                "id": "db-1", "type": "collection_view", "alive": true, "version": 3,
+                "collection_id": "col-1", "view_ids": ["view-1"],
+            } } },
+            "row-1": { "value": { "value": {
+                "id": "row-1", "type": "page", "alive": true, "version": 2,
+                "properties": {
+                    "title": [["Alpha"]],
+                    "S:t": [["1"]],
+                    "d": [["‣", [["d", { "start_date": "2026-11-26" }]]]],
+                    "done": [["Yes"]],
+                    "n": [["42"]]
+                }
+            } } },
+            "row-2": { "value": { "value": {
+                "id": "row-2", "type": "page", "alive": true, "version": 2,
+                "properties": {
+                    "title": [["Beta"]],
+                    "S:t": [["2"]],
+                    "n": [["7"]]
+                }
+            } } },
+            "row-3": { "value": { "value": {
+                "id": "row-3", "type": "page", "alive": true, "version": 2,
+                "properties": {
+                    "title": [["Gamma"]],
+                    "S:t": [["3"]],
+                    "done": [["No"]],
+                    "n": [["13"]]
+                }
+            } } },
+        },
+        "collection": {
+            "col-1": { "value": { "value": {
+                "id": "col-1", "version": 1,
+                "name": [["Tasks"]],
+                "schema": {
+                    "title": { "name": "Name", "type": "title" },
+                    "S:t": { "name": "Status", "type": "select", "options": [
+                        { "id": "1", "color": "blue", "value": "In progress" },
+                        { "id": "2", "color": "red", "value": "Blocked" },
+                        { "id": "3", "color": "green", "value": "Done" },
+                    ] },
+                    "d": { "name": "Date", "type": "date" },
+                    "done": { "name": "Done", "type": "checkbox" },
+                    "n": { "name": "Score", "type": "number" },
+                    "hidden": { "name": "Hidden", "type": "text" },
+                }
+            } } },
+        },
+        "collection_view": {
+            "view-1": { "value": { "value": {
+                "id": "view-1", "version": 1, "type": "table",
+                "format": { "table_properties": [
+                    { "property": "S:t", "visible": true, "width": 140.0 },
+                    { "property": "d", "visible": true, "width": 120.0 },
+                    { "property": "done", "visible": true, "width": 90.0 },
+                    { "property": "n", "visible": true, "width": 90.0 },
+                    { "property": "hidden", "visible": false, "width": 90.0 },
+                ] }
+            } } },
+        },
+    }))
+}
+
+#[test]
+fn columns_join_schema_and_view() {
+    let records = db_records();
+    let columns = columns(&records, "db-1", "view-1");
+    assert_eq!(columns.len(), 5);
+    assert_eq!(columns[0].kind, ColumnKind::Title);
+    assert_eq!(columns[0].name, "Name");
+    assert_eq!(columns[1].name, "Status");
+    assert_eq!(columns[1].kind, ColumnKind::Select);
+    assert_eq!(columns[1].options[0].2, "In progress");
+    // The hidden property stays out.
+    assert!(columns.iter().all(|column| column.id != "hidden"));
+}
+
+#[test]
+fn cells_render_by_type() {
+    let records = db_records();
+    let columns = columns(&records, "db-1", "view-1");
+    let status = &columns[1];
+    let date = &columns[2];
+    let done = &columns[3];
+    let score = &columns[4];
+    assert_eq!(
+        cell(&records, "row-1", status),
+        Cell::Pills(vec![("In progress".into(), "blue".into())])
+    );
+    assert_eq!(cell(&records, "row-1", date), Cell::Date("2026-11-26".into()));
+    assert_eq!(cell(&records, "row-1", done), Cell::Checkbox(true));
+    assert_eq!(cell(&records, "row-2", done), Cell::Checkbox(false));
+    assert_eq!(cell(&records, "row-1", score), Cell::Number("42".into()));
+    // Unknown option ids fall back to the raw label with the default color.
+    assert_eq!(
+        cell(&records, "row-2", status),
+        Cell::Pills(vec![("Blocked".into(), "red".into())])
+    );
+}
+
+#[test]
+fn local_sort_orders_rows() {
+    let records = db_records();
+    let columns = columns(&records, "db-1", "view-1");
+    let mut state = DbState::default();
+    state.rows = vec!["row-2".into(), "row-1".into(), "row-3".into()];
+
+    // By title ascending: Alpha, Beta, Gamma.
+    state.sort = Some(Sort { property: "title".into(), descending: false });
+    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-1", "row-2", "row-3"]);
+
+    // By score descending: 42, 13, 7.
+    state.sort = Some(Sort { property: "n".into(), descending: true });
+    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-1", "row-3", "row-2"]);
+
+    // Unknown column: query order.
+    state.sort = Some(Sort { property: "nope".into(), descending: true });
+    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-2", "row-1", "row-3"]);
+}
+
+#[test]
+fn collection_and_view_ids() {
+    let records = db_records();
+    assert_eq!(collection_id(&records, "db-1").as_deref(), Some("col-1"));
+    assert_eq!(view_ids(&records, "db-1"), vec!["view-1"]);
+}
+
+#[test]
+fn missing_records_render_empty_cells() {
+    let records = db_records();
+    let columns = columns(&records, "db-1", "view-1");
+    assert_eq!(cell(&records, "ghost", &columns[0]), Cell::Text(String::new()));
+}

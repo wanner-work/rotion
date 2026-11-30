@@ -1,0 +1,39 @@
+[
+  {
+    "t": 0.15,
+    "type": "tap",
+    "key": "text-p"
+  },
+  {
+    "t": 0.25,
+    "type": "key",
+    "name": "End"
+  },
+  {
+    "t": 0.35,
+    "type": "type",
+    "text": " Edited.",
+    "every": 0.005
+  },
+  {
+    "t": 0.55,
+    "type": "key",
+    "name": "Enter"
+  },
+  {
+    "t": 0.7,
+    "type": "type",
+    "text": "New block",
+    "every": 0.005
+  },
+  {
+    "t": 0.9,
+    "type": "key",
+    "name": "Backspace"
+  },
+  {
+    "t": 1.1,
+    "type": "mark",
+    "name": "done"
+  }
+]

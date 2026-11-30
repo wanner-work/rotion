@@ -1,0 +1,229 @@
+//! Text painting, hit testing and drag selection.
+use super::*;
+
+pub(crate) fn pick_drag<S: 'static>(
+    tx: &mut rune::Tx,
+    root: String,
+    point: [f32; 2],
+    lens: fn(&mut S) -> EditorMut<'_>,
+) {
+    tx.elements_at_in(root, point[0], point[1], move |s: &mut S, picked, tx| {
+        let target = picked
+            .iter()
+            .filter_map(|p| p.key())
+            .find_map(|key| key.strip_prefix("text-").map(str::to_owned));
+        let state = lens(s);
+        if state.editor.drag_point.is_none() {
+            return;
+        }
+        let Some((anchor_block, anchor)) = state.editor.drag_anchor.clone() else {
+            return;
+        };
+        let Some(target) = target else {
+            let ids = visible_ids(
+                state.records,
+                state.editor.page_id(),
+                &state.env.toggles_open,
+            );
+            let hit = picked
+                .iter()
+                .filter_map(|p| p.key())
+                .find_map(|key| ids.iter().position(|id| id == key));
+            if let (Some(start), Some(end)) = (ids.iter().position(|id| id == &anchor_block), hit) {
+                state.editor.selection = Some(Selection::Blocks(
+                    ids[start.min(end)..=start.max(end)].to_vec(),
+                ));
+                tx.instant();
+            }
+            return;
+        };
+        tx.text_offset_at(
+            format!("text-{target}"),
+            point[0],
+            point[1],
+            move |s: &mut S, hit, tx| {
+                let Some(at) = hit else {
+                    return;
+                };
+                let state = lens(s);
+                if state.editor.drag_point.is_none() {
+                    return;
+                }
+                let text = state
+                    .records
+                    .block(&target)
+                    .and_then(|b| b.crdt().ok())
+                    .map(|t| t.visible_text())
+                    .unwrap_or_default();
+                let at = crate::input::boundary(&text, at);
+                state.editor.selection = Some(if anchor_block == target {
+                    Selection::Text {
+                        block: target,
+                        anchor,
+                        focus: at,
+                    }
+                } else {
+                    Selection::Cross {
+                        anchor_block,
+                        anchor,
+                        focus_block: target,
+                        focus: at,
+                    }
+                });
+                tx.instant();
+            },
+        );
+    });
+}
+
+pub(super) fn editable_text<S: 'static>(
+    r: &Row,
+    placeholder: &str,
+    style: rune::TextStyle,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    selection: &Option<Selection>,
+    layout: Option<&rune::text::TextLayout>,
+    scale: f32,
+    document_key: &str,
+) -> El {
+    let text_key = format!("text-{}", r.id);
+    let id = r.id.clone();
+    let root = document_key.to_owned();
+    let is_text = matches!(
+        r.kind.as_str(),
+        "page_title"
+            | "text"
+            | "header"
+            | "sub_header"
+            | "sub_sub_header"
+            | "bulleted_list"
+            | "numbered_list"
+            | "to_do"
+            | "toggle"
+            | "quote"
+            | "code"
+            | "callout"
+    );
+    let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
+    let selected = match selection {
+        Some(Selection::Text {
+            block,
+            anchor,
+            focus,
+        }) if block == &r.id => Some((*anchor, *focus)),
+        _ => None,
+    };
+    if let Some((a, b)) = selected {
+        if a != b {
+            content = content.text_highlights([rune::TextHighlight::new(
+                a.min(b)..a.max(b),
+                p.text_selection,
+            )]);
+        }
+    }
+    if is_text {
+        content = content
+            .drag_threshold(0.0)
+            .on_drag(move |s: &mut S, drag, tx| {
+                if drag.cancelled() || drag.phase == rune::Phase::Up {
+                    lens(s).editor.drag_point = None;
+                    return;
+                }
+                let point = drag.window_point();
+                lens(s).editor.drag_point = Some(point);
+                tx.wake_after(std::time::Duration::from_millis(16));
+                let clicks = drag.clicks;
+                let phase = drag.phase;
+                if phase == rune::Phase::Move
+                    && (drag.y < 0.0 || drag.y > drag.h || drag.x < 0.0 || drag.x > drag.w)
+                {
+                    pick_drag(tx, root.clone(), point, lens);
+                    return;
+                }
+                let block = id.clone();
+                let key = text_key.clone();
+                if phase == rune::Phase::Down {
+                    tx.focus(root.clone(), false);
+                }
+                tx.text_flow(key, move |s: &mut S, flow, tx| {
+                    let Some(flow) = flow else {
+                        return;
+                    };
+                    let state = lens(s);
+                    let visible = state
+                        .records
+                        .block(&block)
+                        .and_then(|b| b.crdt().ok())
+                        .map(|v| v.visible_text())
+                        .unwrap_or_default();
+                    let hit = flow.layout.view().hit(
+                        (point[0] - flow.origin[0]) * flow.scale,
+                        (point[1] - flow.origin[1]) * flow.scale,
+                    );
+                    let at = crate::input::boundary(&visible, hit.index);
+                    let (anchor, focus) = if phase == rune::Phase::Down && clicks >= 3 {
+                        (0, visible.len())
+                    } else if phase == rune::Phase::Down && clicks == 2 {
+                        let left = visible[..at]
+                            .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+                            .map(|i| i + visible[i..].chars().next().unwrap().len_utf8())
+                            .unwrap_or(0);
+                        let right = visible[at..]
+                            .find(|c: char| !c.is_alphanumeric() && c != '_')
+                            .map(|i| at + i)
+                            .unwrap_or(visible.len());
+                        (left, right)
+                    } else if phase == rune::Phase::Move {
+                        match &state.editor.selection {
+                            Some(Selection::Text {
+                                block: current,
+                                anchor,
+                                ..
+                            }) if current == &block => (*anchor, at),
+                            _ => (at, at),
+                        }
+                    } else {
+                        (at, at)
+                    };
+                    state.editor.selection = Some(Selection::Text {
+                        block,
+                        anchor,
+                        focus,
+                    });
+                    if phase == rune::Phase::Down {
+                        if let Some(Selection::Text { block, anchor, .. }) = &state.editor.selection
+                        {
+                            state.editor.drag_anchor = Some((block.clone(), *anchor));
+                        }
+                    }
+                    state.editor.goal_x = None;
+                    if phase == rune::Phase::Down {
+                        state.editor.select_all_armed = false;
+                        state.editor.typing_marks.clear();
+                    }
+                    tx.instant();
+                });
+            });
+    }
+    let mut wrapper = row().grow(1.0).shrink().child(content);
+    if let (Some((_, focus)), Some(layout)) = (selected, layout) {
+        let rect = layout
+            .view()
+            .caret(focus, rune::text::parley::Affinity::Downstream, scale);
+        wrapper = wrapper.child(
+            el().key(format!("caret-{}", r.id))
+                .absolute(rect.x0 as f32 / scale, rect.y0 as f32 / scale)
+                .size(1.5, ((rect.y1 - rect.y0) as f32 / scale).max(1.0))
+                .fill(p.caret)
+                .looping(rune::LoopSpec::opacity(1.06, 0.0, 0.0, 1.0))
+                .ime_cursor(),
+        );
+    }
+    if let Some(Selection::Blocks(ids)) = selection {
+        if ids.contains(&r.id) {
+            wrapper = wrapper.fill(p.selection).radius(3.0);
+        }
+    }
+    wrapper
+}

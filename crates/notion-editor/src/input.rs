@@ -1,0 +1,732 @@
+//! Input, local action application and per-editor undo history.
+mod filter;
+mod history;
+pub(crate) use history::toggle_todo;
+use history::{apply, history, run};
+mod selection;
+use crate::{EditorEffect, EditorMut};
+use notion_model::{Action, CaretHint, ClientId, Mark, Operation, Transaction, actions};
+use rune::{Key, KeyEvent};
+use selection::{enter_cross, enter_selection, replace_blocks, replace_cross};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Selection {
+    Text {
+        block: String,
+        anchor: usize,
+        focus: usize,
+    },
+    Cross {
+        anchor_block: String,
+        anchor: usize,
+        focus_block: String,
+        focus: usize,
+    },
+    Blocks(Vec<String>),
+}
+impl Selection {
+    pub fn caret(block: String, at: usize) -> Self {
+        Self::Text {
+            block,
+            anchor: at,
+            focus: at,
+        }
+    }
+}
+#[derive(Clone)]
+pub(crate) struct History {
+    ops: Vec<Operation>,
+    before: Option<Selection>,
+    after: Option<Selection>,
+    time: f64,
+    typing: bool,
+}
+fn insert(state: &mut EditorMut<'_>, id: &str, a: usize, b: usize, value: &str, now: f64) {
+    let action = if a == b {
+        actions::type_text(state.records, &state.env.ctx, id, a, value)
+    } else {
+        actions::replace_text(state.records, &state.env.ctx, id, a.min(b)..a.max(b), value)
+    };
+    if run(state, action, false, now) {
+        let marks = state.editor.typing_marks.clone();
+        for mark in marks {
+            let start = a.min(b);
+            if !value.is_empty() {
+                let action = actions::annotate_selection(
+                    state.records,
+                    &state.env.ctx,
+                    id,
+                    start..start + value.len(),
+                    &mark,
+                );
+                run(state, action, false, now);
+            }
+        }
+        let body = text(state, id);
+        let caret_at_end = matches!(&state.editor.selection, Some(Selection::Text { block, focus, .. }) if block == id && *focus == body.len());
+        let maybe_unfinished_bold = body.ends_with('*')
+            && !body.ends_with("**")
+            && body[..body.len() - 1]
+                .rfind("**")
+                .is_some_and(|i| i + 2 < body.len() - 1);
+        if caret_at_end && !maybe_unfinished_bold {
+            if let Ok(Some(filter)) = actions::markdown_shortcut(state.records, &state.env.ctx, id)
+            {
+                let is_inline = filter
+                    .transactions()
+                    .flat_map(|tx| &tx.operations)
+                    .any(|op| op.command == "addAnnotation");
+                let prior = is_inline
+                    .then(|| state.records.block(id).and_then(|block| block.crdt().ok()))
+                    .flatten();
+                if apply(state, filter, true, now) {
+                    if let Some(prior) = prior {
+                        match self::filter::inline_inverse(
+                            state.records,
+                            &state.env.ctx,
+                            id,
+                            &prior,
+                        ) {
+                            Ok(ops) => {
+                                if let Some(step) = state.editor.undo.last_mut() {
+                                    step.ops = ops;
+                                }
+                            }
+                            Err(error) => state
+                                .editor
+                                .effects
+                                .push(EditorEffect::Toast(error.to_string())),
+                        }
+                    }
+                }
+            }
+        }
+        update_slash(state);
+    }
+}
+fn update_slash(state: &mut EditorMut<'_>) {
+    let Some(Selection::Text {
+        block,
+        anchor,
+        focus,
+    }) = state.editor.selection.clone()
+    else {
+        state.editor.slash = None;
+        return;
+    };
+    if anchor != focus {
+        state.editor.slash = None;
+        return;
+    }
+    let body = text(state, &block);
+    let Some(prefix) = body.get(..focus) else {
+        state.editor.slash = None;
+        return;
+    };
+    let Some(start) = prefix.rfind('/') else {
+        state.editor.slash = None;
+        return;
+    };
+    let query = &prefix[start + 1..];
+    if query.chars().any(char::is_whitespace)
+        || (start > 0
+            && !prefix[..start]
+                .chars()
+                .last()
+                .is_some_and(char::is_whitespace))
+    {
+        state.editor.slash = None;
+        return;
+    }
+    let found = crate::menus::matches(query);
+    if found.is_empty() && query.len() >= 2 {
+        state.editor.slash = None;
+        return;
+    }
+    let selected = state
+        .editor
+        .slash
+        .as_ref()
+        .filter(|menu| menu.block == block && menu.start == start)
+        .map_or(0, |m| m.selected.min(found.len().saturating_sub(1)));
+    state.editor.slash = Some(crate::menus::Slash {
+        block,
+        start,
+        end: focus,
+        query: query.to_owned(),
+        selected,
+    });
+}
+pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
+    let Some(menu) = state.editor.slash.clone() else {
+        return;
+    };
+    let Some(command) = crate::menus::matches(&menu.query).get(index).copied() else {
+        return;
+    };
+    let body = text(&state, &menu.block);
+    state.editor.slash = None;
+    if menu.start == 0 && menu.end == body.len() {
+        let action = actions::slash_replace(
+            state.records,
+            &state.env.ctx,
+            &menu.block,
+            menu.start..menu.end,
+            command.kind,
+        );
+        run(&mut state, action, true, now);
+    } else {
+        let mut staged = state.records.clone();
+        let mut transactions = Vec::new();
+        let mut inverse = Vec::new();
+        let result: notion_model::Result<()> = (|| {
+            let del =
+                actions::delete_range(&staged, &state.env.ctx, &menu.block, menu.start..menu.end)?;
+            stage_action(&mut staged, del, &mut transactions, &mut inverse)?;
+            let turn = actions::turn_into(&staged, &state.env.ctx, &menu.block, command.kind)?;
+            stage_action(&mut staged, turn, &mut transactions, &mut inverse)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                *state.records = staged;
+                let after = Some(Selection::caret(menu.block.clone(), menu.start));
+                state.editor.undo.push(History {
+                    ops: inverse,
+                    before: state.editor.selection.clone(),
+                    after: after.clone(),
+                    time: now,
+                    typing: false,
+                });
+                state.editor.redo.clear();
+                state.editor.selection = after;
+                state.editor.effects.push(EditorEffect::Commit {
+                    transactions,
+                    flush_now: true,
+                });
+            }
+            Err(e) => state
+                .editor
+                .effects
+                .push(EditorEffect::Toast(e.to_string())),
+        }
+    }
+}
+fn text(state: &EditorMut<'_>, id: &str) -> String {
+    state
+        .records
+        .block(id)
+        .and_then(|b| b.crdt().ok())
+        .map(|t| t.visible_text())
+        .unwrap_or_default()
+}
+pub(crate) fn boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+fn adjacent(state: &EditorMut<'_>, id: &str, down: bool) -> Option<String> {
+    let ids = crate::render::visible_ids(
+        state.records,
+        state.editor.page_id(),
+        &state.env.toggles_open,
+    );
+    let i = ids.iter().position(|x| x == id)?;
+    let target = if down {
+        i.checked_add(1)?
+    } else {
+        i.checked_sub(1)?
+    };
+    ids.get(target).cloned()
+}
+fn stage_action(
+    map: &mut notion_model::RecordMap,
+    action: Action,
+    txs: &mut Vec<Transaction>,
+    inverse: &mut Vec<Operation>,
+) -> notion_model::Result<()> {
+    action.apply(map)?;
+    txs.extend(action.transactions().cloned());
+    let mut ops = action.inverse;
+    ops.append(inverse);
+    *inverse = ops;
+    Ok(())
+}
+pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
+    let Some(selection) = state.editor.selection.clone() else {
+        return false;
+    };
+    if !ev.is_command('a') {
+        state.editor.select_all_armed = false;
+    }
+    if !matches!(ev.key, Key::Up | Key::Down) {
+        state.editor.goal_x = None;
+    }
+    if matches!(
+        ev.key,
+        Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::Enter
+            | Key::Tab
+            | Key::Escape
+    ) {
+        state.editor.typing_marks.clear();
+    }
+    if ev.is_command('z') && !state.env.read_only {
+        history(&mut state, ev.mods.shift, now);
+        return true;
+    }
+    if state.editor.slash.is_some() {
+        match ev.key {
+            Key::Escape => {
+                state.editor.slash = None;
+                return true;
+            }
+            Key::Up | Key::Down => {
+                let menu = state.editor.slash.as_mut().unwrap();
+                let len = crate::menus::matches(&menu.query).len();
+                if len > 0 {
+                    menu.selected = if matches!(ev.key, Key::Down) {
+                        (menu.selected + 1) % len
+                    } else {
+                        (menu.selected + len - 1) % len
+                    };
+                }
+                return true;
+            }
+            Key::Enter | Key::Tab if !state.env.read_only => {
+                let index = state.editor.slash.as_ref().unwrap().selected;
+                accept_slash(state, index, now);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if let Selection::Cross {
+        anchor_block,
+        anchor,
+        focus_block,
+        focus,
+    } = &selection
+    {
+        if !state.env.read_only {
+            match &ev.key {
+                Key::Enter if !ev.mods.shift => {
+                    enter_cross(&mut state, selection.clone(), now);
+                    return true;
+                }
+                Key::Enter => {
+                    replace_cross(&mut state, selection.clone(), "\n", now);
+                    return true;
+                }
+                Key::Backspace | Key::Delete => {
+                    replace_cross(&mut state, selection.clone(), "", now);
+                    return true;
+                }
+                Key::Text(value) if !ev.mods.cmd && !ev.mods.ctrl => {
+                    replace_cross(&mut state, selection.clone(), value, now);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) {
+            state.editor.selection = Some(Selection::caret(focus_block.clone(), *focus));
+            let inner = EditorMut {
+                editor: &mut *state.editor,
+                records: &mut *state.records,
+                env: state.env.clone(),
+            };
+            let mut plain = ev.clone();
+            plain.mods.shift = false;
+            let handled = key(inner, &plain, now);
+            if ev.mods.shift {
+                if let Some(Selection::Text {
+                    block, focus: at, ..
+                }) = state.editor.selection.clone()
+                {
+                    state.editor.selection = Some(if &block == anchor_block {
+                        Selection::Text {
+                            block,
+                            anchor: *anchor,
+                            focus: at,
+                        }
+                    } else {
+                        Selection::Cross {
+                            anchor_block: anchor_block.clone(),
+                            anchor: *anchor,
+                            focus_block: block,
+                            focus: at,
+                        }
+                    });
+                }
+            }
+            return handled;
+        }
+        if matches!(ev.key, Key::Escape) {
+            state.editor.selection = Some(Selection::Blocks(vec![focus_block.clone()]));
+            return true;
+        }
+        return false;
+    }
+    if let Selection::Blocks(ids) = selection {
+        match &ev.key {
+            Key::Command('d') if ev.mods.cmd && !state.env.read_only => {
+                let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+                let action = actions::duplicate(state.records, &state.env.ctx, &refs);
+                run(&mut state, action, true, now);
+            }
+            Key::Tab if !state.env.read_only => {
+                let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+                let action = if ev.mods.shift {
+                    actions::outdent(state.records, &state.env.ctx, &refs)
+                } else {
+                    actions::indent(state.records, &state.env.ctx, &refs)
+                };
+                run(&mut state, action, true, now);
+            }
+            Key::Up | Key::Down if ev.mods.cmd && ev.mods.shift && !state.env.read_only => {
+                let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+                let dir = if matches!(ev.key, Key::Up) {
+                    actions::Direction::Up
+                } else {
+                    actions::Direction::Down
+                };
+                let action = actions::move_blocks(state.records, &state.env.ctx, &refs, dir);
+                run(&mut state, action, true, now);
+            }
+            Key::Backspace | Key::Delete if !state.env.read_only => {
+                let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+                let action = actions::delete_blocks(state.records, &state.env.ctx, &refs);
+                run(&mut state, action, true, now);
+            }
+            Key::Enter if !ids.is_empty() => {
+                state.editor.selection = Some(Selection::caret(ids[0].clone(), 0))
+            }
+            Key::Text(value) if !state.env.read_only && !ev.mods.cmd && !ev.mods.ctrl => {
+                replace_blocks(&mut state, ids, value, now)
+            }
+            Key::Escape => state.editor.selection = None,
+            Key::Up | Key::Down if !ids.is_empty() => {
+                let down = matches!(ev.key, Key::Down);
+                let edge = if down { ids.last() } else { ids.first() }.unwrap();
+                if let Some(next) = adjacent(&state, edge, down) {
+                    let mut result = if ev.mods.shift { ids } else { vec![] };
+                    if down {
+                        result.push(next);
+                    } else {
+                        result.insert(0, next);
+                    }
+                    state.editor.selection = Some(Selection::Blocks(result));
+                }
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    let Selection::Text {
+        block: id,
+        anchor,
+        focus,
+    } = selection
+    else {
+        unreachable!()
+    };
+    let body = text(&state, &id);
+    let a = boundary(&body, anchor);
+    let b = boundary(&body, focus);
+    if ev.is_command('a') {
+        if state.editor.select_all_armed {
+            if let Some(page) = state.records.block(state.editor.page_id()) {
+                state.editor.selection = Some(Selection::Blocks(
+                    page.content_ids().map(str::to_owned).collect(),
+                ));
+            }
+        } else {
+            state.editor.select_all_armed = true;
+            state.editor.selection = Some(Selection::Text {
+                block: id,
+                anchor: 0,
+                focus: body.len(),
+            });
+        }
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) {
+        state.editor.selection = Some(Selection::Blocks(vec![id]));
+        return true;
+    }
+    if ev.mods.cmd
+        && matches!(ev.key, Key::Command('b' | 'i' | 'u' | 's' | 'e' | 'h'))
+        && !state.env.read_only
+    {
+        let mark = match ev.key {
+            Key::Command('b') => Mark::Bold,
+            Key::Command('i') => Mark::Italic,
+            Key::Command('u') => Mark::Underline,
+            Key::Command('s') if ev.mods.shift => Mark::Strikethrough,
+            Key::Command('e') => Mark::Code,
+            Key::Command('h') if ev.mods.shift => Mark::Color("yellow_background".into()),
+            _ => return false,
+        };
+        if a == b {
+            if let Some(index) = state.editor.typing_marks.iter().position(|m| m == &mark) {
+                state.editor.typing_marks.remove(index);
+            } else {
+                state.editor.typing_marks.push(mark);
+            }
+        } else {
+            let action = actions::annotate_selection(
+                state.records,
+                &state.env.ctx,
+                &id,
+                a.min(b)..a.max(b),
+                &mark,
+            );
+            run(&mut state, action, true, now);
+        }
+        return true;
+    }
+    if ev.mods.cmd && ev.mods.alt && !state.env.read_only {
+        if let Key::Command(c @ '0'..='9') = ev.key {
+            let kind = match c {
+                '0' => "text",
+                '1' => "header",
+                '2' => "sub_header",
+                '3' => "sub_sub_header",
+                '4' => "to_do",
+                '5' => "bulleted_list",
+                '6' => "numbered_list",
+                '7' => "toggle",
+                '8' => "code",
+                _ => "page",
+            };
+            let action = actions::turn_into(state.records, &state.env.ctx, &id, kind);
+            run(&mut state, action, true, now);
+            return true;
+        }
+    }
+    if ev.mods.cmd && ev.mods.shift && matches!(ev.key, Key::Up | Key::Down) && !state.env.read_only
+    {
+        let dir = if matches!(ev.key, Key::Up) {
+            actions::Direction::Up
+        } else {
+            actions::Direction::Down
+        };
+        let action = actions::move_blocks(state.records, &state.env.ctx, &[&id], dir);
+        run(&mut state, action, true, now);
+        return true;
+    }
+    if ev.is_command('d') && !state.env.read_only {
+        let action = actions::duplicate(state.records, &state.env.ctx, &[&id]);
+        run(&mut state, action, true, now);
+        return true;
+    }
+    match &ev.key {
+        Key::Text(value) if !state.env.read_only && !ev.mods.cmd && !ev.mods.ctrl => {
+            insert(&mut state, &id, a, b, value, now)
+        }
+        Key::Enter if !state.env.read_only && ev.mods.cmd => {
+            if let Some(block) = state.records.block(&id) {
+                match block.block_type() {
+                    "to_do" => {
+                        let action = actions::toggle_todo(state.records, &state.env.ctx, &id);
+                        run(&mut state, action, true, now);
+                    }
+                    "toggle" => {
+                        let open = !state.env.toggles_open.contains(&id);
+                        state
+                            .editor
+                            .effects
+                            .push(EditorEffect::SetToggle { block_id: id, open });
+                    }
+                    "page" => state.editor.effects.push(EditorEffect::OpenPage {
+                        page_id: id,
+                        new_tab: false,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        Key::Enter if !state.env.read_only && ev.mods.shift => {
+            insert(&mut state, &id, a, b, "\n", now)
+        }
+        Key::Enter if !state.env.read_only => {
+            let is_code = state
+                .records
+                .block(&id)
+                .is_some_and(|b| b.block_type() == "code");
+            if is_code {
+                insert(&mut state, &id, a, b, "\n", now);
+            } else if a != b {
+                enter_selection(&mut state, &id, a, b, now);
+            } else {
+                let action = actions::enter(
+                    state.records,
+                    &state.env.ctx,
+                    &id,
+                    b,
+                    state.env.toggles_open.contains(&id),
+                );
+                run(&mut state, action, true, now);
+            }
+        }
+        Key::Tab if !state.env.read_only => {
+            let action = if ev.mods.shift {
+                actions::outdent(state.records, &state.env.ctx, &[&id])
+            } else {
+                actions::indent(state.records, &state.env.ctx, &[&id])
+            };
+            run(&mut state, action, true, now);
+        }
+        Key::Backspace | Key::Delete if !state.env.read_only => {
+            if a != b {
+                let action =
+                    actions::delete_range(state.records, &state.env.ctx, &id, a.min(b)..a.max(b));
+                run(&mut state, action, false, now);
+            } else if matches!(ev.key, Key::Backspace) && b == 0 {
+                let prev = adjacent(&state, &id, false);
+                let action = actions::backspace_at_start(
+                    state.records,
+                    &state.env.ctx,
+                    &id,
+                    prev.as_deref(),
+                );
+                run(&mut state, action, true, now);
+            } else if matches!(ev.key, Key::Delete) && b == body.len() {
+                if let Some(next) = adjacent(&state, &id, true) {
+                    let action = actions::delete_forward(state.records, &state.env.ctx, &id, &next);
+                    run(&mut state, action, true, now);
+                }
+            } else {
+                let mut engine = rune_edit::TextEdit::new(body.clone());
+                engine.anchor = a;
+                engine.focus = b;
+                engine.key_in(ev, None);
+                let start = engine.focus.min(b);
+                let end = if matches!(ev.key, Key::Backspace) {
+                    b
+                } else {
+                    b + body.len() - engine.text.len()
+                };
+                if start < end {
+                    let action =
+                        actions::delete_range(state.records, &state.env.ctx, &id, start..end);
+                    run(&mut state, action, false, now);
+                }
+            }
+        }
+        Key::Up | Key::Down => {
+            let down = matches!(ev.key, Key::Down);
+            if ev.mods.cmd {
+                let ids = crate::render::visible_ids(
+                    state.records,
+                    state.editor.page_id(),
+                    &state.env.toggles_open,
+                );
+                if let Some(target) = if down { ids.last() } else { ids.first() } {
+                    let end = if down { text(&state, target).len() } else { 0 };
+                    state.editor.selection = Some(Selection::caret(target.clone(), end));
+                }
+            } else {
+                let layout = state.editor.layouts.borrow().get(&id).cloned();
+                if let Some(current) = layout {
+                    let flow = current.layout.view();
+                    let affinity = rune::text::parley::Affinity::Downstream;
+                    let goal = state.editor.goal_x.unwrap_or_else(|| {
+                        flow.caret(b, affinity, current.scale).x0 as f32 / current.scale
+                    });
+                    state.editor.goal_x = Some(goal);
+                    let inside =
+                        flow.move_line_strict(b, affinity, down, Some(goal * current.scale));
+                    if let Some((offset, _, _)) = inside {
+                        state.editor.selection = Some(Selection::Text {
+                            block: id,
+                            anchor: if ev.mods.shift { a } else { offset },
+                            focus: offset,
+                        });
+                    } else if let Some(next) = adjacent(&state, &id, down) {
+                        let target = state.editor.layouts.borrow().get(&next).cloned();
+                        let offset = target
+                            .map(|entry| {
+                                entry
+                                    .layout
+                                    .view()
+                                    .edge_line_hit(goal * entry.scale, down)
+                                    .0
+                            })
+                            .unwrap_or(if down { 0 } else { text(&state, &next).len() });
+                        let len = text(&state, &next).len();
+                        let offset = offset.min(len);
+                        state.editor.selection = Some(if ev.mods.shift {
+                            Selection::Cross {
+                                anchor_block: id,
+                                anchor: a,
+                                focus_block: next,
+                                focus: offset,
+                            }
+                        } else {
+                            Selection::caret(next, offset)
+                        });
+                    }
+                }
+            }
+        }
+        Key::Left | Key::Right | Key::Home | Key::End => {
+            let down = matches!(ev.key, Key::Right | Key::Down);
+            let at_edge = (a == b || ev.mods.shift)
+                && ((matches!(ev.key, Key::Left) && b == 0)
+                    || (matches!(ev.key, Key::Right) && b == body.len()));
+            if at_edge {
+                if let Some(next) = adjacent(&state, &id, down) {
+                    let end = if down { 0 } else { text(&state, &next).len() };
+                    state.editor.selection = Some(if ev.mods.shift {
+                        Selection::Cross {
+                            anchor_block: id,
+                            anchor: a,
+                            focus_block: next,
+                            focus: end,
+                        }
+                    } else {
+                        Selection::caret(next, end)
+                    });
+                }
+            } else {
+                let mut engine = rune_edit::TextEdit::new(body);
+                engine.anchor = a;
+                engine.focus = b;
+                let layout = state.editor.layouts.borrow().get(&id).cloned();
+                engine.key_in(ev, layout.as_ref().map(|entry| entry.layout.view()));
+                state.editor.selection = Some(Selection::Text {
+                    block: id,
+                    anchor: engine.anchor,
+                    focus: engine.focus,
+                });
+            }
+        }
+        _ => return false,
+    }
+    if matches!(ev.key, Key::Backspace | Key::Delete) {
+        update_slash(&mut state);
+    }
+    true
+}
+pub(crate) fn commit_ime(mut state: EditorMut<'_>, value: &str, now: f64) {
+    if state.env.read_only {
+        return;
+    }
+    if let Some(Selection::Text {
+        block,
+        anchor,
+        focus,
+    }) = state.editor.selection.clone()
+    {
+        insert(&mut state, &block, anchor, focus, value, now);
+    }
+}

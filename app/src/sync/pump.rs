@@ -1,0 +1,175 @@
+//! The write pump: durable-queue bookkeeping between the UI, the store and
+//! the WriteSender.
+//!
+//! The UI thread never touches sqlite: it serializes a transaction and
+//! hands it to the pump thread. The pump makes it durable first
+//! (`StoreHandle::enqueue_tx` blocks here, not on the UI thread), then
+//! forwards it to the batching WriteSender. Ack/failure callbacks run on
+//! the sender's own thread and only touch the shared tx-id→seq mapping, the
+//! store handle and the UI event channel.
+
+use crossbeam_channel::{unbounded, Receiver, Sender};
+use notion_api::{Client, WriteSender};
+use notion_api::write_sender::AckFn;
+use notion_store::StoreHandle;
+use rustc_hash::FxHashMap;
+use rune::Waker;
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+
+/// What the pump tells the UI thread.
+#[derive(Debug)]
+pub enum PumpEvent {
+    Queued,
+    Acked { count: usize },
+    Failed {
+        count: usize,
+        retryable: bool,
+        unauthorized: bool,
+        /// (table, id) touched by the failed transactions, for a rollback
+        /// resync.
+        affected: Vec<(String, String)>,
+    },
+}
+
+type SeqMap = Arc<Mutex<FxHashMap<String, i64>>>;
+
+enum Msg {
+    /// A serialized transaction: durable first, then handed to the sender.
+    Tx { value: Value, structural: bool },
+    /// Re-send everything still in the durable queue (startup, retry,
+    /// re-login).
+    ResendPending,
+}
+
+pub struct Pump {
+    tx: Sender<Msg>,
+    events: Receiver<PumpEvent>,
+}
+
+impl Pump {
+    /// Starts the pump thread and the batching WriteSender bound to
+    /// `client`. `waker` wakes the app after every event.
+    pub fn new(store: StoreHandle, client: Arc<Client>, waker: Waker) -> Pump {
+        let (msg_tx, msg_rx) = unbounded::<Msg>();
+        let (event_tx, event_rx) = unbounded::<PumpEvent>();
+        let pump_event_tx = event_tx.clone();
+        let seqs: SeqMap = Arc::new(Mutex::new(FxHashMap::default()));
+
+        // The sender's ack/failure callback: map transactions back to queue
+        // rows and report to the UI.
+        let ack_store = store.clone();
+        let ack_seqs = seqs.clone();
+        let ack_waker = waker.clone();
+        let ack = AckFn(move |transactions: &[Value], error: Option<&notion_api::Error>| {
+            let count = transactions.len();
+            let mut affected = Vec::new();
+            let mut seqs = ack_seqs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for transaction in transactions {
+                let Some(tx_id) = transaction["id"].as_str() else { continue };
+                let Some(&seq) = seqs.get(tx_id) else { continue };
+                match error {
+                    None => {
+                        ack_store.ack_tx(seq);
+                        seqs.remove(tx_id);
+                    }
+                    Some(err) => ack_store.fail_tx(seq, err.to_string()),
+                }
+                for op in transaction["operations"].as_array().into_iter().flatten() {
+                    if let (Some(table), Some(id)) = (
+                        op["pointer"]["table"].as_str(),
+                        op["pointer"]["id"].as_str(),
+                    ) {
+                        let entry = (table.to_owned(), id.to_owned());
+                        if !affected.contains(&entry) {
+                            affected.push(entry);
+                        }
+                    }
+                }
+            }
+            drop(seqs);
+            let _ = match error {
+                None => event_tx.send(PumpEvent::Acked { count }),
+                Some(err) => event_tx.send(PumpEvent::Failed {
+                    count,
+                    retryable: err.is_retryable_transport(),
+                    unauthorized: matches!(err, notion_api::Error::Unauthorized),
+                    affected,
+                }),
+            };
+            ack_waker();
+        });
+
+        // The WriteSender owns its batching loop on its own thread, with
+        // the callback above wired in at construction.
+        let sender = WriteSender::new(client, Box::new(ack));
+
+        let pump_store = store;
+        let pump_waker = waker;
+        std::thread::Builder::new()
+            .name("notion-write-pump".into())
+            .spawn(move || {
+                while let Ok(msg) = msg_rx.recv() {
+                    match msg {
+                        Msg::Tx { value, structural } => {
+                            let tx_id = value["id"].as_str().unwrap_or_default().to_owned();
+                            let json = serde_json::to_string(&value).unwrap_or_default();
+                            if let Ok(seq) = pump_store.enqueue_tx(json) {
+                                seqs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .insert(tx_id, seq);
+                            }
+                            if structural {
+                                sender.queue_structural(value);
+                            } else {
+                                sender.queue(value);
+                            }
+                            let _ = pump_event_tx.send(PumpEvent::Queued);
+                            pump_waker();
+                        }
+                        Msg::ResendPending => {
+                            let Ok(rows) = pump_store.pending_queue() else { continue };
+                            let mut seqs = seqs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            for row in rows {
+                                let Ok(value) = serde_json::from_str::<Value>(&row.tx_json) else { continue };
+                                let tx_id = value["id"].as_str().unwrap_or_default().to_owned();
+                                seqs.insert(tx_id, row.seq);
+                                // Re-sends batch like typing; the rows arrive
+                                // ordered by seq.
+                                sender.queue(value);
+                            }
+                            drop(seqs);
+                        }
+                    }
+                }
+            })
+            .expect("write pump thread");
+
+        Pump { tx: msg_tx, events: event_rx }
+    }
+
+    /// Queues one transaction; `structural` flushes immediately.
+    pub fn queue(&self, value: Value, structural: bool) {
+        let _ = self.tx.send(Msg::Tx { value, structural });
+    }
+
+    /// Re-sends every pending/failed queue row, in order.
+    pub fn resend_pending(&self) {
+        let _ = self.tx.send(Msg::ResendPending);
+    }
+
+    pub fn events(&self) -> &Receiver<PumpEvent> {
+        &self.events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pump_types_are_sendable() {
+        fn assert_send<T: Send>() {}
+        assert_send::<PumpEvent>();
+        assert_send::<Msg>();
+    }
+}

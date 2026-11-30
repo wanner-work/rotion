@@ -1,0 +1,68 @@
+//! Toasts: small state, root-mounted overlay (the opencode-rune status
+//! toast pattern: explicit state, expiry as due times on the app clock,
+//! poll retires them, and no timer runs while the stack is empty).
+
+use notion_model::Operation;
+
+/// What the optional toast action does.
+#[derive(Clone, Debug)]
+pub enum ToastAction {
+    /// Undo an archive: inverse ops applied locally and sent as one undo
+    /// transaction.
+    UndoArchive { ops: Vec<Operation> },
+}
+
+pub struct Toast {
+    pub id: u64,
+    pub message: String,
+    pub action: Option<(String, ToastAction)>,
+    /// App-clock seconds when the toast retires.
+    pub due: f64,
+}
+
+#[derive(Default)]
+pub struct Toasts {
+    toasts: Vec<Toast>,
+    next_id: u64,
+}
+
+impl Toasts {
+    /// Shows a toast for a few seconds. A toast with the same message
+    /// replaces the old one (resets its timer).
+    pub fn show(
+        &mut self,
+        message: impl Into<String>,
+        action: Option<(String, ToastAction)>,
+        now: f64,
+        secs: f64,
+    ) -> u64 {
+        let message = message.into();
+        if let Some(existing) = self.toasts.iter_mut().find(|toast| toast.message == message) {
+            existing.due = now + secs;
+            return existing.id;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.toasts.push(Toast { id, message, action, due: now + secs });
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+        id
+    }
+
+    pub fn dismiss(&mut self, id: u64) {
+        self.toasts.retain(|toast| toast.id != id);
+    }
+
+    /// Retires expired toasts; returns the earliest due time left (for
+    /// Tx::wake_at).
+    pub fn advance(&mut self, now: f64) -> Option<f64> {
+        self.toasts.retain(|toast| toast.due > now);
+        self.toasts.iter().map(|toast| toast.due).reduce(f64::min)
+    }
+
+    pub fn active(&self) -> &[Toast] {
+        &self.toasts
+    }
+
+}

@@ -1,0 +1,7 @@
+[
+  {"t":0.15,"type":"tap","key":"text-p"},
+  {"t":0.25,"type":"key","name":"a","cmd":true},
+  {"t":0.45,"type":"mark","name":"selection"},
+  {"t":0.65,"type":"key","name":"b","cmd":true},
+  {"t":0.85,"type":"mark","name":"done"}
+]

@@ -6,3 +6,14 @@ license.workspace = true
 
 [dependencies]
 rune = { workspace = true }
+notion-api = { workspace = true }
+notion-model = { workspace = true }
+notion-store = { workspace = true }
+notion-editor = { workspace = true }
+notion-ui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+rustc-hash = { workspace = true }
+uuid = { workspace = true }
+log = { workspace = true }

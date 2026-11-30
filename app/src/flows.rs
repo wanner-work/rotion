@@ -1,0 +1,691 @@
+//! Event application and the app's flows: drains (poll), job results,
+//! navigation, the write path and sidebar actions.
+
+use crate::state::{AppEvent, AppState, Phase};
+use crate::tabs::{Entry, Location};
+use notion_api::bodies::SyncRecordRequest;
+use rune::Tx;
+use serde_json::Value;
+
+/// Toast lifetime in seconds.
+pub(crate) const TOAST_SECS: f64 = 4.0;
+
+impl AppState {
+    // ==================================================================
+    // Drains, called from poll.
+    // ==================================================================
+
+    /// Worker-to-UI events: login results, startup data.
+    pub fn drain_events(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let Some(events) = self.events.clone() else { return false };
+        while let Ok(event) = events.try_recv() {
+            changed = true;
+            match event {
+                AppEvent::LoginDone(Ok(session)) => {
+                    self.begin_with_session(session, tx);
+                }
+                AppEvent::LoginDone(Err(err)) => {
+                    self.onboarding.busy = false;
+                    self.onboarding.error = Some(match err {
+                        notion_api::LoginError::Canceled => "Login canceled".to_owned(),
+                        notion_api::LoginError::Failed(e) => format!("Login failed: {e}"),
+                        _ => "Login failed".to_owned(),
+                    });
+                    tx.instant();
+                }
+                AppEvent::StartupLoaded(data) => {
+                    self.finish_startup(*data, tx);
+                }
+                AppEvent::StartupFailed(message) => {
+                    self.phase = Phase::Onboarding;
+                    self.onboarding.busy = false;
+                    self.onboarding.error = Some(message);
+                    tx.instant();
+                }
+                AppEvent::NoSession => {
+                    if self.phase == Phase::Launching {
+                        self.phase = Phase::Onboarding;
+                        tx.instant();
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Write pump events: acks, failures, pending counts.
+    pub fn drain_pump(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let events: Vec<crate::sync::PumpEvent> = {
+            let Some(pump) = self.sync.pump() else { return false };
+            let mut batch = Vec::new();
+            while let Ok(event) = pump.events().try_recv() {
+                batch.push(event);
+            }
+            batch
+        };
+        for event in events {
+            changed = true;
+            let now = tx.clock();
+            match event {
+                crate::sync::PumpEvent::Queued => {
+                    self.wq.step(crate::sync::WqEvent::Queued);
+                }
+                crate::sync::PumpEvent::Acked { count } => {
+                    let effects = self.wq.step(crate::sync::WqEvent::Acked { count });
+                    changed |= apply_wq_effects(self, effects);
+                }
+                crate::sync::PumpEvent::Failed { count, retryable, unauthorized, affected } => {
+                    // Rollback: resync everything the failed batch touched.
+                    self.resync_records(&affected, tx);
+                    let effects = self.wq.step(crate::sync::WqEvent::Failed {
+                        count,
+                        retryable,
+                        unauthorized,
+                        now,
+                    });
+                    changed |= apply_wq_effects(self, effects);
+                }
+            }
+        }
+        changed
+    }
+
+    /// ApiWorker results.
+    pub fn drain_worker(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let batch: Vec<notion_api::WorkerResult> = {
+            let Some(results) = self.sync.results() else { return false };
+            let mut batch = Vec::new();
+            while let Ok(result) = results.try_recv() {
+                batch.push(result);
+            }
+            batch
+        };
+        for result in batch {
+            let Some(kind) = self.sync.take_kind(result.id) else { continue };
+            changed |= self.apply_job(kind, result.result, tx);
+        }
+        changed
+    }
+
+    /// Remote quick-find results (debounced via rune Latest).
+    pub fn drain_quick_find(&mut self, _tx: &mut Tx) -> bool {
+        let Some((query, response)) = self.quick_find.remote.take() else { return false };
+        if !self.quick_find.open || response.is_null() {
+            return false;
+        }
+        self.merge_records(&response);
+        let remote = crate::quick_find::parse_remote(&response);
+        let local = crate::quick_find::local_hits(self, &query);
+        self.quick_find.mix_hits(local, remote);
+        true
+    }
+
+    /// Editor effects from the active tab's editor.
+    pub fn drain_editor_effects(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let effects = match self.tabs.active_tab_mut() {
+            Some(tab) => tab.editor.drain_effects(),
+            None => Vec::new(),
+        };
+        for effect in effects {
+            changed = true;
+            use notion_editor::EditorEffect::*;
+            match effect {
+                Commit { transactions, flush_now } => {
+                    self.commit_transactions(&transactions, flush_now);
+                    if flush_now {
+                        tx.instant();
+                    }
+                }
+                OpenPage { page_id, new_tab } => {
+                    self.open_location(Location::Page(page_id), new_tab, tx);
+                }
+                OpenUrl(url) => {
+                    let _ = tx.open_url(&url);
+                }
+                SetToggle { block_id, open } => {
+                    self.set_toggle(&block_id, open);
+                }
+                SearchMentions { req, query } => {
+                    self.sync.submit_search(&query, Some(req));
+                }
+                UploadImage { .. } => {
+                    self.toast("Image upload arrives with P3", tx);
+                }
+                Toast(message) => {
+                    self.toast(message, tx);
+                }
+            }
+        }
+        changed
+    }
+
+    /// Refreshes the flattened block list of the active page when the
+    /// records, the page or the toggles changed since the last refresh.
+    pub fn refresh_flattened(&mut self) -> bool {
+        let key = (
+            rune::Tracked::version(&self.records),
+            self.current_page().map(str::to_owned),
+            self.toggles_version,
+        );
+        if key == self.flattened_key {
+            return false;
+        }
+        self.flattened_key = key;
+        self.flattened = crate::page_host::flattened_blocks(self);
+        true
+    }
+
+    /// Timers: the open page's ~5 s poll, toast expiry, write retries.
+    pub fn advance_timers(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        // Toast expiry.
+        if let Some(due) = self.toasts.advance(now) {
+            changed = true;
+            tx.wake_at(due);
+        }
+        // Write-queue retry.
+        if let Some((attempt, due)) = self.wq.scheduled()
+            && now >= due
+        {
+            let effects = self.wq.step(crate::sync::WqEvent::RetryDue { attempt, now });
+            changed |= apply_wq_effects(self, effects);
+        }
+        if let Some((_, due)) = self.wq.scheduled() {
+            tx.wake_at(due);
+        }
+        // Open-page poll (only while online and signed in).
+        if self.phase == Phase::Ready
+            && self.sync.is_ready()
+            && self.wq.is_online()
+            && !self.wq.needs_login()
+            && !self.sync.page_poll_busy
+            && now >= self.sync.page_poll_due
+        {
+            if let Some(requests) = self.open_page_requests() {
+                self.sync.page_poll_busy = true;
+                self.sync.submit_sync_records(requests);
+            }
+            self.sync.page_poll_due = now + crate::sync::PAGE_POLL_INTERVAL;
+            tx.wake_at(self.sync.page_poll_due);
+        } else if self.sync.is_ready() {
+            tx.wake_at(self.sync.page_poll_due.max(now));
+        }
+        changed
+    }
+
+    // ==================================================================
+    // Job results.
+    // ==================================================================
+
+    fn apply_job(&mut self, kind: crate::sync::JobKind, result: Result<Value, notion_api::Error>, tx: &mut Tx) -> bool {
+        let value = match result {
+            Ok(value) => value,
+            Err(err) => {
+                // Never let a failed poll block the next one.
+                self.sync.page_poll_busy = false;
+                match err {
+                    notion_api::Error::Unauthorized => {
+                        self.unauthorized(tx);
+                    }
+                    notion_api::Error::Network(_) | notion_api::Error::RateLimited => {
+                        // Silent: the next poll or retry covers it.
+                    }
+                    other => {
+                        let label = match &kind {
+                            crate::sync::JobKind::LoadPage(_) => "Could not load page",
+                            crate::sync::JobKind::QueryDb { .. } => "Could not load database",
+                            crate::sync::JobKind::Search { .. } => "Search failed",
+                            crate::sync::JobKind::SpacesInitial => "Could not load workspaces",
+                            _ => "Request failed",
+                        };
+                        let message = format!("{label}: {other}");
+                        self.toasts.show(message, None, tx.clock(), TOAST_SECS);
+                        log::warn!("job failed: {kind:?}: {other}");
+                    }
+                }
+                return false;
+            }
+        };
+        match kind {
+            crate::sync::JobKind::SpacesInitial => {
+                let merged = self.merge_records(&value);
+                self.refresh_spaces();
+                if let Some(space_id) = self.active_space.clone() {
+                    self.sync.submit_sidebar_sections(&space_id);
+                }
+                self.ensure_first_page(tx);
+                merged > 0
+            }
+            crate::sync::JobKind::SidebarSections => self.merge_records(&value) > 0,
+            crate::sync::JobKind::LoadPage(page_id) => {
+                let merged = self.merge_records(&value);
+                if merged > 0 && self.current_page() == Some(page_id.as_str()) {
+                    self.notify_editor_records_changed();
+                }
+                // A database tab whose block just loaded can mount now.
+                if let Some(Location::Db(block_id)) = self.active_location() {
+                    if block_id == page_id && !self.db.contains_key(&block_id) {
+                        let view_id = crate::db::view_ids(&self.records, &block_id)
+                            .first()
+                            .cloned()
+                            .unwrap_or_default();
+                        if !view_id.is_empty() {
+                            let state = self.db.entry(block_id.clone()).or_default();
+                            state.loading = true;
+                            self.sync.submit_query_db(&block_id, &view_id);
+                        }
+                    }
+                }
+                true
+            }
+            crate::sync::JobKind::SyncRecords => {
+                self.sync.page_poll_busy = false;
+                let merged = self.merge_records(&value);
+                if merged > 0 {
+                    self.notify_editor_records_changed();
+                }
+                true
+            }
+            crate::sync::JobKind::Search { query, mention_req } => {
+                let merged = self.merge_records(&value);
+                if let Some(req) = mention_req {
+                    let results = parse_mention_results(&value);
+                    if let Some(tab) = self.tabs.active_tab_mut() {
+                        tab.editor.set_mention_results(req, results);
+                    }
+                    return merged > 0;
+                }
+                let remote = crate::quick_find::parse_remote(&value);
+                let local = crate::quick_find::local_hits(self, &query);
+                self.quick_find.mix_hits(local, remote);
+                true
+            }
+            crate::sync::JobKind::QueryDb { block_id, .. } => {
+                let merged = self.merge_records(&value);
+                let rows = value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>();
+                let has_rows = !rows.is_empty();
+                if let Some(state) = self.db.get_mut(&block_id) {
+                    state.rows = rows;
+                    state.loading = false;
+                }
+                merged > 0 || has_rows
+            }
+        }
+    }
+
+    /// 401/403 anywhere: the session is gone. Back to onboarding; queue and
+    /// store stay untouched (spec 3.5).
+    fn unauthorized(&mut self, tx: &mut Tx) -> bool {
+        if self.phase == Phase::Onboarding {
+            return false;
+        }
+        self.phase = Phase::Onboarding;
+        self.onboarding.busy = false;
+        self.onboarding.error = None;
+        self.onboarding_note = Some("Session expired - log in again. Pending changes are kept.".to_owned());
+        self.wq.state = crate::sync::WqState::NeedsLogin;
+        self.sync.disconnect();
+        tx.instant();
+        true
+    }
+
+    // ==================================================================
+    // Navigation.
+    // ==================================================================
+
+    /// Opens a location: in the active tab, or a new one. Loads what the
+    /// location needs (page chunks or the db query) and persists tabs.
+    pub fn open_location(&mut self, location: Location, new_tab: bool, tx: &mut Tx) {
+        let location = self.resolved_location(location);
+        if new_tab {
+            self.tabs.open_new(location);
+        } else {
+            self.tabs.open(location);
+        }
+        self.workspace_menu = false;
+        self.row_menu = None;
+        self.open_current_page(tx);
+        self.persist_tabs();
+        tx.instant();
+    }
+
+    /// A page that is actually a database opens the database view.
+    fn resolved_location(&self, location: Location) -> Location {
+        match &location {
+            Location::Page(id) => {
+                let is_db = self.records.get("block", id).is_some_and(|record| {
+                    matches!(
+                        record.value["type"].as_str(),
+                        Some("collection_view_page" | "collection_view")
+                    )
+                });
+                if is_db { Location::Db(id.clone()) } else { location }
+            }
+            Location::Db(_) => location,
+        }
+    }
+
+    /// Cmd-[ / Cmd-].
+    pub fn go_history(&mut self, forward: bool, tx: &mut Tx) -> bool {
+        let moved = match self.tabs.active_tab_mut() {
+            Some(tab) => tab.go(forward).is_some(),
+            None => false,
+        };
+        if moved {
+            self.open_current_page(tx);
+            self.persist_tabs();
+            tx.instant();
+        }
+        moved
+    }
+
+    /// Makes sure the active tab's location is loaded (stale-while-
+    /// revalidate) and the db state exists.
+    pub fn open_current_page(&mut self, tx: &mut Tx) {
+        let Some(tab) = self.tabs.active_tab() else { return };
+        let Some(entry) = tab.current().cloned() else { return };
+        match &entry.location {
+            Location::Page(page_id) => {
+                if crate::sidebar_tree::needs_fetch(&self.records, page_id) {
+                    self.sync.submit_load_page(page_id);
+                }
+            }
+            Location::Db(block_id) => {
+                let view_id = self
+                    .records
+                    .get("block", block_id)
+                    .and_then(|record| record.value["view_ids"].as_array())
+                    .and_then(|views| views.first())
+                    .and_then(|view| view.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                if view_id.is_empty() {
+                    // The block's records are not loaded yet; the page load
+                    // below brings them, and apply_job re-runs this.
+                    self.sync.submit_load_page(block_id);
+                } else {
+                    let known = self.db.contains_key(block_id);
+                    let state = self.db.entry(block_id.clone()).or_default();
+                    if !known {
+                        state.loading = true;
+                        self.sync.submit_query_db(block_id, &view_id);
+                    }
+                }
+            }
+        }
+        // Poll the fresh state right away.
+        if let Some(requests) = self.open_page_requests() {
+            self.sync.submit_sync_records(requests);
+        }
+        self.sync.page_poll_due = tx.clock() + crate::sync::PAGE_POLL_INTERVAL;
+        tx.wake_at(self.sync.page_poll_due);
+    }
+
+    /// After login/launch: put something on screen when the tab is empty.
+    fn ensure_first_page(&mut self, tx: &mut Tx) {
+        if self.tabs.active_tab().is_some_and(|tab| tab.current().is_some()) {
+            return;
+        }
+        let first = self
+            .space_view_pages()
+            .into_iter()
+            .next()
+            .map(|id| self.resolved_location(Location::Page(id)));
+        if let Some(location) = first {
+            self.tabs.open(location);
+            self.open_current_page(tx);
+            self.persist_tabs();
+        }
+    }
+
+    /// Top-level pages of the active space view: favorites first, then
+    /// teamspaces, then private.
+    pub fn space_view_pages(&self) -> Vec<String> {
+        let Some(view_id) = self.active_space_view_id() else { return Vec::new() };
+        let Some(view) = self.records.space_view(view_id) else { return Vec::new() };
+        let mut pages: Vec<String> = Vec::new();
+        let mut push = |ids: Vec<&str>| {
+            for id in ids {
+                if !pages.iter().any(|seen| seen == id) {
+                    pages.push(id.to_owned());
+                }
+            }
+        };
+        push(view.bookmarked_pages().collect());
+        for team_id in view.joined_teams() {
+            if let Some(team) = self.records.team(team_id) {
+                push(team.pages().collect());
+            }
+        }
+        push(view.private_pages().collect());
+        pages
+    }
+
+    /// The active tab's current location.
+    pub fn active_location(&self) -> Option<Location> {
+        self.tabs.active_tab().and_then(|tab| tab.current().map(|entry| entry.location.clone()))
+    }
+
+    /// The active tab's page id (databases excluded).
+    pub fn current_page(&self) -> Option<&str> {
+        match &self.tabs.active_tab()?.current()?.location {
+            Location::Page(id) => Some(id.as_str()),
+            Location::Db(_) => None,
+        }
+    }
+
+    /// The syncRecordValues request set for polling the open page: the page
+    /// block plus its loaded children, each with its version.
+    fn open_page_requests(&self) -> Option<Vec<SyncRecordRequest>> {
+        let page_id = self.current_page()?.to_owned();
+        let space_id = self.active_space.clone()?;
+        let page_version = self
+            .records
+            .get("block", &page_id)
+            .map(|record| record.version as i64)
+            .unwrap_or(-1);
+        let mut requests = vec![SyncRecordRequest::new("block", &page_id, Some(space_id.clone()), page_version)];
+        if let Some(block) = self.records.get("block", &page_id) {
+            for child in block.value["content"].as_array().into_iter().flatten() {
+                let Some(child_id) = child.as_str() else { continue };
+                let version = self
+                    .records
+                    .get("block", child_id)
+                    .map(|record| record.version as i64)
+                    .unwrap_or(-1);
+                requests.push(SyncRecordRequest::new("block", child_id, Some(space_id.clone()), version));
+            }
+        }
+        Some(requests)
+    }
+
+    /// App focus (or a manual refresh): poll the open page now.
+    pub fn focus_refresh(&mut self, tx: &mut Tx) {
+        if self.phase != crate::state::Phase::Ready || !self.sync.is_ready() {
+            return;
+        }
+        if let Some(requests) = self.open_page_requests() {
+            self.sync.submit_sync_records(requests);
+        }
+        self.sync.page_poll_due = tx.clock() + crate::sync::PAGE_POLL_INTERVAL;
+        tx.wake_at(self.sync.page_poll_due);
+    }
+
+    /// Resyncs records after a failed batch (rollback).
+    pub fn resync_records(&mut self, ids: &[(String, String)], _tx: &mut Tx) {
+        let Some(space_id) = self.active_space.clone() else { return };
+        let requests: Vec<SyncRecordRequest> = ids
+            .iter()
+            .map(|(table, id)| {
+                let space = if table == "block" { Some(space_id.clone()) } else { None };
+                SyncRecordRequest::new(table.clone(), id.clone(), space, -1)
+            })
+            .collect();
+        if !requests.is_empty() {
+            self.sync.submit_sync_records(requests);
+        }
+    }
+
+    /// Tells the active editor which blocks changed remotely.
+    pub fn notify_editor_records_changed(&mut self) {
+        let page_id = match self.current_page() {
+            Some(id) => id.to_owned(),
+            None => return,
+        };
+        let changed: Vec<String> = self
+            .records
+            .get("block", &page_id)
+            .map(|record| {
+                record.value["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|child| child.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(tab) = self.tabs.active_tab_mut() {
+            let mut ids = changed;
+            ids.push(page_id);
+            tab.editor.records_changed(&ids);
+        }
+    }
+
+    /// A sidebar row was expanded/collapsed.
+    pub fn toggle_sidebar_row(&mut self, id: &str, tx: &mut Tx) {
+        if self.sidebar.toggle(id) && crate::sidebar_tree::needs_fetch(&self.records, id) {
+            self.sync.submit_load_page(id);
+        }
+        tx.instant();
+    }
+
+    /// Hover prefetch for sidebar rows (spec 5.1: prefetch + cache).
+    pub fn prefetch_page(&mut self, id: &str) {
+        if self.prefetched.contains(id) || !crate::sidebar_tree::needs_fetch(&self.records, id) {
+            return;
+        }
+        self.prefetched.insert(id.to_owned());
+        self.sync.submit_load_page(id);
+    }
+
+    /// Editor toggle state (SetToggle effect): local + persisted.
+    pub fn set_toggle(&mut self, block_id: &str, open: bool) {
+        if open {
+            self.toggles_open.insert(block_id.to_owned());
+        } else {
+            self.toggles_open.remove(block_id);
+        }
+        self.toggles_version += 1;
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.toggle_set(block_id, open);
+        }
+    }
+
+    /// Quick find input changed: local hits now, remote search debounced.
+    pub fn quick_find_changed(&mut self) {
+        let query = self.quick_find.query.text.trim().to_owned();
+        self.quick_find.hits = crate::quick_find::local_hits(self, &query);
+        self.quick_find.selected = 0;
+        let Some(client) = self.sync.client.clone() else {
+            self.quick_find.remote.cancel();
+            return;
+        };
+        if query.is_empty() {
+            self.quick_find.remote.cancel();
+            return;
+        }
+        let space_id = self.active_space.clone().unwrap_or_default();
+        self.quick_find.remote.request((client, space_id, query), |(client, space_id, query)| {
+            let response = client
+                .search_quick_find(&query, &space_id, &[], &[])
+                .unwrap_or(serde_json::Value::Null);
+            (query, response)
+        });
+    }
+
+    // The write path lives in writes.rs.
+}
+
+/// Applies the write machine's effects (toasts, kill switch, resends).
+fn apply_wq_effects(s: &mut AppState, effects: rune::machine::Effects<crate::sync::WqEffect>) -> bool {
+    let mut changed = false;
+    for effect in effects {
+        changed = true;
+        match effect {
+            crate::sync::WqEffect::WakeAt(_) => {
+                // advance_timers polls wq.scheduled() and wakes on its own.
+            }
+            crate::sync::WqEffect::ResendQueue => {
+                if let Some(pump) = s.sync.pump() {
+                    pump.resend_pending();
+                }
+            }
+            crate::sync::WqEffect::KillSwitch => {
+                if let Some(client) = s.sync.client.clone() {
+                    client.set_read_only(true);
+                }
+            }
+            crate::sync::WqEffect::ShowToast(message) => {
+                s.toasts.show(message, None, 0.0, TOAST_SECS);
+            }
+        }
+    }
+    changed
+}
+
+/// Parses a mention-menu search response into editor results.
+fn parse_mention_results(value: &Value) -> Vec<notion_editor::MentionResult> {
+    use notion_editor::{MentionKind, MentionResult};
+    value["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|result| {
+            let id = result["id"].as_str()?.to_owned();
+            let title = value["recordMap"]["block"][&id]["value"]["value"]["properties"]["title"]
+                .as_array()
+                .map(|segments| {
+                    segments
+                        .iter()
+                        .filter_map(|segment| segment[0].as_str())
+                        .collect::<String>()
+                })
+                .unwrap_or_else(|| "Untitled".to_owned());
+            Some(MentionResult { kind: MentionKind::Page, id, title, icon: None })
+        })
+        .collect()
+}
+
+/// The workspace menu: switch the active workspace.
+pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
+    s.active_space = Some(space_id.to_owned());
+    if let Some(client) = s.sync.client.clone() {
+        client.set_space_id(Some(space_id.to_owned()));
+    }
+    if let Some(store) = s.store.as_ref().map(|store| store.handle().clone()) {
+        store.kv_set("active_space", &serde_json::to_string(space_id).unwrap_or_default());
+    }
+    s.workspace_menu = false;
+    s.sidebar.expanded.clear();
+    s.sync.submit_sidebar_sections(space_id);
+    s.open_current_page(tx);
+    tx.instant();
+}
+
+/// Used by tests and scenes to install a tab at a location directly.
+pub fn set_tab_location(s: &mut AppState, location: Location) {
+    let location = s.resolved_location(location);
+    s.tabs.open(location.clone());
+    if let Some(tab) = s.tabs.active_tab_mut() {
+        tab.entries = vec![Entry { location, scroll_y: 0.0 }];
+        tab.cursor = 0;
+    }
+}
