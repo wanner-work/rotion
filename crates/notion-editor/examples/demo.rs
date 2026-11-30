@@ -47,6 +47,7 @@ fn init() -> State {
         ),
         ("div", "divider", ""),
         ("bookmark", "bookmark", "Notion"),
+        ("project", "page", "Project Roadmap"),
     ];
     let ids: Vec<&str> = items.iter().map(|i| i.0).collect();
     let page = json!({"id":"page", "type":"page", "alive":true, "space_id":"space", "properties":{"title":[["Notion Rune Lab"]]}, "format":{"page_icon":"📝"}, "content":ids});
@@ -73,6 +74,17 @@ fn lens(s: &mut State) -> EditorMut<'_> {
         env: s.env.clone(),
     }
 }
+fn large_scene(s: &mut State) {
+    let ids: Vec<String> = (0..2000).map(|i| format!("large-{i}")).collect();
+    let mut records = RecordMap::new();
+    records.insert(Pointer::block("page", "space"), editable(json!({"id":"page","type":"page","space_id":"space","alive":true,"properties":{"title":[["Large page"]]},"content":ids})));
+    for i in 0..2000 {
+        let id = format!("large-{i}");
+        records.insert(Pointer::block(&id, "space"), editable(json!({"id":id,"type":"text","space_id":"space","parent_id":"page","parent_table":"block","alive":true,"properties":{"title":[[format!("Block {i}: a short editable paragraph.")]]}})));
+    }
+    s.records = records;
+    s.editor = Editor::new("page");
+}
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = Pal::from_cx(cx);
     let env = EditorEnv {
@@ -84,19 +96,24 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
+        .on_paste_content(|s: &mut State, content, tx| lens(s).on_paste(content, tx))
         .child(s.editor.view(&s.records, &env, p, cx, lens))
 }
 fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
     s.editor.poll(tx, lens);
     let mut changed = false;
     for effect in s.editor.drain_effects() {
-        if let EditorEffect::SetToggle { block_id, open } = effect {
-            if open {
-                s.env.toggles_open.insert(block_id);
-            } else {
-                s.env.toggles_open.remove(&block_id);
+        match effect {
+            EditorEffect::SetToggle { block_id, open } => {
+                if open {
+                    s.env.toggles_open.insert(block_id);
+                } else {
+                    s.env.toggles_open.remove(&block_id);
+                }
+                changed = true;
             }
-            changed = true;
+            EditorEffect::Toast(message) => eprintln!("editor: {message}"),
+            _ => {}
         }
     }
     changed
@@ -104,6 +121,7 @@ fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
 fn main() {
     let spec = AppSpec {
         poll: Some(poll),
+        scenes: &[("large", large_scene)],
         ..AppSpec::new("Notion Rune", (1000.0, 800.0), init, view)
     };
     rune::App::new(spec)

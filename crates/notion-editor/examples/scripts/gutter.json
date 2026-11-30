@@ -1,0 +1,6 @@
+[
+  {"t":0.2,"type":"move","key":"text-p"},
+  {"t":0.5,"type":"move","key":"gutter-handle-p"},
+  {"t":0.8,"type":"tap","key":"gutter-handle-p"},
+  {"t":1.1,"type":"mark","name":"menu"}
+]

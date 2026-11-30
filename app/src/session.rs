@@ -18,6 +18,8 @@ pub struct OnboardingState {
     pub error: Option<String>,
     /// A login window or the startup worker is in flight.
     pub busy: bool,
+    /// The advanced cookie/token form is opt-in; browser login is the primary path.
+    pub show_token: bool,
 }
 
 impl AppState {
@@ -298,20 +300,26 @@ pub fn refresh_client_version(store: StoreHandle) {
 // Onboarding views.
 // ----------------------------------------------------------------------
 
-/// The onboarding screen: logo, primary login button, token fallback.
+/// The onboarding screen: a raised card, ink primary action and an
+/// opt-in token fallback for browsers that block SSO.
 pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
     let busy = s.onboarding.busy;
     let button_label = if busy { "Opening login…" } else { "Log in with Notion" };
     let login = row()
-        .h(38.0)
-        .px(18.0)
+        .key("login-button")
+        .w_full()
+        .h(40.0)
         .center()
         .radius(8.0)
-        .fill(p.accent)
-        .hover(p.accent.mix(Color::WHITE, 0.12))
+        .fill(p.button)
+        .hover(p.button.mix(if p.dark { Color::BLACK } else { Color::WHITE }, 0.08))
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .role("button")
         .label("Log in with Notion")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 2.0, p.accent.alpha(0.42))
         .on_press_tx(move |s: &mut AppState, tx| {
             if !s.onboarding.busy {
                 s.start_login();
@@ -319,78 +327,123 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             }
         })
         .gap(8.0)
-        .child(icons::ic(&icons::LOG_IN, 16.0, Color::WHITE))
-        .child(text(button_label).font(notion_ui::TextStyles::CHROME_LARGE).color(Color::WHITE));
-    let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
-        .on_edit(|s: &mut AppState| &mut s.onboarding.token);
-    let user = notion_ui::widgets::input(p, &s.onboarding.user_id, "notion_user_id cookie")
-        .on_edit(|s: &mut AppState| &mut s.onboarding.user_id);
-    let paste = row()
-        .h(38.0)
-        .px(18.0)
-        .center()
-        .radius(8.0)
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .role("button")
-        .label("Continue with token")
-        .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
-        .child(text("Continue with token").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text));
+        .child(icons::ic(&icons::LOG_IN, 16.0, p.button_text))
+        .child(text(button_label).font(notion_ui::TextStyles::CHROME_LARGE).color(p.button_text));
 
-    let error = s
-        .onboarding
-        .error
-        .clone()
-        .or_else(|| s.onboarding_note.clone())
-        .map(|message| {
-            row()
-                .w_fit()
-                .h_fit()
-                .px(10.0)
-                .py(6.0)
-                .radius(6.0)
-                .border(1.0, p.danger.alpha(0.22))
-                .gap(7.0)
-                .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
-                .child(text(message).font(notion_ui::TextStyles::CHROME).color(p.danger))
-        });
+    let toggle_label = if s.onboarding.show_token { "Hide token sign-in" } else { "Use a token instead" };
+    let token_toggle = row()
+        .key("token-toggle")
+        .h(32.0)
+        .px(8.0)
+        .center()
+        .gap(6.0)
+        .radius(6.0)
+        .hover_fill(p.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .role("button")
+        .label(toggle_label)
+        .focusable(true)
+        .press_on_return()
+        .expanded(s.onboarding.show_token)
+        .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
+        .on_press_tx(|s: &mut AppState, tx| {
+            s.onboarding.show_token = !s.onboarding.show_token;
+            tx.motion(rune::Spring::new(0.22, 0.0));
+        })
+        .child(icons::ic(if s.onboarding.show_token { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0, p.text_faint))
+        .child(text(toggle_label).font(notion_ui::TextStyles::CHROME).color(p.text_muted));
+
+    let token_form = s.onboarding.show_token.then(|| {
+        let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
+            .on_edit(|s: &mut AppState| &mut s.onboarding.token);
+        let user = notion_ui::widgets::input(p, &s.onboarding.user_id, "notion_user_id cookie")
+            .on_edit(|s: &mut AppState| &mut s.onboarding.user_id);
+        let paste = row()
+            .key("token-submit")
+            .w_full()
+            .h(38.0)
+            .center()
+            .radius(8.0)
+            .border(1.0, p.border_strong)
+            .hover_fill(p.hover)
+            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+            .role("button")
+            .label("Continue with token")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
+            .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
+            .child(text("Continue with token").font(notion_ui::TextStyles::CHROME_MEDIUM).color(p.text));
+        col()
+            .key("token-form")
+            .w_full()
+            .gap(10.0)
+            .motion(rune::Spring::new(0.22, 0.0))
+            .child(
+                text("Paste token_v2 and notion_user_id from a signed-in browser.")
+                    .font(notion_ui::TextStyles::CHROME_SMALL)
+                    .color(p.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(token)
+            .child(user)
+            .child(paste)
+    });
+
+    let error = s.onboarding.error.clone().or_else(|| s.onboarding_note.clone()).map(|message| {
+        row()
+            .w_full()
+            .h_fit()
+            .px(10.0)
+            .py(8.0)
+            .gap(7.0)
+            .radius(8.0)
+            .fill(p.danger.alpha(0.06))
+            .border(1.0, p.danger.alpha(0.22))
+            .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
+            .child(text(message).font(notion_ui::TextStyles::CHROME_SMALL).color(p.danger).wrap().grow(1.0))
+    });
 
     col()
         .w_full()
         .h_full()
         .center()
-        .fill(p.bg)
+        .fill(p.sidebar_bg)
         .child(
             col()
-                .w(360.0)
-                .gap(14.0)
+                .key("onboarding-card")
+                .w(420.0)
+                .padding(32.0)
+                .gap(18.0)
+                .fill(p.surface)
+                .radius(14.0)
+                .border(1.0, p.border)
+                .shadow(12.0, 32.0, p.shadow)
                 .child(
                     col()
-                        .gap(8.0)
+                        .w_full()
+                        .gap(10.0)
                         .center()
                         .child(
                             row()
-                                .size(34.0, 34.0)
+                                .size(44.0, 44.0)
                                 .center()
-                                .fill(p.accent)
-                                .radius(10.0)
-                                .child(text("N").font(notion_ui::TextStyles::CHROME_LARGE).color(Color::WHITE)),
+                                .fill(p.button)
+                                .radius(12.0)
+                                .child(text("N").font(notion_ui::TextStyles::CHROME_TITLE).color(p.button_text)),
                         )
-                        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text)),
-                )
-                .child(login)
-                .child(
-                    col()
-                        .gap(8.0)
+                        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_TITLE).color(p.text))
                         .child(
-                            text("SSO or Google blocked? Paste cookies from a signed-in browser:")
-                                .font(notion_ui::TextStyles::CHROME_SMALL)
+                            text("A fast, native home for your Notion workspace.")
+                                .font(notion_ui::TextStyles::CHROME)
                                 .color(p.text_muted),
-                        )
-                        .child(token)
-                        .child(user)
-                        .child(paste),
+                        ),
                 )
+                .child(row().h(4.0))
+                .child(login)
+                .child(token_toggle)
+                .children(token_form)
                 .children(error),
         )
 }
@@ -402,6 +455,6 @@ pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .h_full()
         .center()
-        .fill(p.bg)
+        .fill(p.sidebar_bg)
         .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text_faint))
 }

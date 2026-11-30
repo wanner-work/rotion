@@ -1,0 +1,7 @@
+[
+  {"t":0.2,"type":"tap","key":"text-large-0","wait_s":5},
+  {"t":0.4,"type":"type","text":"x"},
+  {"t":0.7,"type":"mark","name":"typed"},
+  {"t":0.9,"type":"wheel","key":"editor-scroll-page","dy":-1000},
+  {"t":1.4,"type":"mark","name":"scrolled"}
+]

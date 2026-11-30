@@ -13,6 +13,28 @@ pub(crate) struct Command {
     pub kind: &'static str,
     pub aliases: &'static str,
 }
+impl Command {
+    /// The Lucide static and short description shown in the slash menu.
+    pub fn presentation(self) -> (&'static rune::Icon, &'static str) {
+        use notion_ui::icons as i;
+        match self.kind {
+            "text" => (&i::TYPE, "Just start writing with plain text."),
+            "header" => (&i::HEADING_1, "Big section heading.  ⌘⌥1"),
+            "sub_header" => (&i::HEADING_2, "Medium section heading.  ⌘⌥2"),
+            "sub_sub_header" => (&i::HEADING_3, "Small section heading.  ⌘⌥3"),
+            "bulleted_list" => (&i::LIST, "Create a simple bulleted list."),
+            "numbered_list" => (&i::LIST_ORDERED, "Create a numbered list."),
+            "to_do" => (&i::SQUARE_CHECK, "Track tasks with a to-do list."),
+            "toggle" => (&i::CHEVRON_RIGHT, "Hide content inside a toggle."),
+            "quote" => (&i::QUOTE, "Capture a quote."),
+            "code" => (&i::CODE, "Capture a code snippet."),
+            "callout" => (&i::LIGHTBULB, "Make writing stand out."),
+            "divider" => (&i::MINUS, "Visually divide blocks."),
+            "page" => (&i::FILE_TEXT, "Create a sub-page."),
+            _ => (&i::TYPE, ""),
+        }
+    }
+}
 pub(crate) const COMMANDS: &[Command] = &[
     Command {
         title: "Text",

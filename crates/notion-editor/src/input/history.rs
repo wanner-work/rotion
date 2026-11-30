@@ -1,7 +1,7 @@
 //! Transaction commits and per-page undo/redo.
 use super::*;
 
-pub(super) fn apply(state: &mut EditorMut<'_>, action: Action, structural: bool, now: f64) -> bool {
+pub(crate) fn apply(state: &mut EditorMut<'_>, action: Action, structural: bool, now: f64) -> bool {
     let before = state.editor.selection.clone();
     let caret = action.caret.clone();
     if let Err(err) = action.apply(state.records) {
@@ -25,6 +25,7 @@ pub(super) fn apply(state: &mut EditorMut<'_>, action: Action, structural: bool,
     }
     let transactions: Vec<_> = action.transactions().cloned().collect();
     if !transactions.is_empty() {
+        state.editor.invalidate_transactions(&transactions);
         let after = state.editor.selection.clone();
         let group = !structural
             && state
@@ -101,6 +102,9 @@ pub(super) fn history(state: &mut EditorMut<'_>, redo: bool, now: f64) {
                 state.env.ctx.time_ms,
                 h.ops,
             );
+            state
+                .editor
+                .invalidate_transactions(std::slice::from_ref(&tx));
             let inverse = History {
                 ops,
                 before: h.before,

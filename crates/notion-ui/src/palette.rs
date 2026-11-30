@@ -32,6 +32,11 @@ pub struct Pal {
     pub danger: Color,
     pub success: Color,
     pub shadow: Color,
+    /// Ink-filled primary actions and their contrasting label.
+    pub button: Color,
+    pub button_text: Color,
+    /// Slightly firmer than a panel hairline; used for fields and keycaps.
+    pub border_strong: Color,
     colors: [ColorPair; 10],
 }
 
@@ -58,6 +63,9 @@ impl Pal {
             danger: token("danger"),
             success: token("success"),
             shadow: token("shadow"),
+            button: token("button"),
+            button_text: token("button_text"),
+            border_strong: token("border_strong"),
             colors: NOTION_COLORS.map(|name| ColorPair {
                 text: token(name),
                 background: token(&format!("{name}_background")),

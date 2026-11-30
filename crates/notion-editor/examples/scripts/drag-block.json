@@ -1,0 +1,7 @@
+[
+  {"t":0.1,"type":"move","key":"text-num"},
+  {"t":0.35,"type":"move","key":"gutter-handle-num"},
+  {"t":0.6,"type":"drag","key":"gutter-handle-num","to":"text-bullet","dur":0.8},
+  {"t":1.15,"type":"mark","name":"dragging"},
+  {"t":1.7,"type":"mark","name":"done"}
+]

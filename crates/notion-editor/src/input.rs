@@ -1,8 +1,13 @@
 //! Input, local action application and per-editor undo history.
+mod clipboard;
 mod filter;
+pub(crate) use clipboard::{copy_selection, paste};
+mod format;
+pub(crate) use format::{LinkPrompt, annotate, commit_link, open_link};
 mod history;
+pub(crate) use history::apply;
 pub(crate) use history::toggle_todo;
-use history::{apply, history, run};
+use history::{history, run};
 mod selection;
 use crate::{EditorEffect, EditorMut};
 use notion_model::{Action, CaretHint, ClientId, Mark, Operation, Transaction, actions};
@@ -100,9 +105,17 @@ fn insert(state: &mut EditorMut<'_>, id: &str, a: usize, b: usize, value: &str, 
                     }
                 }
             }
+        } else if !caret_at_end {
+            if let Some(Selection::Text { focus, .. }) = state.editor.selection.clone() {
+                self::filter::inline_at_cursor(state, id, focus, now);
+            }
         }
         update_slash(state);
+        crate::mention::update(state);
     }
+}
+pub(crate) fn open_slash(state: &mut EditorMut<'_>, id: &str, now: f64) {
+    insert(state, id, 0, 0, "/", now);
 }
 fn update_slash(state: &mut EditorMut<'_>) {
     let Some(Selection::Text {
@@ -139,7 +152,7 @@ fn update_slash(state: &mut EditorMut<'_>) {
         return;
     }
     let found = crate::menus::matches(query);
-    if found.is_empty() && query.len() >= 2 {
+    if found.is_empty() && query.chars().count() >= 3 {
         state.editor.slash = None;
         return;
     }
@@ -190,6 +203,7 @@ pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
         match result {
             Ok(()) => {
                 *state.records = staged;
+                state.editor.invalidate_structure();
                 let after = Some(Selection::caret(menu.block.clone(), menu.start));
                 state.editor.undo.push(History {
                     ops: inverse,
@@ -255,6 +269,36 @@ fn stage_action(
     Ok(())
 }
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
+    if state.editor.block_menu.is_some() && matches!(ev.key, Key::Escape) {
+        state.editor.block_menu = None;
+        return true;
+    }
+    if state.editor.mention.is_some() {
+        match ev.key {
+            Key::Escape => {
+                state.editor.mention = None;
+                return true;
+            }
+            Key::Up | Key::Down => {
+                let menu = state.editor.mention.as_mut().unwrap();
+                let len = menu.results.len();
+                if len > 0 {
+                    menu.selected = if matches!(ev.key, Key::Down) {
+                        (menu.selected + 1) % len
+                    } else {
+                        (menu.selected + len - 1) % len
+                    };
+                }
+                return true;
+            }
+            Key::Enter | Key::Tab if !state.env.read_only => {
+                let index = state.editor.mention.as_ref().unwrap().selected;
+                crate::mention::accept(state, index, now);
+                return true;
+            }
+            _ => {}
+        }
+    }
     let Some(selection) = state.editor.selection.clone() else {
         return false;
     };
@@ -441,6 +485,10 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     let body = text(&state, &id);
     let a = boundary(&body, anchor);
     let b = boundary(&body, focus);
+    if ev.is_command('k') && !state.env.read_only {
+        open_link(&mut state, &id, a.min(b)..a.max(b));
+        return true;
+    }
     if ev.is_command('a') {
         if state.editor.select_all_armed {
             if let Some(page) = state.records.block(state.editor.page_id()) {
@@ -482,14 +530,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 state.editor.typing_marks.push(mark);
             }
         } else {
-            let action = actions::annotate_selection(
-                state.records,
-                &state.env.ctx,
-                &id,
-                a.min(b)..a.max(b),
-                &mark,
-            );
-            run(&mut state, action, true, now);
+            annotate(&mut state, &id, a.min(b)..a.max(b), mark, now);
         }
         return true;
     }
@@ -639,13 +680,17 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 if let Some(current) = layout {
                     let flow = current.layout.view();
                     let affinity = rune::text::parley::Affinity::Downstream;
+                    let display =
+                        crate::render::display_offset(state.editor, state.records, &id, b);
                     let goal = state.editor.goal_x.unwrap_or_else(|| {
-                        flow.caret(b, affinity, current.scale).x0 as f32 / current.scale
+                        flow.caret(display, affinity, current.scale).x0 as f32 / current.scale
                     });
                     state.editor.goal_x = Some(goal);
                     let inside =
-                        flow.move_line_strict(b, affinity, down, Some(goal * current.scale));
+                        flow.move_line_strict(display, affinity, down, Some(goal * current.scale));
                     if let Some((offset, _, _)) = inside {
+                        let offset =
+                            crate::render::model_offset(state.editor, state.records, &id, offset);
                         state.editor.selection = Some(Selection::Text {
                             block: id,
                             anchor: if ev.mods.shift { a } else { offset },
@@ -660,6 +705,14 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                                     .view()
                                     .edge_line_hit(goal * entry.scale, down)
                                     .0
+                            })
+                            .map(|offset| {
+                                crate::render::model_offset(
+                                    state.editor,
+                                    state.records,
+                                    &next,
+                                    offset,
+                                )
                             })
                             .unwrap_or(if down { 0 } else { text(&state, &next).len() });
                         let len = text(&state, &next).len();
@@ -698,11 +751,23 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                     });
                 }
             } else {
+                let has_mentions = state
+                    .records
+                    .block(&id)
+                    .and_then(|b| b.crdt().ok())
+                    .is_some_and(|t| t.spans().iter().any(|s| s.mark.is_mention()));
                 let mut engine = rune_edit::TextEdit::new(body);
                 engine.anchor = a;
                 engine.focus = b;
                 let layout = state.editor.layouts.borrow().get(&id).cloned();
-                engine.key_in(ev, layout.as_ref().map(|entry| entry.layout.view()));
+                engine.key_in(
+                    ev,
+                    if has_mentions {
+                        None
+                    } else {
+                        layout.as_ref().map(|entry| entry.layout.view())
+                    },
+                );
                 state.editor.selection = Some(Selection::Text {
                     block: id,
                     anchor: engine.anchor,
@@ -714,6 +779,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     }
     if matches!(ev.key, Key::Backspace | Key::Delete) {
         update_slash(&mut state);
+        crate::mention::update(&mut state);
     }
     true
 }

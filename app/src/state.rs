@@ -87,6 +87,8 @@ pub struct AppState {
     pub spaces: Vec<SpaceInfo>,
     pub active_space: Option<String>,
     pub sidebar: Sidebar,
+    /// Hide the sidebar while keeping the current page and tab state intact.
+    pub sidebar_hidden: bool,
     pub tabs: Tabs,
     /// The workspace switcher's popover.
     pub workspace_menu: bool,

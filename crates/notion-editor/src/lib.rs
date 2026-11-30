@@ -2,7 +2,9 @@
 use notion_model::{EditContext, RecordMap, Transaction};
 use rustc_hash::FxHashSet;
 use std::path::PathBuf;
+mod gutter;
 mod input;
+mod mention;
 mod menus;
 mod render;
 
@@ -23,6 +25,14 @@ pub struct EditorMut<'a> {
     pub env: EditorEnvOwned,
 }
 impl EditorMut<'_> {
+    /// Forward a root-level paste event to this editor, when the host receives one.
+    pub fn on_paste(self, content: &rune::ClipboardContent, tx: &mut rune::Tx) {
+        if !self.editor.focused || self.env.read_only {
+            return;
+        }
+        input::paste(self, content, tx.clock());
+        tx.instant();
+    }
     /// Forward Rune's application-level IME events for the active page.
     pub fn on_ime(self, event: &rune::Ime, tx: &mut rune::Tx) -> bool {
         if self.editor.selection.is_none() || !self.editor.focused || self.env.read_only {
@@ -102,6 +112,18 @@ pub struct Editor {
     pending_focus: std::rc::Rc<std::cell::Cell<bool>>,
     select_all_armed: bool,
     typing_marks: Vec<notion_model::Mark>,
+    block_menu: Option<gutter::BlockMenu>,
+    block_drag: Option<gutter::BlockDrag>,
+    link_prompt: Option<input::LinkPrompt>,
+    toolbar_color: bool,
+    mention: Option<mention::MentionMenu>,
+    mention_seq: u64,
+    mention_labels: rustc_hash::FxHashMap<String, String>,
+    paste_plain: bool,
+    document: std::cell::RefCell<Option<render::DocumentCache>>,
+    dirty_rows: std::cell::RefCell<rustc_hash::FxHashSet<String>>,
+    dirty_structure: std::cell::Cell<bool>,
+    document_revision: std::cell::Cell<u64>,
 }
 impl Editor {
     pub fn new(page_id: impl Into<String>) -> Self {
@@ -125,6 +147,18 @@ impl Editor {
             pending_focus: std::rc::Rc::new(std::cell::Cell::new(false)),
             select_all_armed: false,
             typing_marks: Vec::new(),
+            block_menu: None,
+            block_drag: None,
+            link_prompt: None,
+            toolbar_color: false,
+            mention: None,
+            mention_seq: 0,
+            mention_labels: rustc_hash::FxHashMap::default(),
+            paste_plain: false,
+            document: std::cell::RefCell::new(None),
+            dirty_rows: std::cell::RefCell::new(rustc_hash::FxHashSet::default()),
+            dirty_structure: std::cell::Cell::new(true),
+            document_revision: std::cell::Cell::new(0),
         }
     }
     pub fn page_id(&self) -> &str {
@@ -143,7 +177,20 @@ impl Editor {
     pub fn drain_effects(&mut self) -> Vec<EditorEffect> {
         std::mem::take(&mut self.effects)
     }
-    pub fn set_mention_results(&mut self, _req: u64, _results: Vec<MentionResult>) {}
+    pub fn set_mention_results(&mut self, req: u64, results: Vec<MentionResult>) {
+        if let Some(menu) = self.mention.as_mut().filter(|m| m.req == req) {
+            for item in results {
+                if (!menu.pages_only || item.kind == MentionKind::Page)
+                    && !menu
+                        .results
+                        .iter()
+                        .any(|old| old.kind == item.kind && old.id == item.id)
+                {
+                    menu.results.push(item);
+                }
+            }
+        }
+    }
     pub fn focus_title(&mut self) {
         self.selection = Some(input::Selection::caret(self.page_id.clone(), 0));
         self.pending_focus.set(true);
@@ -156,7 +203,7 @@ impl Editor {
         self.scroll_y.set(y);
         self.pending_scroll.set(Some(y));
     }
-    /// Drive edge scrolling while a text-selection drag is active. Call from the host poll hook.
+    /// Drive edge scrolling while a text or block drag is active. Call from the host poll hook.
     pub fn poll<S: 'static>(
         &mut self,
         tx: &mut rune::Tx,
@@ -181,15 +228,15 @@ impl Editor {
         }
         let key = format!("editor-scroll-{}", self.page_id);
         tx.scroll_to_y(key.clone(), (self.scroll_y.get() + speed).max(0.0));
-        render::pick_drag(
-            tx,
-            key,
-            [
-                x.clamp(left + 1.0, left + width - 1.0),
-                y.clamp(top + 1.0, top + height - 1.0),
-            ],
-            lens,
-        );
+        let point = [
+            x.clamp(left + 1.0, left + width - 1.0),
+            y.clamp(top + 1.0, top + height - 1.0),
+        ];
+        if let Some(drag) = &self.block_drag {
+            render::pick_block(tx, key, point, drag.source.clone(), lens);
+        } else {
+            render::pick_drag(tx, key, point, lens);
+        }
         tx.wake_after(std::time::Duration::from_millis(16));
         false
     }
@@ -198,6 +245,39 @@ impl Editor {
         for id in changed_block_ids {
             layouts.remove(id);
         }
+        self.invalidate_structure();
+    }
+    pub(crate) fn invalidate_structure(&self) {
+        self.dirty_structure.set(true);
+        self.document_revision
+            .set(self.document_revision.get().wrapping_add(1));
+    }
+    pub(crate) fn invalidate_transactions(&self, transactions: &[Transaction]) {
+        let mut rows = self.dirty_rows.borrow_mut();
+        for op in transactions.iter().flat_map(|t| &t.operations) {
+            if op.pointer.table != "block" {
+                continue;
+            }
+            rows.insert(op.pointer.id.clone());
+            if matches!(
+                op.command.as_str(),
+                "set"
+                    | "listAfter"
+                    | "listBefore"
+                    | "listRemove"
+                    | "insertChildrenAfter"
+                    | "moveTextSlice"
+                    | "moveTextSliceIntoBlock"
+            ) || (op.command == "update"
+                && (op.args.get("type").is_some()
+                    || op.args.get("parent_id").is_some()
+                    || op.args.get("alive").is_some()))
+            {
+                self.dirty_structure.set(true);
+            }
+        }
+        self.document_revision
+            .set(self.document_revision.get().wrapping_add(1));
     }
 }
 

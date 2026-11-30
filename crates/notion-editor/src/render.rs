@@ -1,6 +1,9 @@
 //! Flatten the visible document and render its mounted rows.
 mod blocks;
+mod gutter_view;
+mod mention_view;
 mod text_view;
+mod toolbar_view;
 use crate::input::Selection;
 use crate::{Editor, EditorEffect, EditorEnv, EditorMut};
 use blocks::block_view;
@@ -10,7 +13,7 @@ use rune::{El, GrowthSpec, ScrollSpec, Span, col, el, rich, row, text};
 use rustc_hash::FxHashSet;
 use std::rc::Rc;
 use text_view::editable_text;
-pub(crate) use text_view::pick_drag;
+pub(crate) use {gutter_view::pick_block, text_view::pick_drag};
 
 #[derive(Clone)]
 pub(crate) struct CachedLayout {
@@ -55,23 +58,91 @@ struct Row {
     icon: Option<String>,
     cover: bool,
     segments: Vec<Segment>,
+    source_lengths: Vec<usize>,
     url: Option<String>,
     cells: Vec<Vec<String>>,
     block_color: String,
     language: String,
 }
+pub(crate) struct DocumentCache {
+    rows: Rc<Vec<Rc<Row>>>,
+    indices: rustc_hash::FxHashMap<String, usize>,
+    toggles: FxHashSet<String>,
+}
+fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -> Rc<Vec<Rc<Row>>> {
+    let mut cache = editor.document.borrow_mut();
+    let rebuild = editor.dirty_structure.replace(false)
+        || cache.as_ref().is_none_or(|c| &c.toggles != toggles);
+    if rebuild {
+        let mut rows = flatten(records, &editor.page_id, toggles);
+        for row in &mut rows {
+            apply_mention_labels(row, &editor.mention_labels);
+        }
+        if let Some(page) = rows.first_mut() {
+            page.kind = "page_title".into();
+        }
+        let indices = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.id.clone(), i))
+            .collect();
+        *cache = Some(DocumentCache {
+            rows: Rc::new(rows.into_iter().map(Rc::new).collect()),
+            indices,
+            toggles: toggles.clone(),
+        });
+        editor.dirty_rows.borrow_mut().clear();
+    } else if let Some(cache) = cache.as_mut() {
+        for id in editor.dirty_rows.borrow_mut().drain() {
+            if let (Some(&index), Some(block)) = (cache.indices.get(&id), records.block(&id)) {
+                let previous = &cache.rows[index];
+                let mut row = row_data(
+                    block,
+                    records,
+                    previous.depth,
+                    previous.number,
+                    previous.open,
+                );
+                apply_mention_labels(&mut row, &editor.mention_labels);
+                if index == 0 {
+                    row.kind = "page_title".into();
+                }
+                Rc::make_mut(&mut cache.rows)[index] = Rc::new(row);
+            }
+        }
+    }
+    cache.as_ref().map(|c| c.rows.clone()).unwrap_or_default()
+}
+fn apply_mention_labels(row: &mut Row, labels: &rustc_hash::FxHashMap<String, String>) {
+    for part in &mut row.segments {
+        if part.text != "‣" {
+            continue;
+        }
+        let id = part.marks.iter().find_map(|mark| match mark {
+            Mark::Page { id, .. } | Mark::User(id) => Some(id),
+            _ => None,
+        });
+        if let Some(label) = id.and_then(|id| labels.get(id)) {
+            part.text = label.replace(' ', "\u{00a0}");
+        }
+    }
+}
 
-fn segments(block: Block<'_>, records: &RecordMap) -> Vec<Segment> {
+fn segments(block: Block<'_>, records: &RecordMap) -> (Vec<Segment>, Vec<usize>) {
     let mut parts = block
         .crdt()
         .map(|c| c.segments())
         .unwrap_or_else(|_| block.title_segments());
+    let source_lengths = parts.iter().map(|part| part.text.len()).collect();
     for part in &mut parts {
         for mark in &part.marks {
             match mark {
                 Mark::Page { id, .. } => {
                     if let Some(page) = records.block(id) {
-                        let title = page.title();
+                        let title = page
+                            .crdt()
+                            .map(|t| t.visible_text())
+                            .unwrap_or_else(|_| page.title());
                         if !title.is_empty() {
                             part.text = title;
                         }
@@ -92,10 +163,14 @@ fn segments(block: Block<'_>, records: &RecordMap) -> Vec<Segment> {
                 _ => {}
             }
         }
+        if part.marks.iter().any(Mark::is_mention) {
+            part.text = part.text.replace(' ', "\u{00a0}");
+        }
     }
-    parts
+    (parts, source_lengths)
 }
 fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, open: bool) -> Row {
+    let (segments, source_lengths) = segments(block, records);
     let url = ["source", "link", "url"]
         .iter()
         .find_map(|name| block.properties()[name][0][0].as_str())
@@ -131,7 +206,8 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         checked: block.checked(),
         icon: block.icon().map(str::to_owned),
         cover: block.cover().is_some(),
-        segments: segments(block, records),
+        segments,
+        source_lengths,
         url,
         cells,
         block_color: block.format()["block_color"]
@@ -209,7 +285,7 @@ pub(crate) fn visible_ids(
         .map(|r| r.id)
         .collect()
 }
-fn selection_for_row(sel: &Option<Selection>, rows: &[Row], index: usize) -> Option<Selection> {
+fn selection_for_row(sel: &Option<Selection>, rows: &[Rc<Row>], index: usize) -> Option<Selection> {
     let Some(Selection::Cross {
         anchor_block,
         anchor,
@@ -224,7 +300,7 @@ fn selection_for_row(sel: &Option<Selection>, rows: &[Row], index: usize) -> Opt
     if index < a.min(f) || index > a.max(f) {
         return None;
     }
-    let len: usize = rows[index].segments.iter().map(|s| s.text.len()).sum();
+    let len: usize = rows[index].source_lengths.iter().sum();
     let (start, end) = if a < f {
         (
             if index == a { *anchor } else { 0 },
@@ -246,6 +322,74 @@ fn selection_for_row(sel: &Option<Selection>, rows: &[Row], index: usize) -> Opt
         anchor,
         focus,
     })
+}
+fn model_to_display(row: &Row, index: usize) -> usize {
+    let (mut source, mut display) = (0, 0);
+    for (part, len) in row.segments.iter().zip(&row.source_lengths) {
+        if index <= source + len {
+            if part.marks.iter().any(Mark::is_mention) {
+                return display
+                    + if index.saturating_sub(source) * 2 >= *len {
+                        part.text.len()
+                    } else {
+                        0
+                    };
+            }
+            return display + index.saturating_sub(source).min(part.text.len());
+        }
+        source += len;
+        display += part.text.len();
+    }
+    display
+}
+fn display_to_model(row: &Row, index: usize) -> usize {
+    let (mut source, mut display) = (0, 0);
+    for (part, len) in row.segments.iter().zip(&row.source_lengths) {
+        if index <= display + part.text.len() {
+            if part.marks.iter().any(Mark::is_mention) {
+                return source
+                    + if index.saturating_sub(display) * 2 >= part.text.len() {
+                        *len
+                    } else {
+                        0
+                    };
+            }
+            return source + index.saturating_sub(display).min(*len);
+        }
+        source += len;
+        display += part.text.len();
+    }
+    source
+}
+pub(crate) fn model_offset(
+    editor: &Editor,
+    records: &RecordMap,
+    id: &str,
+    display: usize,
+) -> usize {
+    records
+        .block(id)
+        .map(|b| {
+            let mut row = row_data(b, records, 0, 0, false);
+            apply_mention_labels(&mut row, &editor.mention_labels);
+            display_to_model(&row, display)
+        })
+        .unwrap_or(0)
+}
+pub(crate) fn display_offset(
+    editor: &Editor,
+    records: &RecordMap,
+    id: &str,
+    model: usize,
+) -> usize {
+    records
+        .block(id)
+        .map(|b| {
+            let mut row = row_data(b, records, 0, 0, false);
+            apply_mention_labels(&mut row, &editor.mention_labels);
+            model_to_display(&row, model)
+        })
+        .unwrap_or(0)
 }
 fn number_label(n: usize, depth: usize) -> String {
     match depth % 3 {
@@ -389,10 +533,7 @@ pub(crate) fn view<S: 'static>(
     cx: &mut rune::Cx<S>,
     lens: fn(&mut S) -> EditorMut<'_>,
 ) -> El {
-    let mut data = flatten(records, &editor.page_id, env.toggles_open);
-    if let Some(page) = data.first_mut() {
-        page.kind = "page_title".into();
-    }
+    let mut data = document(editor, records, env.toggles_open);
     let mut painted_selection = editor.selection.clone();
     if !editor.preedit.is_empty() {
         if let Some(Selection::Text {
@@ -401,10 +542,12 @@ pub(crate) fn view<S: 'static>(
             focus,
         }) = &editor.selection
         {
-            if let Some(row) = data.iter_mut().find(|r| &r.id == block) {
-                let start = (*anchor).min(*focus);
-                let end = (*anchor).max(*focus);
+            if let Some(row) = Rc::make_mut(&mut data).iter_mut().find(|r| &r.id == block) {
+                let row = Rc::make_mut(row);
+                let start = model_to_display(row, (*anchor).min(*focus));
+                let end = model_to_display(row, (*anchor).max(*focus));
                 row.segments = display_preedit(&row.segments, start, end, &editor.preedit);
+                row.source_lengths = row.segments.iter().map(|s| s.text.len()).collect();
                 painted_selection = Some(Selection::caret(
                     block.clone(),
                     start + editor.preedit_cursor,
@@ -414,16 +557,15 @@ pub(crate) fn view<S: 'static>(
     }
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    for r in &data {
-        r.id.hash(&mut hash);
-        r.open.hash(&mut hash);
-        r.checked.hash(&mut hash);
-        if let Some(b) = records.block(&r.id) {
-            format!("{:?}", b.value()).hash(&mut hash);
-        }
+    editor.document_revision.get().hash(&mut hash);
+    for id in env.toggles_open {
+        id.hash(&mut hash);
     }
     format!("{:?}", editor.selection).hash(&mut hash);
     format!("{:?}", editor.slash).hash(&mut hash);
+    format!("{:?}{:?}", editor.block_menu, editor.block_drag).hash(&mut hash);
+    format!("{:?}{}", editor.link_prompt, editor.toolbar_color).hash(&mut hash);
+    format!("{:?}", editor.mention).hash(&mut hash);
     editor.preedit.hash(&mut hash);
     editor.focused.hash(&mut hash);
     let version = hash.finish();
@@ -480,7 +622,7 @@ pub(crate) fn view<S: 'static>(
     } else {
         None
     };
-    let selection = if editor.focused {
+    let selection = if editor.focused || editor.link_prompt.is_some() {
         painted_selection
     } else {
         match painted_selection {
@@ -489,6 +631,11 @@ pub(crate) fn view<S: 'static>(
         }
     };
     let slash = editor.slash.clone();
+    let block_menu = editor.block_menu.clone();
+    let block_drag = editor.block_drag.clone();
+    let link_prompt = editor.link_prompt.clone();
+    let toolbar_color = editor.toolbar_color;
+    let mention = editor.mention.clone();
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
@@ -496,7 +643,7 @@ pub(crate) fn view<S: 'static>(
     let pending_scroll = editor.pending_scroll.clone();
     let pending_for_watch = pending_scroll.clone();
     let pending_focus = editor.pending_focus.clone();
-    let rows = Rc::new(data);
+    let rows = data;
     let keys = rows.clone();
     let build = rows.clone();
     let p = Pal::new(pal.dark);
@@ -530,11 +677,28 @@ pub(crate) fn view<S: 'static>(
         })
         .cursor(rune::Cursor::Text)
         .on_key(move |s: &mut S, event, tx| {
+            if event.is_command('c') || event.is_command('x') {
+                return crate::input::copy_selection(lens(s), tx, event.is_command('x'));
+            }
+            if event.is_command('v') {
+                lens(s).editor.paste_plain = event.mods.shift;
+                tx.read_clipboard(move |s: &mut S, content, tx| {
+                    lens(s).on_paste(content, tx);
+                });
+                return true;
+            }
             let handled = crate::input::key(lens(s), event, tx.clock());
+            if lens(s).editor.link_prompt.is_some() {
+                tx.focus("editor-link-input", false);
+            }
             if handled {
                 tx.instant();
             }
             handled
+        })
+        .on_paste_content(move |s: &mut S, content, tx| {
+            crate::input::paste(lens(s), content, tx.clock());
+            tx.instant();
         })
         .w_full()
         .h_full()
@@ -564,10 +728,21 @@ pub(crate) fn view<S: 'static>(
                             .and_then(|l| l.single())
                             .map_or(0, |layout| Rc::as_ptr(layout) as usize);
                         let row_menu = slash.as_ref().filter(|m| m.block == build[i].id);
+                        let gutter_menu = block_menu.as_ref().filter(|m| m.id == build[i].id);
+                        let row_drag = block_drag
+                            .as_ref()
+                            .filter(|d| d.target == build[i].id || d.source == build[i].id);
+                        let row_link = link_prompt
+                            .as_ref()
+                            .filter(|prompt| prompt.block == build[i].id);
+                        let row_mention = mention.as_ref().filter(|menu| menu.block == build[i].id);
                         let row_version = (
                             format!("{:?}", build[i]),
                             format!("{:?}", row_selection),
                             format!("{:?}", row_menu),
+                            format!("{:?}{:?}", gutter_menu, row_drag),
+                            format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
+                            format!("{:?}", row_mention),
                             read_only,
                             p.dark,
                             geometry,
@@ -577,7 +752,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{root_key}:row:{}", build[i].id),
                             row_version,
                             || {
-                                block_view(
+                                let content = block_view(
                                     &build[i],
                                     p,
                                     lens,
@@ -587,6 +762,30 @@ pub(crate) fn view<S: 'static>(
                                     scale,
                                     &root_key,
                                     &slash,
+                                );
+                                let content = toolbar_view::wrap(
+                                    content,
+                                    &build[i],
+                                    p,
+                                    lens,
+                                    &row_selection,
+                                    layout,
+                                    scale,
+                                    &root_key,
+                                    &link_prompt,
+                                    toolbar_color,
+                                );
+                                let content =
+                                    mention_view::wrap(content, &build[i], p, lens, &mention);
+                                gutter_view::wrap(
+                                    content,
+                                    &build[i],
+                                    p,
+                                    lens,
+                                    read_only,
+                                    &root_key,
+                                    &block_menu,
+                                    &block_drag,
                                 )
                             },
                         )

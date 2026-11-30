@@ -1,4 +1,13 @@
-use rune::{TextStyle, tok::Family};
+use rune::{Anim, Curve, Easing, TextStyle, tok::Family};
+
+/// Desktop chrome's 150 ms ease for hover fills and revealed actions.
+pub const HOVER_FADE: Anim = Anim::new(Curve::tween(0.15, Easing::EASE));
+/// The shared shell rhythm, matching OpenCode's floating panels and 28 pt controls.
+pub const PANEL_RADIUS: f32 = 12.0;
+pub const POPOVER_RADIUS: f32 = 12.0;
+pub const CONTROL_H: f32 = 28.0;
+pub const SIDEBAR_ROW_H: f32 = 28.0;
+pub const SHELL_GUTTER: f32 = 6.0;
 
 /// Register in `AppSpec::fonts` for the same variable Inter weights as the chrome reference.
 pub const CHROME_FONTS: &[&[u8]] = &[include_bytes!(
@@ -11,6 +20,7 @@ impl TextStyles {
     pub const CHROME: TextStyle = Self::chrome(13.0, 440.0, 16.0);
     pub const CHROME_MEDIUM: TextStyle = Self::chrome(13.0, 530.0, 16.0);
     pub const CHROME_LARGE: TextStyle = Self::chrome(14.0, 530.0, 20.0);
+    pub const CHROME_TITLE: TextStyle = Self::chrome(22.0, 600.0, 28.0);
     pub const BODY: TextStyle = Self::editor(16.0, 400.0, 24.0);
     pub const TITLE: TextStyle = Self::editor(40.0, 700.0, 48.0);
     pub const H1: TextStyle = Self::editor(30.0, 600.0, 39.0);

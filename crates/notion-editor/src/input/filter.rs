@@ -5,6 +5,83 @@
 //! the post-filter state avoids silently losing one delimiter on undo.
 use super::*;
 
+/// Apply an inline delimiter filter ending at the caret, even when text follows it.
+pub(super) fn inline_at_cursor(state: &mut EditorMut<'_>, id: &str, cursor: usize, now: f64) {
+    let body = super::text(state, id);
+    let Some(before) = body.get(..cursor) else {
+        return;
+    };
+    for (delimiter, mark) in [
+        ("**", Mark::Bold),
+        ("*", Mark::Italic),
+        ("_", Mark::Italic),
+        ("`", Mark::Code),
+        ("~", Mark::Strikethrough),
+    ] {
+        let Some(prefix) = before.strip_suffix(delimiter) else {
+            continue;
+        };
+        let Some(start) = prefix.rfind(delimiter) else {
+            continue;
+        };
+        if start + delimiter.len() >= prefix.len() {
+            continue;
+        }
+        if delimiter == "*" && start > 0 && prefix.as_bytes()[start - 1] == b'*' {
+            return;
+        }
+        let mut staged = state.records.clone();
+        let mut transactions = Vec::new();
+        let mut inverse = Vec::new();
+        let result: notion_model::Result<()> = (|| {
+            let suffix = actions::delete_range(
+                &staged,
+                &state.env.ctx,
+                id,
+                cursor - delimiter.len()..cursor,
+            )?;
+            stage_action(&mut staged, suffix, &mut transactions, &mut inverse)?;
+            let open =
+                actions::delete_range(&staged, &state.env.ctx, id, start..start + delimiter.len())?;
+            stage_action(&mut staged, open, &mut transactions, &mut inverse)?;
+            let end = cursor - 2 * delimiter.len();
+            let annotation =
+                actions::annotate_selection(&staged, &state.env.ctx, id, start..end, &mark)?;
+            stage_action(&mut staged, annotation, &mut transactions, &mut inverse)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                let before = state.editor.selection.clone();
+                let after = Some(Selection::caret(
+                    id.to_owned(),
+                    cursor - 2 * delimiter.len(),
+                ));
+                *state.records = staged;
+                state.editor.invalidate_structure();
+                state.editor.undo.push(History {
+                    ops: inverse,
+                    before,
+                    after: after.clone(),
+                    time: now,
+                    typing: false,
+                });
+                state.editor.redo.clear();
+                state.editor.selection = after;
+                state.editor.effects.push(EditorEffect::Commit {
+                    transactions,
+                    flush_now: true,
+                });
+            }
+            Err(error) => state
+                .editor
+                .effects
+                .push(EditorEffect::Toast(error.to_string())),
+        }
+        return;
+    }
+}
+
 pub(super) fn inline_inverse(
     records: &notion_model::RecordMap,
     context: &notion_model::EditContext,

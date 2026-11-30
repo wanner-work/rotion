@@ -1,0 +1,226 @@
+//! Floating formatting toolbar and link editor.
+use super::*;
+use notion_model::Mark;
+
+pub(super) fn wrap<S: 'static>(
+    content: El,
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    selection: &Option<Selection>,
+    layout: Option<&rune::text::TextLayout>,
+    scale: f32,
+    root: &str,
+    link: &Option<crate::input::LinkPrompt>,
+    colors_open: bool,
+) -> El {
+    let Some(Selection::Text {
+        block,
+        anchor,
+        focus,
+    }) = selection
+    else {
+        return content;
+    };
+    if block != &r.id || (anchor == focus && link.is_none()) {
+        return content;
+    }
+    let Some(layout) = layout else {
+        return content;
+    };
+    let range = (*anchor).min(*focus)..(*anchor).max(*focus);
+    let bounds = layout.view().range_boxes(
+        model_to_display(r, range.start),
+        model_to_display(r, range.end),
+        false,
+    );
+    let x = bounds
+        .first()
+        .map_or_else(
+            || {
+                layout
+                    .view()
+                    .caret(
+                        model_to_display(r, *focus),
+                        rune::text::parley::Affinity::Downstream,
+                        scale,
+                    )
+                    .x0 as f32
+                    / scale
+            },
+            |(b, _)| b.x0 as f32 / scale,
+        )
+        .clamp(0.0, 280.0);
+    let id = r.id.clone();
+    let mut toolbar = row()
+        .key("selection-toolbar")
+        .absolute(x, -41.0)
+        .h(36.0)
+        .padding(3.0)
+        .radius(6.0)
+        .fill(p.bg)
+        .border(1.0, p.border)
+        .shadow(3.0, 10.0, p.shadow)
+        .raise();
+    use notion_ui::icons as icons;
+    let turn_id = id.clone();
+    toolbar = toolbar.child(
+        button("toolbar-turn", p)
+            .child(text("Turn into").font(T::CHROME).color(p.text))
+            .child(icons::ic(&icons::CHEVRON_DOWN, 14.0, p.text_muted))
+            .on_press(move |s: &mut S| {
+                lens(s).editor.block_menu = Some(crate::gutter::BlockMenu {
+                    id: turn_id.clone(),
+                    section: crate::gutter::MenuSection::TurnInto,
+                });
+            }),
+    );
+    for (icon, key, mark) in [
+        (&icons::BOLD, "toolbar-bold", Mark::Bold),
+        (&icons::ITALIC, "toolbar-italic", Mark::Italic),
+        (&icons::UNDERLINE, "toolbar-underline", Mark::Underline),
+        (
+            &icons::STRIKETHROUGH,
+            "toolbar-strike",
+            Mark::Strikethrough,
+        ),
+        (&icons::CODE, "toolbar-code", Mark::Code),
+    ] {
+        let id = id.clone();
+        let range = range.clone();
+        toolbar = toolbar.child(
+            button(key, p)
+                .child(icons::ic(icon, 16.0, p.text))
+                .on_press_tx(move |s: &mut S, tx| {
+                    crate::input::annotate(
+                        &mut lens(s),
+                        &id,
+                        range.clone(),
+                        mark.clone(),
+                        tx.clock(),
+                    );
+                    tx.instant();
+                }),
+        );
+    }
+    let link_id = id.clone();
+    let link_range = range.clone();
+    toolbar = toolbar.child(
+        button("toolbar-link", p)
+            .child(icons::ic(&icons::LINK, 16.0, p.text))
+            .on_press_tx(move |s: &mut S, tx| {
+                crate::input::open_link(&mut lens(s), &link_id, link_range.clone());
+                tx.focus("editor-link-input", false);
+                tx.instant();
+            }),
+    );
+    toolbar = toolbar.child(
+        button("toolbar-color", p)
+            .child(icons::ic(&icons::PALETTE, 16.0, p.text))
+            .on_press(move |s: &mut S| {
+                let e = lens(s).editor;
+                e.toolbar_color = !e.toolbar_color;
+            }),
+    );
+    let mut wrapper = col().w_full().child(content);
+    if anchor != focus {
+        wrapper = wrapper.child(toolbar);
+    }
+    if colors_open && anchor != focus {
+        let mut panel = row()
+            .key("toolbar-colors")
+            .absolute(x, -78.0)
+            .padding(4.0)
+            .gap(2.0)
+            .radius(5.0)
+            .fill(p.bg)
+            .border(1.0, p.border)
+            .raise();
+        for color in notion_ui::NOTION_COLORS {
+            let mark = Mark::Color(color.to_owned());
+            let id = id.clone();
+            let range = range.clone();
+            panel = panel.child(
+                row()
+                    .key(format!("inline-color-{color}"))
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(4.0)
+                    .hover_fill(p.hover)
+                    .child(
+                        text("A")
+                            .font(T::CHROME_MEDIUM)
+                            .color(p.notion_color(color)),
+                    )
+                    .on_press_tx(move |s: &mut S, tx| {
+                        let mut state = lens(s);
+                        state.editor.toolbar_color = false;
+                        crate::input::annotate(
+                            &mut state,
+                            &id,
+                            range.clone(),
+                            mark.clone(),
+                            tx.clock(),
+                        );
+                        tx.instant();
+                    }),
+            );
+        }
+        wrapper = wrapper.child(panel);
+    }
+    if let Some(prompt) = link.as_ref().filter(|prompt| prompt.block == r.id) {
+        let root = root.to_owned();
+        let input = rune::text_input(&prompt.edit, T::CHROME)
+            .key("editor-link-input")
+            .single_line()
+            .w(280.0)
+            .h(36.0)
+            .px(10.0)
+            .color(p.text)
+            .caret(p.caret, p.text_selection)
+            .placeholder("Paste a link", p.text_faint)
+            .fill(p.bg)
+            .radius(5.0)
+            .border(1.0, p.border)
+            .on_edit(move |s: &mut S| {
+                &mut lens(s)
+                    .editor
+                    .link_prompt
+                    .as_mut()
+                    .expect("active link prompt")
+                    .edit
+            })
+            .on_input_key(move |s: &mut S, ev, tx| match ev.key {
+                rune::Key::Enter => {
+                    crate::input::commit_link(lens(s), tx.clock());
+                    tx.focus(root.clone(), false);
+                    tx.instant();
+                    true
+                }
+                rune::Key::Escape => {
+                    lens(s).editor.link_prompt = None;
+                    tx.focus(root.clone(), false);
+                    tx.instant();
+                    true
+                }
+                _ => false,
+            });
+        wrapper = wrapper.child(
+            row()
+                .key("link-prompt")
+                .absolute(x, if anchor == focus { -41.0 } else { -82.0 })
+                .raise()
+                .child(input),
+        );
+    }
+    wrapper
+}
+fn button(key: &str, p: &Pal) -> El {
+    row()
+        .key(key)
+        .px(8.0)
+        .h(28.0)
+        .center()
+        .radius(4.0)
+        .hover_fill(p.hover)
+}

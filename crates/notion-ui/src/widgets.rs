@@ -1,6 +1,7 @@
 //! Stateless chrome. The host owns focus, menus and their selection; no widget performs I/O.
 use crate::{Pal, TextStyles as T, icons};
-use rune::{Color, Cursor, El, Key, TextEdit, Tx, col, row, text, text_input};
+use crate::style::HOVER_FADE;
+use rune::{Color, Cursor, El, Key, Shadow, TextEdit, Tx, col, row, text, text_input};
 use std::rc::Rc;
 
 /// Compact target with keyboard focus ring and press feedback. The glyph may be an SVG or text.
@@ -11,17 +12,18 @@ pub fn icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     row()
-        .size(24.0, 24.0)
+        .size(28.0, 28.0)
         .center()
-        .radius(5.0)
+        .radius(6.0)
         .hover_fill(p.hover)
         .press_fill(p.active)
+        .hover_motion(HOVER_FADE, HOVER_FADE)
         .role("button")
         .label(label)
         .help(label)
         .focusable(true)
         .press_on_return()
-        .focus_ring(1.5, 0.0, p.accent)
+        .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
         .cursor(Cursor::Pointer)
         .on_press_tx(press)
         .child(glyph)
@@ -31,10 +33,19 @@ pub fn kbd(p: &Pal, shortcut: &str) -> El {
     row()
         .px(4.0)
         .h(18.0)
+        .min_w(20.0)
         .center()
         .radius(4.0)
         .border(1.0, p.border)
-        .child(text(shortcut).font(T::CHROME_SMALL).color(p.text_muted))
+        .child(text(shortcut).font(T::CHROME_SMALL).color(p.text_faint))
+}
+
+/// OpenCode's floating elevation: two soft drops around a hairline-edged surface.
+pub fn floating(p: &Pal, body: El) -> El {
+    body.fill(p.surface)
+        .border(1.0, p.border)
+        .box_shadow(Shadow { y: 8.0, blur: 16.0, color: p.shadow, ..Shadow::default() })
+        .box_shadow(Shadow { y: 4.0, blur: 8.0, color: p.shadow.alpha(p.shadow.a * 0.65), ..Shadow::default() })
 }
 
 pub fn pill(p: &Pal, label: &str, name: &str) -> El {
@@ -64,32 +75,34 @@ pub fn input(p: &Pal, edit: &TextEdit, placeholder: &str) -> El {
     text_input(edit, T::CHROME)
         .single_line()
         .align_y(rune::Align::Center)
-        .h(32.0)
-        .px(9.0)
+        .h(36.0)
+        .px(11.0)
         .color(p.text)
         .caret(p.caret, p.text_selection)
         .placeholder(placeholder, p.text_faint)
         .label(placeholder)
-        .radius(6.0)
-        .fill(p.surface)
-        .border(1.0, p.border)
-        .focus_border(p.accent)
+        .radius(8.0)
+        .fill(p.bg)
+        .border(1.0, p.border_strong)
+        .focus_border(p.accent.alpha(0.68))
+        .focus_ring(2.0, 1.0, p.accent.alpha(0.16))
 }
 
 pub fn toast(p: &Pal, message: &str, action: Option<El>) -> El {
-    row()
-        .role("status")
-        .h(36.0)
-        .px(12.0)
-        .gap(10.0)
-        .center_y()
-        .w_fit()
-        .fill(p.surface)
-        .border(1.0, p.border)
-        .radius(8.0)
-        .shadow(3.0, 12.0, p.shadow)
-        .child(text(message).font(T::CHROME).color(p.text).truncate())
-        .children(action)
+    floating(
+        p,
+        row()
+            .role("status")
+            .h(40.0)
+            .px(12.0)
+            .gap(10.0)
+            .center_y()
+            .w_fit()
+            .radius(10.0),
+    )
+    .child(icons::ic(&icons::INFO, 16.0, p.text_muted))
+    .child(text(message).font(T::CHROME).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
+    .children(action)
 }
 
 pub fn tab_item<S: 'static>(
@@ -99,31 +112,22 @@ pub fn tab_item<S: 'static>(
     open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     row()
-        .h(30.0)
-        .px(11.0)
+        .h(28.0)
+        .px(10.0)
+        .gap(7.0)
         .center_y()
-        .radius(6.0)
-        .fill(if selected {
-            p.surface
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(
-            1.0,
-            if selected {
-                p.border
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .hover_fill(if selected { p.surface } else { p.hover })
+        .radius(8.0)
+        .fill(if selected { p.active } else { Color::TRANSPARENT })
+        .hover_fill(if selected { p.active } else { p.hover })
+        .hover_motion(HOVER_FADE, HOVER_FADE)
         .role("tab")
         .label(title)
         .focusable(true)
         .press_on_return()
         .focus_selected(selected)
-        .focus_ring(1.5, 0.0, p.accent)
+        .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
         .on_press_tx(open)
+        .child(icons::ic(&icons::FILE_TEXT, 14.0, if selected { p.text_muted } else { p.text_faint }))
         .child(
             text(title)
                 .font(T::CHROME_MEDIUM)
@@ -150,8 +154,10 @@ pub fn disclosure<S: 'static>(
 ) -> El {
     let label = if expanded { "Collapse" } else { "Expand" };
     let arrow = if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-    icon_button(p, label, icons::ic(arrow, 14.0, p.text_muted), toggle)
+    icon_button(p, label, icons::ic(arrow, 13.0, p.text_muted), toggle)
         .size(18.0, 22.0)
+        .group_opacity(if expanded { 1.0 } else { 0.0 }, 1.0)
+        .opacity_motion(HOVER_FADE)
         .expanded(expanded)
 }
 
@@ -161,12 +167,12 @@ pub fn sidebar_row<S: 'static>(
     open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     row()
-        .h(30.0)
+        .h(crate::style::SIDEBAR_ROW_H)
         .w_full()
         .pl(4.0 + item.depth as f32 * 14.0)
         .pr(4.0)
         .center_y()
-        .gap(3.0)
+        .gap(2.0)
         .radius(6.0)
         .hover_group()
         .fill(if item.selected {
@@ -175,6 +181,7 @@ pub fn sidebar_row<S: 'static>(
             Color::TRANSPARENT
         })
         .hover_fill(if item.selected { p.active } else { p.hover })
+        .hover_motion(HOVER_FADE, HOVER_FADE)
         .child(item.chevron.unwrap_or_else(|| row().w(18.0)))
         .child(
             row()
@@ -187,7 +194,7 @@ pub fn sidebar_row<S: 'static>(
                 .label(item.title)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(1.5, 0.0, p.accent)
+                .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
                 .on_press_tx(open)
                 .child(item.icon)
                 .child(
@@ -233,12 +240,12 @@ pub fn menu_key(key: &Key, highlighted: usize, len: usize) -> Option<MenuAction>
 }
 
 pub fn popover(p: &Pal) -> El {
-    col()
-        .padding(5.0)
-        .radius(9.0)
-        .fill(p.surface)
-        .border(1.0, p.border)
-        .shadow(5.0, 20.0, p.shadow)
+    floating(
+        p,
+        col()
+            .padding(6.0)
+            .radius(crate::style::POPOVER_RADIUS),
+    )
 }
 
 /// Menu contents; place inside `popover`. The caller supplies the active index and handles
@@ -283,9 +290,10 @@ pub fn menu_list<S: 'static>(
                 .px(8.0)
                 .center_y()
                 .gap(8.0)
-                .radius(5.0)
+                .radius(6.0)
                 .fill(if active { p.active } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
+                .hover_motion(HOVER_FADE, HOVER_FADE)
                 .press_fill(p.active)
                 .on_press_tx(move |s, tx| choose(s, MenuAction::Choose(index), tx))
                 .children(item.icon)

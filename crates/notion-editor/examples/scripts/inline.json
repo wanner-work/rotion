@@ -1,0 +1,5 @@
+[
+  {"t":0.15,"type":"tap","key":"text-p"},
+  {"t":0.3,"type":"type","text":"**bold**","every":0.005},
+  {"t":0.8,"type":"mark","name":"done"}
+]

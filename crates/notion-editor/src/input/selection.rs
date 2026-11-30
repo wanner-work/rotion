@@ -64,6 +64,7 @@ pub(super) fn enter_cross(state: &mut EditorMut<'_>, selection: Selection, now: 
             let mut inverse = action.inverse;
             inverse.extend(previous.ops);
             *state.records = staged;
+            state.editor.invalidate_structure();
             state.editor.undo.push(History {
                 ops: inverse,
                 before: Some(selection),
@@ -107,6 +108,7 @@ pub(super) fn enter_selection(state: &mut EditorMut<'_>, id: &str, a: usize, b: 
     match result {
         Ok(CaretHint::Text { block_id, offset }) => {
             *state.records = staged;
+            state.editor.invalidate_structure();
             let after = Some(Selection::caret(block_id, offset));
             state.editor.undo.push(History {
                 ops: inverse,
@@ -235,6 +237,7 @@ pub(super) fn replace_cross(
     match result {
         Ok(()) => {
             *state.records = staged;
+            state.editor.invalidate_structure();
             let after = Some(Selection::caret(first.clone(), first_at + inserted.len()));
             state.editor.undo.push(History {
                 ops: inverse,
@@ -292,6 +295,7 @@ pub(super) fn replace_blocks(
     match result {
         Ok(()) => {
             *state.records = staged;
+            state.editor.invalidate_structure();
             let after = Some(Selection::caret(first.clone(), inserted.len()));
             state.editor.undo.push(History {
                 ops: inverse,

@@ -70,19 +70,32 @@ pub(super) fn block_view<S: 'static>(
         .py(M::BLOCK_PADDING_Y)
         .pl(r.depth as f32 * M::LIST_INDENT)
         .pt(margin_top + M::BLOCK_PADDING_Y);
+    if r.block_color.ends_with("_background") && r.kind != "callout" {
+        line = line.fill(p.notion_color(&r.block_color)).radius(3.0);
+    }
+    use notion_ui::icons as icons;
     let marker = match r.kind.as_str() {
-        "bulleted_list" => Some("•".to_string()),
-        "numbered_list" => Some(number_label(r.number, r.depth)),
-        "to_do" => Some(if r.checked { "☑" } else { "☐" }.to_owned()),
-        "toggle" => Some(if r.open { "▾" } else { "▸" }.to_owned()),
+        "bulleted_list" => Some(el().size(5.0, 5.0).radius(2.5).fill(p.text_muted)),
+        "numbered_list" => Some(text(number_label(r.number, r.depth)).font(T::BODY).color(p.text)),
+        "to_do" => Some(icons::ic(
+            if r.checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
+            16.0,
+            if r.checked { p.accent } else { p.text_muted },
+        )),
+        "toggle" => Some(icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted).rotate(
+            if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 },
+        )),
         _ => None,
     };
     if let Some(marker) = marker {
-        let mut mark = text(marker)
-            .font(T::BODY)
-            .color(p.text)
+        // One text line tall (BODY lh 24), centered on that first line like
+        // Notion's markers; numbers share the body baseline.
+        let mut mark = row()
             .w(M::MARKER_WIDTH)
-            .key(format!("marker-{}", r.id));
+            .h(24.0)
+            .center_y()
+            .key(format!("marker-{}", r.id))
+            .child(marker);
         if r.kind == "toggle" {
             let id = r.id.clone();
             let open = !r.open;
@@ -201,21 +214,53 @@ pub(super) fn block_view<S: 'static>(
         }
         "page" => {
             let id = r.id.clone();
-            line.child(content.on_press(move |s: &mut S| {
-                lens(s).editor.effects.push(EditorEffect::OpenPage {
-                    page_id: id.clone(),
-                    new_tab: false,
-                })
-            }))
+            let mut parts = r.segments.clone();
+            for part in &mut parts {
+                part.marks.push(Mark::Underline);
+            }
+            line.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(
+                        match r
+                            .icon
+                            .clone()
+                            .filter(|icon| !icon.starts_with("http") && !icon.starts_with('/'))
+                        {
+                            Some(emoji) => row()
+                                .w(M::MARKER_WIDTH)
+                                .child(text(emoji).font(T::BODY)),
+                            None => row().w(M::MARKER_WIDTH).child(notion_ui::icons::ic(
+                                &notion_ui::icons::FILE_TEXT,
+                                16.0,
+                                p.text_muted,
+                            )),
+                        },
+                    )
+                    .child(rich_text(&parts, "Untitled", T::BODY, p))
+                    .on_press(move |s: &mut S| {
+                        lens(s).editor.effects.push(EditorEffect::OpenPage {
+                            page_id: id.clone(),
+                            new_tab: false,
+                        })
+                    }),
+            )
         }
         "text" | "header" | "sub_header" | "sub_sub_header" | "bulleted_list" | "numbered_list"
         | "to_do" | "toggle" => line.child(content),
         _ => {
             let url = format!("https://app.notion.com/{}", r.id.replace('-', ""));
             line.child(
-                text("Open in Notion ↗")
-                    .font(T::BODY)
-                    .color(p.text_muted)
+                row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(text("Open in Notion").font(T::BODY).color(p.text_muted))
+                    .child(notion_ui::icons::ic(
+                        &notion_ui::icons::ARROW_UP_RIGHT,
+                        14.0,
+                        p.text_muted,
+                    ))
                     .on_press(move |s: &mut S| {
                         lens(s)
                             .editor
@@ -230,7 +275,7 @@ pub(super) fn block_view<S: 'static>(
         let mut panel = col()
             .key("slash-menu")
             .absolute(0.0, 29.0)
-            .w(270.0)
+            .w(330.0)
             .padding(5.0)
             .radius(6.0)
             .fill(p.bg)
@@ -238,7 +283,7 @@ pub(super) fn block_view<S: 'static>(
             .shadow(3.0, 12.0, p.shadow)
             .raise();
         panel = panel.child(
-            text("BASIC BLOCKS")
+            text("Basic blocks")
                 .font(T::CHROME_SMALL)
                 .color(p.text_muted)
                 .px(8.0)
@@ -247,19 +292,41 @@ pub(super) fn block_view<S: 'static>(
         let start = menu.selected.saturating_sub(5);
         for (index, item) in options.iter().enumerate().skip(start).take(7) {
             let selected = index == menu.selected;
+            let (icon, description) = item.presentation();
             panel = panel.child(
                 row()
                     .key(format!("slash-item-{}", item.kind))
                     .w_full()
                     .px(8.0)
-                    .py(6.0)
+                    .py(5.0)
+                    .items_center()
                     .radius(4.0)
                     .fill(if selected {
                         p.hover
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(text(item.title).font(T::CHROME).color(p.text))
+                    .child(
+                        row()
+                            .size(42.0, 42.0)
+                            .center()
+                            .radius(4.0)
+                            .border(1.0, p.border)
+                            .fill(p.surface)
+                            .child(notion_ui::icons::ic(icon, 16.0, p.text)),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .pl(10.0)
+                            .child(text(item.title).font(T::CHROME_MEDIUM).color(p.text))
+                            .child(
+                                text(description)
+                                    .font(T::CHROME_SMALL)
+                                    .color(p.text_muted)
+                                    .wrap(),
+                            ),
+                    )
                     .on_press_tx(move |s: &mut S, tx| {
                         crate::input::accept_slash(lens(s), index, tx.clock());
                         tx.instant();

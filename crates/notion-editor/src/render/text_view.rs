@@ -55,7 +55,10 @@ pub(crate) fn pick_drag<S: 'static>(
                     .and_then(|b| b.crdt().ok())
                     .map(|t| t.visible_text())
                     .unwrap_or_default();
-                let at = crate::input::boundary(&text, at);
+                let at = crate::input::boundary(
+                    &text,
+                    model_offset(state.editor, state.records, &target, at),
+                );
                 state.editor.selection = Some(if anchor_block == target {
                     Selection::Text {
                         block: target,
@@ -106,6 +109,12 @@ pub(super) fn editable_text<S: 'static>(
             | "callout"
     );
     let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
+    if r.block_color != "default"
+        && !r.block_color.ends_with("_background")
+        && r.segments.iter().any(|s| !s.text.is_empty())
+    {
+        content = content.color(p.notion_color(&r.block_color));
+    }
     let selected = match selection {
         Some(Selection::Text {
             block,
@@ -117,7 +126,7 @@ pub(super) fn editable_text<S: 'static>(
     if let Some((a, b)) = selected {
         if a != b {
             content = content.text_highlights([rune::TextHighlight::new(
-                a.min(b)..a.max(b),
+                model_to_display(r, a.min(b))..model_to_display(r, a.max(b)),
                 p.text_selection,
             )]);
         }
@@ -161,7 +170,10 @@ pub(super) fn editable_text<S: 'static>(
                         (point[0] - flow.origin[0]) * flow.scale,
                         (point[1] - flow.origin[1]) * flow.scale,
                     );
-                    let at = crate::input::boundary(&visible, hit.index);
+                    let at = crate::input::boundary(
+                        &visible,
+                        model_offset(state.editor, state.records, &block, hit.index),
+                    );
                     let (anchor, focus) = if phase == rune::Phase::Down && clicks >= 3 {
                         (0, visible.len())
                     } else if phase == rune::Phase::Down && clicks == 2 {
@@ -208,9 +220,11 @@ pub(super) fn editable_text<S: 'static>(
     }
     let mut wrapper = row().grow(1.0).shrink().child(content);
     if let (Some((_, focus)), Some(layout)) = (selected, layout) {
-        let rect = layout
-            .view()
-            .caret(focus, rune::text::parley::Affinity::Downstream, scale);
+        let rect = layout.view().caret(
+            model_to_display(r, focus),
+            rune::text::parley::Affinity::Downstream,
+            scale,
+        );
         wrapper = wrapper.child(
             el().key(format!("caret-{}", r.id))
                 .absolute(rect.x0 as f32 / scale, rect.y0 as f32 / scale)

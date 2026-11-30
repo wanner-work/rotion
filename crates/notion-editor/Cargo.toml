@@ -10,6 +10,6 @@ rune-edit.workspace = true
 notion-model.workspace = true
 notion-ui.workspace = true
 rustc-hash.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+uuid.workspace = true
+time = { version = "0.3", features = ["local-offset"] }

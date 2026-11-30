@@ -1,0 +1,337 @@
+//! Hover gutter, block menu, and drop indicator.
+use super::*;
+use crate::gutter::{self, BlockDrag, BlockMenu, DropSide, MenuSection};
+
+pub(crate) fn pick_block<S: 'static>(
+    tx: &mut rune::Tx,
+    root: String,
+    point: [f32; 2],
+    source: String,
+    lens: fn(&mut S) -> EditorMut<'_>,
+) {
+    tx.elements_at_in(root, point[0], point[1], move |s: &mut S, picked, tx| {
+        let state = lens(s);
+        if !state
+            .editor
+            .block_drag
+            .as_ref()
+            .is_some_and(|d| d.source == source)
+        {
+            return;
+        }
+        let ids = visible_ids(
+            state.records,
+            state.editor.page_id(),
+            &state.env.toggles_open,
+        );
+        if let Some((target, rect)) = picked
+            .iter()
+            .filter_map(|p| p.key().map(|key| (key, p.rect())))
+            .find(|(key, _)| {
+                ids.iter().any(|id| id == key) && *key != source && *key != state.editor.page_id()
+            })
+        {
+            let side = if point[0] > rect[0] + M::LIST_INDENT + 20.0 {
+                DropSide::Child
+            } else if point[1] < rect[1] + rect[3] / 2.0 {
+                DropSide::Before
+            } else {
+                DropSide::After
+            };
+            state.editor.block_drag = Some(BlockDrag {
+                source,
+                target: target.to_owned(),
+                side,
+            });
+            tx.instant();
+        }
+    });
+}
+
+pub(super) fn wrap<S: 'static>(
+    content: El,
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    read_only: bool,
+    root_key: &str,
+    menu: &Option<BlockMenu>,
+    drag: &Option<BlockDrag>,
+) -> El {
+    if r.kind == "page_title" {
+        return content;
+    }
+    // Pointer-only shared group: the gutter shows on row hover, never from the
+    // caret's keyboard focus.
+    let group = format!("editor-gutter-{}", r.id);
+    let mut wrapper = col()
+        .w_full()
+        .hover_group_shared(group.clone())
+        .hover_group_pointer()
+        .child(content);
+    if !read_only {
+        let id = r.id.clone();
+        let root = root_key.to_owned();
+        let plus_id = id.clone();
+        let plus_root = root.clone();
+        let plus = row()
+            .key(format!("gutter-plus-{id}"))
+            .absolute(M::PLUS_X, 3.0)
+            .size(M::PLUS_SIZE, M::HANDLE_HEIGHT)
+            .center()
+            .radius(4.0)
+            .hover_fill(p.hover)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                notion_ui::icons::ic(&notion_ui::icons::PLUS, 16.0, p.text_muted)
+                    .group_opacity(0.0, 1.0),
+            )
+            .on_press_tx(move |s: &mut S, tx| {
+                gutter::insert_below(lens(s), &plus_id, tx.clock());
+                tx.focus(plus_root.clone(), false);
+                tx.instant();
+            });
+        let handle_id = id.clone();
+        let handle_root = root.clone();
+        let handle = row()
+            .key(format!("gutter-handle-{id}"))
+            .absolute(M::HANDLE_X, 3.0)
+            .size(M::HANDLE_WIDTH, M::HANDLE_HEIGHT)
+            .center()
+            .radius(4.0)
+            .hover_fill(p.hover)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL, 16.0, p.text_muted)
+                    .group_opacity(0.0, 1.0),
+            )
+            .drag_threshold(0.0)
+            .on_drag(move |s: &mut S, event, tx| {
+                if event.cancelled() {
+                    let editor = lens(s).editor;
+                    editor.block_drag = None;
+                    editor.drag_point = None;
+                    return;
+                }
+                match event.phase {
+                    rune::Phase::Down => {
+                        lens(s).editor.block_drag = Some(BlockDrag {
+                            source: handle_id.clone(),
+                            target: handle_id.clone(),
+                            side: DropSide::After,
+                        });
+                    }
+                    rune::Phase::Move => {
+                        let point = event.window_point();
+                        lens(s).editor.drag_point = Some(point);
+                        tx.wake_after(std::time::Duration::from_millis(16));
+                        pick_block(tx, handle_root.clone(), point, handle_id.clone(), lens);
+                    }
+                    rune::Phase::Up => {
+                        let state = lens(s);
+                        state.editor.drag_point = None;
+                        let chosen = state.editor.block_drag.take();
+                        if event.dx.abs() < 4.0 && event.dy.abs() < 4.0 {
+                            state.editor.block_menu = Some(BlockMenu {
+                                id: handle_id.clone(),
+                                section: MenuSection::Main,
+                            });
+                        } else if let Some(chosen) = chosen {
+                            gutter::relocate(state, &chosen, tx.clock());
+                        }
+                        tx.instant();
+                    }
+                }
+            });
+        wrapper = wrapper.child(plus).child(handle);
+    }
+    if let Some(drag) = drag
+        .as_ref()
+        .filter(|d| d.target == r.id && d.source != r.id)
+    {
+        let line = if drag.side == DropSide::Before {
+            el().absolute(0.0, 0.0).w_full().h(2.0)
+        } else {
+            el().pin(
+                Some(if drag.side == DropSide::Child {
+                    M::LIST_INDENT
+                } else {
+                    0.0
+                }),
+                None,
+                Some(0.0),
+                Some(0.0),
+            )
+            .h(2.0)
+        };
+        wrapper = wrapper.child(line.key("block-drop-line").fill(p.accent));
+    }
+    if let Some(menu) = menu.as_ref().filter(|menu| menu.id == r.id) {
+        wrapper = wrapper.child(block_menu(r, p, lens, menu));
+    }
+    wrapper
+}
+
+/// The block menu surface: leading icons, right-aligned hints and submenu
+/// chevrons, popover styling.
+fn block_menu<S: 'static>(
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    menu: &BlockMenu,
+) -> El {
+    use notion_ui::icons as icons;
+    let mut panel = notion_ui::widgets::popover(p)
+        .key("block-menu")
+        .absolute(M::HANDLE_X, 29.0)
+        .w(232.0)
+        .radius(10.0)
+        .raise();
+    match menu.section {
+        MenuSection::Main => {
+            for (icon, label, key, section) in [
+                (
+                    &icons::REFRESH_CW,
+                    "Turn into",
+                    "block-menu-turn",
+                    MenuSection::TurnInto,
+                ),
+                (
+                    &icons::PALETTE,
+                    "Color",
+                    "block-menu-color",
+                    MenuSection::Color,
+                ),
+            ] {
+                let id = r.id.clone();
+                panel = panel.child(
+                    menu_item(
+                        p,
+                        Some(icons::ic(icon, 16.0, p.text_muted)),
+                        label,
+                        None,
+                        Some(icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_faint)),
+                    )
+                    .key(key)
+                    .on_press(move |s: &mut S| {
+                        lens(s).editor.block_menu = Some(BlockMenu {
+                            id: id.clone(),
+                            section,
+                        })
+                    }),
+                );
+            }
+            let id = r.id.clone();
+            panel = panel.child(
+                menu_item(
+                    p,
+                    Some(icons::ic(&icons::COPY, 16.0, p.text_muted)),
+                    "Duplicate",
+                    Some("⌘D"),
+                    None,
+                )
+                .key("block-menu-duplicate")
+                .on_press_tx(move |s: &mut S, tx| {
+                    gutter::duplicate(lens(s), &id, tx.clock());
+                    tx.instant();
+                }),
+            );
+            let id = r.id.clone();
+            panel = panel.child(
+                menu_item(
+                    p,
+                    Some(icons::ic(&icons::TRASH_2, 16.0, p.text_muted)),
+                    "Delete",
+                    Some("Del"),
+                    None,
+                )
+                .key("block-menu-delete")
+                .on_press_tx(move |s: &mut S, tx| {
+                    gutter::delete(lens(s), &id, tx.clock());
+                    tx.instant();
+                }),
+            );
+        }
+        MenuSection::TurnInto => {
+            for command in crate::menus::COMMANDS {
+                let id = r.id.clone();
+                let kind = command.kind;
+                let (icon, _) = command.presentation();
+                panel = panel.child(
+                    menu_item(p, Some(icons::ic(icon, 15.0, p.text_muted)), command.title, None, None)
+                        .key(format!("block-turn-{kind}"))
+                        .on_press_tx(move |s: &mut S, tx| {
+                            gutter::turn(lens(s), &id, kind, tx.clock());
+                            tx.instant();
+                        }),
+                );
+            }
+        }
+        MenuSection::Color => {
+            for color in notion_ui::NOTION_COLORS {
+                let id = r.id.clone();
+                let swatch = el().size(12.0, 12.0).radius(6.0).fill(p.notion_color(color));
+                panel = panel.child(
+                    menu_item(p, Some(swatch), color, None, None)
+                        .key(format!("block-color-{color}"))
+                        .on_press_tx(move |s: &mut S, tx| {
+                            gutter::color(lens(s), &id, color, tx.clock());
+                            tx.instant();
+                        }),
+                );
+            }
+            panel = panel.child(
+                text("Background")
+                    .font(T::CHROME_SMALL)
+                    .color(p.text_muted)
+                    .px(8.0)
+                    .py(5.0),
+            );
+            for color in notion_ui::NOTION_COLORS
+                .into_iter()
+                .filter(|c| *c != "default")
+            {
+                let id = r.id.clone();
+                let value = format!("{color}_background");
+                let key = format!("block-color-{value}");
+                let swatch = el().size(12.0, 12.0).radius(6.0).fill(p.notion_color(&value));
+                panel = panel.child(
+                    menu_item(p, Some(swatch), &format!("{color} background"), None, None)
+                        .key(key)
+                        .on_press_tx(move |s: &mut S, tx| {
+                            gutter::color(lens(s), &id, &value, tx.clock());
+                            tx.instant();
+                        }),
+                );
+            }
+        }
+    }
+    panel
+        .max_h(400.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+}
+
+/// One menu row: leading icon or swatch, label, right-aligned muted hint or a
+/// trailing submenu chevron.
+fn menu_item(p: &Pal, icon: Option<El>, label: &str, hint: Option<&str>, trailing: Option<El>) -> El {
+    let mut item = row()
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .items_center()
+        .gap(8.0)
+        .radius(5.0)
+        .hover_fill(p.hover);
+    if let Some(icon) = icon {
+        item = item.child(row().w(18.0).center().child(icon));
+    }
+    item = item.child(text(label).font(T::CHROME).color(p.text));
+    item = item.child(match (hint, trailing) {
+        (Some(hint), _) => row().grow(1.0).justify_end().child(
+            text(hint).font(T::CHROME_SMALL).color(p.text_faint),
+        ),
+        (None, Some(chevron)) => row().grow(1.0).justify_end().child(chevron),
+        (None, None) => row().grow(1.0),
+    });
+    item
+}

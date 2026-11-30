@@ -20,7 +20,11 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
         .is_some_and(|kind| kind != "table");
 
     let block_owned = block_id.to_owned();
-    let mut tabs = row().gap(2.0);
+    let mut tabs = row()
+        .gap(2.0)
+        .padding(2.0)
+        .radius(8.0)
+        .fill(pal.hover);
     for (index, view) in views.iter().enumerate() {
         let view = view.clone();
         let title = s
@@ -44,12 +48,16 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
         tabs = tabs.child(
             row()
                 .key(format!("db-view-{index}"))
-                .h(28.0)
+                .h(24.0)
                 .px(10.0)
                 .center_y()
                 .radius(6.0)
-                .fill(if active { pal.active } else { Color::TRANSPARENT })
-                .hover_fill(pal.hover)
+                .fill(if active { pal.surface } else { Color::TRANSPARENT })
+                .hover_fill(if active { pal.surface } else { pal.hover })
+                .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
                 .on_press_tx(move |s: &mut AppState, tx| {
                     if let Some(state) = s.db.get_mut(&tabs_block) {
                         state.view_index = index;
@@ -79,8 +87,12 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
         .center_y()
         .gap(6.0)
         .radius(6.0)
-        .border(1.0, pal.border)
-        .hover_fill(pal.hover)
+        .fill(pal.button)
+        .hover(pal.button.mix(if pal.dark { Color::BLACK } else { Color::WHITE }, 0.08))
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
         .on_press_tx(move |s: &mut AppState, tx| {
             let collection = collection.clone();
             let view_id = new_view_id.clone();
@@ -90,8 +102,8 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 }
             }
         })
-        .child(icons::ic(&icons::PLUS, 14.0, pal.text_muted))
-        .child(text("New").font(T::CHROME_MEDIUM).color(pal.text));
+        .child(icons::ic(&icons::PLUS, 14.0, pal.button_text))
+        .child(text("New").font(T::CHROME_MEDIUM).color(pal.button_text));
 
     let hint = non_table.then(|| {
         row()
@@ -128,9 +140,11 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 .w(column.width)
                 .h(30.0)
                 .px(8.0)
+                .gap(4.0)
                 .center_y()
                 .radius(4.0)
                 .hover_fill(pal.hover)
+                .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                 .on_press_tx(move |s: &mut AppState, tx| {
                     let Some(state) = s.db.get_mut(&sort_block) else { return };
                     state.sort = match &state.sort {
@@ -144,7 +158,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 })
                 .child(
                     text(label)
-                        .font(T::CHROME_MEDIUM)
+                        .font(T::CHROME_SMALL)
                         .color(if sort.is_some() { pal.text } else { pal.text_muted })
                         .truncate(),
                 )
@@ -215,15 +229,15 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
             col()
                 .w_full()
                 .px(EditorMetrics::SIDE_PADDING)
-                .pt(20.0)
-                .pb(8.0)
+                .pt(16.0)
+                .pb(12.0)
                 .gap(10.0)
                 .child(
                     row()
                         .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(tabs.grow(1.0))
+                        .child(row().grow(1.0).min_w(0.0).child(tabs))
                         .children(hint)
                         .child(new_button),
                 ),
@@ -252,6 +266,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         .h(32.0)
         .center_y()
         .hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(owned.clone()), false, tx);

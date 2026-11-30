@@ -8,6 +8,7 @@ mod db;
 mod flows;
 mod fuzzy;
 mod page_host;
+mod palette;
 mod quick_find;
 mod scene;
 mod session;
@@ -16,6 +17,7 @@ mod sidebar;
 mod sidebar_tree;
 mod state;
 mod tabs;
+mod titlebar;
 mod toasts;
 mod writes;
 
@@ -41,13 +43,20 @@ fn spec() -> AppSpec<AppState> {
 
 fn main() {
     let app = App::new(spec())
-        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(16.0, 15.0))
+        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(14.0, 15.0))
         .standard_menus()
         .menu_item(
             rune::MenuItem::new("Quick Find", menu_quick_find)
                 .id("quick-find")
                 .menu("File")
                 .key_equivalent(shortcut("cmd+p"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Toggle Sidebar", menu_toggle_sidebar)
+                .id("toggle-sidebar")
+                .menu("View")
+                .key_equivalent(shortcut("cmd+backslash"))
                 .keys_first(),
         )
         .menu_item(
@@ -154,6 +163,9 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.is_command('p') {
         menu_quick_find(s, tx);
         true
+    } else if event.is_command('\\') {
+        menu_toggle_sidebar(s, tx);
+        true
     } else if event.is_command('t') {
         menu_new_tab(s, tx);
         true
@@ -179,6 +191,13 @@ fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
     s.workspace_menu = false;
     s.quick_find.open(false);
     tx.instant();
+}
+
+pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
+    s.sidebar_hidden = !s.sidebar_hidden;
+    s.workspace_menu = false;
+    s.row_menu = None;
+    tx.motion(rune::Spring::new(0.24, 0.0));
 }
 
 fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {

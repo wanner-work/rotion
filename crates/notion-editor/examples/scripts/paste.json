@@ -1,0 +1,6 @@
+[
+  {"t":0.15,"type":"tap","key":"text-p"},
+  {"t":0.25,"type":"key","name":"End"},
+  {"t":0.35,"type":"paste","text":" First line\n## Pasted heading\n- Pasted item"},
+  {"t":0.8,"type":"mark","name":"done"}
+]
