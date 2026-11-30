@@ -52,14 +52,11 @@ impl ApiWorker {
             let jobs_rx = jobs_rx.clone();
             let results_tx = results_tx.clone();
             let client = client.clone();
-            handles.push(std::thread::spawn(move || loop {
-                match jobs_rx.recv() {
-                    Ok(JobMsg::Run(id, job)) => {
-                        let result = job(&client);
-                        // The UI is gone: dropping results is fine then.
-                        let _ = results_tx.send(WorkerResult { id, result });
-                    }
-                    Err(_) => break,
+            handles.push(std::thread::spawn(move || {
+                while let Ok(JobMsg::Run(id, job)) = jobs_rx.recv() {
+                    let result = job(&client);
+                    // The UI is gone: dropping results is fine then.
+                    let _ = results_tx.send(WorkerResult { id, result });
                 }
             }));
         }

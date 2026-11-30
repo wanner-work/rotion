@@ -1,15 +1,16 @@
 //! Endpoint tests against the fake transport: URLs, fanout following,
 //! page-chunk fallback, upload multipart.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::bodies::{SyncRecordRequest, RecentPage};
+use super::endpoints::LegacyQuery;
 use super::client::Client;
 use super::error::Error;
 use super::session::Session;
-use super::transport::{fake, HttpRequest, Method, Transport};
+use super::transport::{fake, HttpRequest, HttpResponse, Method, Transport};
 
 struct Shim(Arc<fake::FakeTransport>);
 impl Transport for Shim {
@@ -230,7 +231,7 @@ fn load_all_page_chunks_v2_transport_error_falls_back() {
         }
     }
     let t = Arc::new(fake::FakeTransport::new());
-    t.push_fn(|req| {
+    let chunk_handler = |req: &HttpRequest| {
         let body = fake::body_of(req);
         let chunk = body["chunkNumber"].as_u64().unwrap_or(0);
         if chunk == 0 {
@@ -244,7 +245,10 @@ fn load_all_page_chunks_v2_transport_error_falls_back() {
                 "recordMap": {"block": {"b-2": {"value": {"value": {"id": "b-2"}}}}}
             }))
         }
-    });
+    };
+    // One scripted response per chunk: chunk 0, then chunk 1.
+    t.push_fn(chunk_handler);
+    t.push_fn(chunk_handler);
     let c = Client::with_transport(
         Session::new("tok", "user-1"),
         "23.13.20261130.0654",
@@ -300,15 +304,15 @@ fn query_collection_url_has_initial_load_source() {
     );
 
     t.push_json(200, json!({"result": {}, "recordMap": {}}));
-    c.query_collection_legacy(
-        "collection-1",
-        "view-1",
-        "space-1",
-        Some(&json!([{"property": "title", "direction": "descending"}])),
-        "",
-        50,
-        "Europe/Zurich",
-    )
+    c.query_collection_legacy(LegacyQuery {
+        collection_id: "collection-1",
+        collection_view_id: "view-1",
+        space_id: "space-1",
+        sort: Some(&json!([{"property": "title", "direction": "descending"}])),
+        search_query: "",
+        limit: 50,
+        user_time_zone: "Europe/Zurich",
+    })
     .unwrap();
     let req = t.seen_at(1);
     assert_eq!(fake::url_of("queryCollection"), req.url);

@@ -32,13 +32,10 @@ impl crate::write_sender::WriteAck for AckCollector {
     }
 }
 
-fn setup(
-    interval: Duration,
-) -> (
-    Arc<fake::FakeTransport>,
-    super::WriteSender,
-    mpsc::Receiver<(Vec<Value>, Option<String>)>,
-) {
+/// (transactions, error description) as reported by the AckCollector.
+type AckRx = mpsc::Receiver<(Vec<Value>, Option<String>)>;
+
+fn setup(interval: Duration) -> (Arc<fake::FakeTransport>, Arc<Client>, super::WriteSender, AckRx) {
     let t = Arc::new(fake::FakeTransport::new());
     let client = Client::with_transport(
         Session::new("tok", "user-1"),
@@ -47,17 +44,18 @@ fn setup(
     );
     client.set_space_id(Some("space-1".into()));
     let (ack_tx, ack_rx) = mpsc::channel();
+    let client = Arc::new(client);
     let sender = super::WriteSender::with_interval(
-        Arc::new(client),
+        client.clone(),
         Box::new(AckCollector(ack_tx)),
         interval,
     );
-    (t, sender, ack_rx)
+    (t, client, sender, ack_rx)
 }
 
 #[test]
 fn typing_transactions_batch_within_the_interval() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(120));
+    let (t, _client, sender, ack_rx) = setup(Duration::from_millis(120));
     t.push_json(200, json!({}));
 
     // Three keystroke transactions land inside one window...
@@ -83,7 +81,7 @@ fn typing_transactions_batch_within_the_interval() {
 
 #[test]
 fn structural_transaction_flushes_immediately() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(60_000));
+    let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
 
     sender.queue(json!({"id": "typing-1"}));
@@ -98,7 +96,7 @@ fn structural_transaction_flushes_immediately() {
 
 #[test]
 fn explicit_flush_sends_now() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(60_000));
+    let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
     sender.queue(json!({"id": "t-1"}));
     sender.flush();
@@ -109,7 +107,7 @@ fn explicit_flush_sends_now() {
 
 #[test]
 fn failures_are_reported_with_the_batch() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(80));
+    let (t, _client, sender, ack_rx) = setup(Duration::from_millis(80));
     t.push(401, Vec::new(), "{}");
 
     sender.queue(json!({"id": "t-1"}));
@@ -120,7 +118,8 @@ fn failures_are_reported_with_the_batch() {
 
 #[test]
 fn read_only_kill_switch_reports_batches_as_failed() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(80));
+    let (t, client, sender, ack_rx) = setup(Duration::from_millis(80));
+    client.set_read_only(true);
     sender.queue(json!({"id": "t-1"}));
     let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(acked.len(), 1);
@@ -147,7 +146,7 @@ fn ack_fn_adapter_works_for_closures() {
 
 #[test]
 fn dropping_the_sender_flushes_the_last_batch() {
-    let (t, sender, ack_rx) = setup(Duration::from_millis(60_000));
+    let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
     sender.queue(json!({"id": "final"}));
     drop(sender);

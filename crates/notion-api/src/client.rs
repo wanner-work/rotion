@@ -303,14 +303,13 @@ impl Client {
     /// applies it to the in-flight session (spec 3.5 Session-Erneuerung).
     fn capture_renewed_token(&self, response: &HttpResponse) {
         for cookie in response.set_cookies() {
-            if let Some((name, value)) = cookie.split_once('=') {
-                if name.trim() == "token_v2" {
-                    let value = value.split(';').next().unwrap_or(value).to_string();
-                    if !value.is_empty() {
-                        self.session.lock().unwrap().token_v2 = value.clone();
-                        *self.renewed_token_v2.lock().unwrap() = Some(value);
-                    }
-                }
+            if let Some((name, value)) = cookie.split_once('=')
+                && name.trim() == "token_v2"
+                && let Some(value) = value.split(';').next()
+                && !value.is_empty()
+            {
+                self.session.lock().unwrap().token_v2 = value.to_string();
+                *self.renewed_token_v2.lock().unwrap() = Some(value.to_string());
             }
         }
     }

@@ -130,17 +130,14 @@ fn mention_menu_body_matches_18a_fixture() {
     assert_eq!(body["source"], json!("mention_menu"));
     assert_eq!(body["limit"], json!(20));
     assert_eq!(body["peopleBlocksToInclude"], json!("collection_view_page"));
-    assert_eq!(
-        body["excludedParentCollectionIds"],
-        json!([])
-    );
+    assert_eq!(body["filters"]["excludedParentCollectionIds"], json!([]));
     assert_eq!(body["recentlyMentionedPageIds"], json!([]));
     assert_eq!(body["spaceId"], json!("space-1"));
     assert_eq!(body["excludedBlockIds"], json!(["page-1"]));
     assert_eq!(body["sort"], json!({"field": "relevance"}));
     assert_eq!(
         body["recentPagesForBoosting"],
-        json!([{"visitedAt": 1796034458152, "pageId": "page-1"}])
+        json!([{"visitedAt": 1796034458152i64, "pageId": "page-1"}])
     );
     // Filter block identical to the quick_find variant.
     assert!(body["filters"].is_object());

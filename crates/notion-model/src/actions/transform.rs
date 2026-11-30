@@ -126,16 +126,17 @@ fn typography_or_inline(
 fn typography(visible: &str) -> Option<(Range<usize>, &'static str)> {
     let last = visible.len();
     if visible.ends_with("--") { return Some((last - 2..last, "—")); }
-    let prior = visible.get(..last.checked_sub(1)?)?;
+    let (start, last_char) = visible.char_indices().next_back()?;
+    let prior = &visible[..start];
     let opening = prior.chars().next_back().is_none_or(|ch| ch.is_whitespace() || "([{".contains(ch));
-    let replacement = match &visible[last - 1..] {
-        "\"" if opening => "“",
-        "\"" => "”",
-        "'" if opening => "‘",
-        "'" => "’",
+    let replacement = match last_char {
+        '"' if opening => "“",
+        '"' => "”",
+        '\'' if opening => "‘",
+        '\'' => "’",
         _ => return None,
     };
-    Some((last - 1..last, replacement))
+    Some((start..last, replacement))
 }
 
 /// Replace a slash command typed into an otherwise empty block.
@@ -154,18 +155,7 @@ pub fn slash_replace(
     ], &[id]);
 
     let new_id = new_block_id();
-    let mut previous = None;
-    for sibling in parent.content_ids() {
-        if sibling == id { break; }
-        previous = Some(sibling);
-    }
-    let position = if kind == "page" {
-        list(context, parent.id, "listAfter", &new_id, Some(id))
-    } else if let Some(previous) = previous {
-        list(context, parent.id, "listAfter", &new_id, Some(previous))
-    } else {
-        list(context, parent.id, "listBefore", &new_id, Some(id))
-    };
+    let position = list(context, parent.id, "listAfter", &new_id, Some(id));
     let mut ops = vec![
         create_block(context, &new_id, kind, &CrdtText::empty(), Some(json!({})), true),
         set_parent(context, &new_id, parent.id),

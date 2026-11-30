@@ -2,8 +2,10 @@
 
 use std::sync::Mutex;
 
-use super::{HttpRequest, HttpResponse, Method, Transport};
+use super::{HttpRequest, HttpResponse, Transport};
 use crate::Error;
+
+type Responder = Box<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>;
 
 /// Serves queued responses in order and records every request.
 ///
@@ -11,7 +13,7 @@ use crate::Error;
 /// response; tests script 429s, fanout redirects, etc. here.
 pub struct FakeTransport {
     pub requests: Mutex<Vec<HttpRequest>>,
-    responders: Mutex<Vec<Box<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>>>,
+    responders: Mutex<Vec<Responder>>,
 }
 
 impl FakeTransport {
@@ -101,7 +103,3 @@ pub fn body_of(req: &HttpRequest) -> serde_json::Value {
     serde_json::from_slice(req.body.as_deref().unwrap_or_default()).unwrap()
 }
 
-/// Method of a recorded request.
-pub fn method_of(req: &HttpRequest) -> Method {
-    req.method
-}

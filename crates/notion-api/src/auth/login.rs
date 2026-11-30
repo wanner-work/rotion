@@ -14,6 +14,9 @@
 // This module is a thin ObjC shim; keeping every call in one unsafe block
 // per function reads clearer than nesting dozens of them.
 #![allow(unsafe_op_in_unsafe_fn)]
+// The login state is intentionally main-thread-only: NSWindow and
+// WKWebView are !Send, so the shared Arc never crosses threads.
+#![allow(clippy::arc_with_non_send_sync)]
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -45,9 +48,12 @@ const SAFARI_USER_AGENT: &str =
 /// Cookie polling interval (seconds).
 const POLL_INTERVAL: f64 = 0.5;
 
+/// Completion callback handed to open_login_window.
+pub type LoginDone = Box<dyn FnOnce(Result<Session, LoginError>)>;
+
 /// Everything the polling blocks need to reach. Main-thread only.
 struct LoginState {
-    on_done: Option<Box<dyn FnOnce(Result<Session, LoginError>)>>,
+    on_done: Option<LoginDone>,
     done: bool,
     window: Option<Retained<NSWindow>>,
     webview: Option<Retained<WKWebView>>,
@@ -95,7 +101,7 @@ define_class!(
 /// closes and 'on_done' receives the Session built from the web view's
 /// cookies; if the user closes the window first, it receives
 /// LoginError::Canceled. 'on_done' runs on the main thread.
-pub fn open_login_window(on_done: Box<dyn FnOnce(Result<Session, LoginError>)>) {
+pub fn open_login_window(on_done: LoginDone) {
     let Some(mtm) = MainThreadMarker::new() else {
         // Windowing is main-thread-only; this is a programming error.
         panic!("open_login_window must be called on the main thread");
@@ -107,10 +113,7 @@ pub fn open_login_window(on_done: Box<dyn FnOnce(Result<Session, LoginError>)>) 
     }
 }
 
-unsafe fn open_login_window_inner(
-    mtm: MainThreadMarker,
-    on_done: Box<dyn FnOnce(Result<Session, LoginError>)>,
-) -> Shared {
+unsafe fn open_login_window_inner(mtm: MainThreadMarker, on_done: LoginDone) -> Shared {
     // Persistent, default data store: Google/SSO logins keep their state.
     let data_store = WKWebsiteDataStore::defaultDataStore(mtm);
     let config = WKWebViewConfiguration::new(mtm);

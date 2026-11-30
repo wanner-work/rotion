@@ -1,6 +1,6 @@
 # Rune API notes for Notion Rune
 
-Verified against the local **vendor/rune** checkout on **notion-rune** and the read-only **opencode-rune-ref** checkout. Paths below are relative to those roots unless absolute. **The local fork already contains both planned patches**: **rune_text::measure::with_text_system** is public, and retained text layouts are available through **Runtime::text_flow** / **Tx::text_flow**. Do not prefer upstream Rune docs over these notes.
+Verified against the local **vendor/rune** checkout on **notion-rune** and the read-only **opencode-rune-ref** checkout. Paths below are relative to those roots unless absolute. **The local fork contains both planned patches**: (P1) **rune::text::measure::with_text_system**, **wrap_width_px** and **TextSystem::layout_epoch** are public; (P2) retained text layouts and hit-test origins are available through **Runtime::text_flow** / **Tx::text_flow**. See [docs/rune-text-layout.md](rune-text-layout.md) for the worked geometry/API contract and a compiling-style example. Do not prefer upstream Rune docs over these notes.
 Rune's frame model is single-threaded: views, handlers, layout, poll and animation sampling run on the UI thread. **AppHandle** and **Waker** are the safe ways to wake it from workers. No app disk or network I/O belongs in **init**, **view**, handlers or **poll**.
 ## 1. Application structure, state and background work
 
@@ -200,22 +200,22 @@ impl El {
 There is no separate **stack()** constructor. **el()** is the generic flex container (row direction by default); stack children by putting absolute/pinned children in any parent. Every element is **position: relative** by default, so it is the containing block for absolute children. Paint order follows child order; **.raise()** lifts an element without restructuring. **el()** and **text()** default to row direction, **col()** to column.
 Common layout builders (**el/layout.rs**, **el/layout/spacing.rs**, **el/layout/place.rs**):
 ~~~rust
-pub fn w(self, w: f32) -> Self; pub fn h(self, h: f32) -> Self;
-pub fn size(self, w: f32, h: f32) -> Self;
-pub fn w_full(self) -> Self; pub fn h_full(self) -> Self;
-pub fn w_frac(self, f: f32) -> Self; pub fn h_frac(self, f: f32) -> Self;
-pub fn w_fit(self) -> Self; pub fn h_fit(self) -> Self;
-pub fn grow(self, g: f32) -> Self; pub fn shrink(self) -> Self;
-pub fn min_w(self, w: f32) -> Self; pub fn min_h(self, h: f32) -> Self;
-pub fn max_w(self, w: f32) -> Self; pub fn max_h(self, h: f32) -> Self;
-pub fn padding(self, p: f32) -> Self; pub fn gap(self, g: f32) -> Self;
-pub fn px(self, p: f32) -> Self; pub fn py(self, p: f32) -> Self;
-pub fn pt(self, p: f32) -> Self; pub fn pr(self, p: f32) -> Self;
-pub fn pb(self, p: f32) -> Self; pub fn pl(self, p: f32) -> Self;
-pub fn center(self) -> Self; pub fn center_y(self) -> Self;
-pub fn items_center(self) -> Self; pub fn justify_between(self) -> Self;
-pub fn justify_end(self) -> Self; pub fn flex_wrap(self) -> Self;
-pub fn absolute(self, left: f32, top: f32) -> Self;
+pub fn w(mut self, w: f32) -> Self; pub fn h(mut self, h: f32) -> Self;
+pub fn size(mut self, w: f32, h: f32) -> Self;
+pub fn w_full(mut self) -> Self; pub fn h_full(mut self) -> Self;
+pub fn w_frac(mut self, f: f32) -> Self; pub fn h_frac(mut self, f: f32) -> Self;
+pub fn w_fit(mut self) -> Self; pub fn h_fit(mut self) -> Self;
+pub fn grow(mut self, g: f32) -> Self; pub fn shrink(mut self) -> Self;
+pub fn min_w(mut self, w: f32) -> Self; pub fn min_h(mut self, h: f32) -> Self;
+pub fn max_w(mut self, w: f32) -> Self; pub fn max_h(mut self, h: f32) -> Self;
+pub fn padding(mut self, p: f32) -> Self; pub fn gap(mut self, g: f32) -> Self;
+pub fn px(mut self, p: f32) -> Self; pub fn py(mut self, p: f32) -> Self;
+pub fn pt(mut self, p: f32) -> Self; pub fn pr(mut self, p: f32) -> Self;
+pub fn pb(mut self, p: f32) -> Self; pub fn pl(mut self, p: f32) -> Self;
+pub fn center(mut self) -> Self; pub fn center_y(mut self) -> Self;
+pub fn items_center(mut self) -> Self; pub fn justify_between(mut self) -> Self;
+pub fn justify_end(mut self) -> Self; pub fn flex_wrap(mut self) -> Self;
+pub fn absolute(mut self, left: f32, top: f32) -> Self;
 pub fn pin(
     self, left: Option<f32>, top: Option<f32>,
     right: Option<f32>, bottom: Option<f32>
@@ -250,7 +250,7 @@ pub struct TextStyle {
 }
 impl TextStyle {
     pub const fn new(size: f32, weight: f32) -> TextStyle;
-    pub const fn italic(self) -> TextStyle; pub const fn mono(self) -> TextStyle;
+    pub const fn italic(mut self) -> TextStyle; pub const fn mono(mut self) -> TextStyle;
     pub const fn family(self, family: Family) -> TextStyle;
     pub const fn lh(self, line_height: f32) -> TextStyle;
     pub const fn tracking(self, tracking: f32) -> TextStyle;
@@ -287,11 +287,11 @@ pub struct Span {
 }
 impl Span {
     pub fn new(start: usize, end: usize) -> Span;
-    pub fn weight(self, weight: f32) -> Span; pub fn bold(self) -> Span; // 600
-    pub fn italic(self) -> Span; pub fn mono(self) -> Span;
-    pub fn size(self, size: f32) -> Span; pub fn color(self, color: Color) -> Span;
-    pub fn bg(self, color: Color, pad: f32) -> Span;
-    pub fn underline(self, color: Color) -> Span;
+    pub fn weight(mut self, weight: f32) -> Span; pub fn bold(mut self) -> Span; // 600
+    pub fn italic(mut self) -> Span; pub fn mono(mut self) -> Span;
+    pub fn size(mut self, size: f32) -> Span; pub fn color(mut self, color: Color) -> Span;
+    pub fn bg(mut self, color: Color, pad: f32) -> Span;
+    pub fn underline(mut self, color: Color) -> Span;
 }
 ~~~
 Ranges are UTF-8 **byte offsets**, not characters. Example:
@@ -324,34 +324,34 @@ impl Color {
 ~~~
 Visual builders (**el/visuals/paint.rs**, **interaction.rs**):
 ~~~rust
-pub fn fill(self, c: Color) -> Self; pub fn radius(self, r: f32) -> Self;
-pub fn corners(self, r: [f32; 4]) -> Self; // tl,tr,br,bl
-pub fn border(self, width: f32, c: Color) -> Self;
-pub fn border_sides(self, widths: [f32; 4], c: Color) -> Self;
-pub fn border_layout(self) -> Self; pub fn box_shadow(self, s: Shadow) -> Self;
-pub fn shadow(self, y: f32, blur: f32, color: Color) -> Self;
-pub fn opacity(self, o: f32) -> Self; pub fn clip_soft(self, fade: f32) -> Self;
-pub fn hover(self, c: Color) -> Self; pub fn press(self, c: Color) -> Self;
-pub fn hover_fill(self, c: Color) -> Self; pub fn press_fill(self, c: Color) -> Self;
+pub fn fill(mut self, c: Color) -> Self; pub fn radius(mut self, r: f32) -> Self;
+pub fn corners(mut self, r: [f32; 4]) -> Self; // tl,tr,br,bl
+pub fn border(mut self, width: f32, c: Color) -> Self;
+pub fn border_sides(mut self, widths: [f32; 4], c: Color) -> Self;
+pub fn border_layout(mut self) -> Self; pub fn box_shadow(mut self, s: Shadow) -> Self;
+pub fn shadow(mut self, y: f32, blur: f32, color: Color) -> Self;
+pub fn opacity(mut self, o: f32) -> Self; pub fn clip_soft(mut self, fade: f32) -> Self;
+pub fn hover(mut self, c: Color) -> Self; pub fn press(mut self, c: Color) -> Self;
+pub fn hover_fill(mut self, c: Color) -> Self; pub fn press_fill(mut self, c: Color) -> Self;
 ~~~
 Borders paint inside and take zero layout space unless **border_layout()** is added. **shadow**'s blur is CSS-style **2σ**. Hover/press retarget paint tracks without rebuilding the view. For hover-revealed handles, use **.hover_group()** on the row and **.group_opacity(rest, hovered)** on the handle, or **.on_hover_change** when state is really needed.
 ### Focus, keys, pointer and paste
 
 ~~~rust
-pub fn focusable(self, enabled: bool) -> Self;                 // el/focus.rs
+pub fn focusable(mut self, enabled: bool) -> Self;                 // el/focus.rs
 pub fn on_key<S: 'static>(
-    self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
+    mut self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
 ) -> Self;
 pub fn on_key_preview<S: 'static>(
-    self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
+    mut self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
 ) -> Self;
-pub fn on_press<S: 'static>(self, f: impl Fn(&mut S) + 'static) -> Self;
+pub fn on_press<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self;
 pub fn on_press_tx<S: 'static>(
-    self, f: impl Fn(&mut S, &mut Tx) + 'static
+    mut self, f: impl Fn(&mut S, &mut Tx) + 'static
 ) -> Self;
-pub fn cursor(self, cursor: Cursor) -> Self;                  // layout/pointer.rs
+pub fn cursor(mut self, cursor: Cursor) -> Self;                  // layout/pointer.rs
 pub fn on_hover_change<S: 'static>(
-    self, f: impl Fn(&mut S, bool, &mut Tx) + 'static
+    mut self, f: impl Fn(&mut S, bool, &mut Tx) + 'static
 ) -> Self;
 ~~~
 **KeyEvent** and **Mods**: **crates/rune-edit/src/keys.rs**.
@@ -388,11 +388,11 @@ if ev.is_command('w') && !ev.mods.shift { /* ... */ }
 Drag and paste (**el/handlers.rs**):
 ~~~rust
 pub fn on_drag<S: 'static>(
-    self, f: impl Fn(&mut S, &mut Drag, &mut Tx) + 'static
+    mut self, f: impl Fn(&mut S, &mut Drag, &mut Tx) + 'static
 ) -> Self;
-pub fn drag_threshold(self, points: f32) -> Self;
+pub fn drag_threshold(mut self, points: f32) -> Self;
 pub fn on_paste_content<S: 'static>(
-    self, f: impl Fn(&mut S, &ClipboardContent, &mut Tx) + 'static
+    mut self, f: impl Fn(&mut S, &ClipboardContent, &mut Tx) + 'static
 ) -> Self;
 pub struct Drag {
     pub phase: Phase,       // Down, Move, Up
@@ -414,7 +414,7 @@ Use **.drag_threshold(0.0)** for immediate editor selection drag. **clicks** is 
 Text highlights (**el/text/spans.rs**, **rune-text/layout/span.rs**):
 ~~~rust
 pub fn text_highlights(
-    self, highlights: impl IntoIterator<Item = TextHighlight>
+    mut self, highlights: impl IntoIterator<Item = TextHighlight>
 ) -> Self;
 pub struct TextHighlight {
     pub start: u32, pub end: u32,
@@ -428,21 +428,21 @@ pub struct TextHighlight {
 }
 impl TextHighlight {
     pub fn new(range: std::ops::Range<usize>, bg: Color) -> TextHighlight;
-    pub fn color(self, c: Color) -> Self;
-    pub fn ring(self, c: Color, width: f32) -> Self;
-    pub fn pad(self, pad: f32) -> Self;
-    pub fn radius(self, radius: f32) -> Self;
-    pub fn vpad(self, vpad: f32) -> Self;
-    pub fn key(self, key: impl Into<String>) -> Self;
+    pub fn color(mut self, c: Color) -> Self;
+    pub fn ring(mut self, c: Color, width: f32) -> Self;
+    pub fn pad(mut self, pad: f32) -> Self;
+    pub fn radius(mut self, radius: f32) -> Self;
+    pub fn vpad(mut self, vpad: f32) -> Self;
+    pub fn key(mut self, key: impl Into<String>) -> Self;
 }
 ~~~
 Highlights are paint-only and do not reshape text. They can be named for **Tx::scroll_center**/scroll positioning.
 ### Scroll views and virtual rows
 
 ~~~rust
-pub fn scroll(self, spec: ScrollSpec) -> Self;
-pub fn scroll_x(self) -> Self;
-pub fn scroll_xy(self) -> Self;
+pub fn scroll(mut self, spec: ScrollSpec) -> Self;
+pub fn scroll_x(mut self) -> Self;
+pub fn scroll_xy(mut self) -> Self;
 pub struct ScrollSpec { pub stick_bottom: bool }
 impl Tx {
     pub fn scroll_into_view(&mut self, key: impl Into<String>);
@@ -457,7 +457,7 @@ impl Tx {
 **virtual_rows** exact signature (**el/virtual_rows.rs**):
 ~~~rust
 pub fn virtual_rows<S: 'static>(
-    self,
+    mut self,
     count: usize,
     estimated_row_height: f32,
     key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
@@ -490,16 +490,16 @@ The key callback runs per row; build runs only for mounted rows. Never capture a
 Source: **crates/rune/src/el/anchor.rs**.
 ~~~rust
 pub enum Side { Top, Bottom, Left, Right }
-pub fn above(self, key: impl Into<String>, gutter: f32) -> Self;
+pub fn above(mut self, key: impl Into<String>, gutter: f32) -> Self;
 pub fn anchored(
-    self, key: impl Into<String>, side: Side, align: Align, gap: f32
+    mut self, key: impl Into<String>, side: Side, align: Align, gap: f32
 ) -> Self;
 pub fn anchored_fit(
-    self, key: impl Into<String>, side: Side, align: Align, gap: f32
+    mut self, key: impl Into<String>, side: Side, align: Align, gap: f32
 ) -> Self;
-pub fn anchored_unscaled(self) -> Self;
-pub fn anchored_round(self) -> Self;
-pub fn anchored_in(self, boundary_key: impl Into<String>) -> Self;
+pub fn anchored_unscaled(mut self) -> Self;
+pub fn anchored_round(mut self) -> Self;
+pub fn anchored_in(mut self, boundary_key: impl Into<String>) -> Self;
 ~~~
 Mount popovers at the root to escape clipping ancestors. **anchored** flips/clamps to the window; **anchored_fit** also limits main/cross-axis size so a scrolling menu stays visible. Add **.modal(true, |s| close(s))** or **.modal_tx** when focus trap/Escape/outside press semantics are wanted.
 There is no **anchored_to_point(x, y)** builder. For a caret/point popover, mount a tiny keyed anchor at the computed point and anchor the real surface to it:
@@ -548,14 +548,14 @@ The element clones the display model; route changes back using **on_edit**. Impo
 pub fn on_edit<S: 'static>(
     self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static
 ) -> Self; // el/text/selection.rs
-pub fn on_input_change<S: 'static>(self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self;
+pub fn on_input_change<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self;
 pub fn on_input_key<S: 'static>(
-    self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
+    mut self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static
 ) -> Self;
 pub fn on_input_paste<S: 'static>(
-    self, f: impl Fn(&mut S, &ClipboardContent, &mut Tx) -> bool + 'static
+    mut self, f: impl Fn(&mut S, &ClipboardContent, &mut Tx) -> bool + 'static
 ) -> Self;
-pub fn on_submit<S: 'static>(self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self;
+pub fn on_submit<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self;
 ~~~
 A palette search field:
 ~~~rust
@@ -602,7 +602,7 @@ impl TextEdit {
     pub fn from_parts(
         text: impl Into<String>, marks: Vec<MarkRange>, blocks: Vec<Block>
     ) -> TextEdit;
-    pub fn rich(self) -> Self;
+    pub fn rich(mut self) -> Self;
     pub fn set_caret(&mut self, byte: usize);
     pub fn set_selection(&mut self, anchor: usize, focus: usize);
     pub fn range(&self) -> (usize, usize); pub fn selected(&self) -> &str;
@@ -650,7 +650,7 @@ pub fn on_ime(
 ~~~
 Element marker (**crates/rune/src/el/layout/pointer.rs**):
 ~~~rust
-pub fn ime_cursor(self) -> Self;
+pub fn ime_cursor(mut self) -> Self;
 ~~~
 Put **.ime_cursor()** on the drawn caret only while the custom editor has the keyboard. Its drawn rect positions the IME candidate window. A focused **text_input** wins over it. Events go to **App::on_ime** when no field owns IME:
 ~~~rust
@@ -714,8 +714,11 @@ pub fn ink(text: &str, style: TextStyle) -> Option<TextInk>;
 The local P1 API (**rune-text/src/measure.rs**):
 ~~~rust
 pub fn with_text_system<R>(f: impl FnOnce(&mut TextSystem) -> R) -> R;
+pub fn wrap_width_px(content_width: f32, scale: f32) -> f32; // width * scale + 1/256
+impl TextSystem { pub fn layout_epoch(&self) -> u64; }
 ~~~
-Inside a window's **setup** or **view**, this borrows that window's actual text system and cache. Outside that scope it uses the thread fallback system. Recursive measurement while borrowing the fallback can panic; do not nest calls. It does not make text shaping safe to share across threads.
+Inside a window's **setup** or **view**, this borrows that window's actual text system and cache. Outside that scope it uses the thread fallback system. Recursive measurement while borrowing the fallback can panic; do not nest calls. It does not make text shaping safe to share across threads. Cache block layouts on the UI thread with the key **(text, spans, style, wrap_width_px(width_pt, scale), scale, font_epoch, layout_epoch)**. **layout_epoch** is window-local and changes when a worker-loaded installed/fallback face actually arrives, even if family names do not change. The returned **TextLayout** is reference-counted and owns a cheap reference to Rune's cached shaped layout; it is not a cross-thread message.
+See **docs/rune-text-layout.md** for a full doc-test covering identical allocation, hit-test/caret conversion and neighbour-line navigation.
 **TextSystem** constructors/layout (**rune-text/src/system/fonts.rs**, **layout/rich.rs**, **paragraphs/layout.rs**):
 ~~~rust
 pub fn new(fonts: &[&'static [u8]], families: (&str, &str)) -> Self;
@@ -738,12 +741,12 @@ pub fn layout_text(
     prev: Option<&TextLayout>
 ) -> TextLayout;
 ~~~
-**Here scale and max_width are device pixels**, unlike the simple **measure\*** functions. Convert the logical editor width using exactly the same scale and slack as the runtime. **wrap_width_px** documents the intrinsic-width slack; for a fixed explicit width, use the same **Some(width_pt * scale)** input on both sides. Keep text, spans, style, direction and wrapping options identical to **rich()** or geometry will diverge.
-Typical per-block layout in a view:
+**Here scale and max_width are device pixels**, unlike the simple **measure\*** functions. The runtime lays out an explicitly sized text at **wrap_width_px(content_width_pt, scale)** (currently **content_width_pt * scale + 1/256**), so use exactly that for the final painted block—not a bare multiplication. Keep text, spans, style, direction and wrap policy identical to **rich()**, or geometry will diverge. **with_text_system** lives at **rune::text::measure::with_text_system**, not at the **rune::text** root; **wrap_width_px** is alongside it.
 ~~~rust
-let laid = rune::text::with_text_system(|ts| ts.layout_rich_with(
+use rune::text::measure::{with_text_system, wrap_width_px};
+let laid = with_text_system(|ts| ts.layout_rich_with(
     &block.text, &block.spans, block.style, scale,
-    Some(block_width_pt * scale), RichLayoutOptions::new(),
+    Some(wrap_width_px(block_width_pt, scale)), RichLayoutOptions::new(),
 ));
 let flow = rune::text::TextFlow::Single(laid);
 let caret = flow.caret(byte, parley::layout::Affinity::Downstream, 1.5);
@@ -842,7 +845,7 @@ pub fn text_flow<S: 'static>(
 );
 // Tx, el/tx/pick.rs; callback runs after this handler, before its commit
 ~~~
-This excludes text fields, positioned/shared/rotated/secure text and unmounted/exiting text. It is intended for keyed **rich()** elements—the same rendering strategy as Notion's editor. Use it to verify the app-computed layout against the painted one, not as a general cross-thread layout cache.
+This excludes text fields, positioned/shared/rotated/secure text and unmounted/exiting text. It is intended for keyed **rich()** elements—the same rendering strategy as Notion's editor. Use it to verify the app-computed layout against the painted one, not as a general cross-thread layout cache. The worked example and full coordinate contract are in **docs/rune-text-layout.md**.
 Built-in text-field helpers also exist:
 ~~~rust
 pub fn text_offset_at(&self, key: &str, x: f32, y: f32) -> Option<usize>; // Runtime
@@ -853,7 +856,7 @@ pub fn field_selection_rects(&self, key: &str) -> Vec<[f32; 4]>;        // Cx
 ~~~
 ### Still private / do not call
 
-- **rune_text::measure::with_text** is the private alias; call public **with_text_system**.
+- **rune_text::measure::with_text** is the private alias; call public **rune::text::measure::with_text_system** (not **rune::text::with_text_system**).
 - **TextSystem::content_widths** and **layout_inline_with** are **pub(crate)**. Use the public free **content_widths** / **measure_inline\*** or **layout_rich_with**.
 - **TextInput::plain** is **pub(crate)**; construct **TextInput** literally if using **layout_text**, or use **layout_rich\***.
 - **RuntimeCore::text_flow** and its text-system field are internal. Use **Runtime::text_flow**, **Tx::text_flow**, or **with_text_system**.
@@ -872,15 +875,15 @@ impl LoopSpec {
     pub const fn slide(period: f64, from: [f32; 2], to: [f32; 2]) -> Self;
     pub fn cycle(cycle: Cycle) -> Self;
     pub fn sequence(frames: Sequence) -> Self;
-    pub const fn easing(self, easing: Easing) -> Self;
+    pub const fn easing(mut self, easing: Easing) -> Self;
 }
 impl El {
-    pub fn looping(self, spec: rune_motion::LoopSpec) -> Self;
-    pub fn loop_times(self, times: u32) -> Self; // slide loops only
-    pub fn motion(self, s: Spring) -> Self;
-    pub fn offset_motion(self, anim: impl Into<Anim>) -> Self;
-    pub fn opacity_motion(self, anim: impl Into<Anim>) -> Self;
-    pub fn transition(self, t: Transition) -> Self;
+    pub fn looping(mut self, spec: rune_motion::LoopSpec) -> Self;
+    pub fn loop_times(mut self, times: u32) -> Self; // slide loops only
+    pub fn motion(mut self, s: Spring) -> Self;
+    pub fn offset_motion(mut self, anim: impl Into<Anim>) -> Self;
+    pub fn opacity_motion(mut self, anim: impl Into<Anim>) -> Self;
+    pub fn transition(mut self, t: Transition) -> Self;
 }
 ~~~
 Caret blink without rebuilding state:
@@ -906,10 +909,10 @@ They schedule a frame/poll, not a view commit. **wake_after(Duration::ZERO)** in
 **ClipboardContent** (**crates/rune/src/clipboard/content.rs**):
 ~~~rust
 pub fn new(text: impl Into<String>) -> Self;
-pub fn with_html(self, html: impl Into<String>) -> Self;
-pub fn with_rtf(self, rtf: impl Into<String>) -> Self;
-pub fn with_image(self, image: ClipboardImage) -> Self;
-pub fn with_files(self, files: impl IntoIterator<Item = PathBuf>) -> Self;
+pub fn with_html(mut self, html: impl Into<String>) -> Self;
+pub fn with_rtf(mut self, rtf: impl Into<String>) -> Self;
+pub fn with_image(mut self, image: ClipboardImage) -> Self;
+pub fn with_files(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self;
 pub fn text(&self) -> &str; pub fn html(&self) -> Option<&str>;
 pub fn rtf(&self) -> Option<&str>; pub fn image(&self) -> Option<&ClipboardImage>;
 pub fn files(&self) -> &[PathBuf];
@@ -935,15 +938,15 @@ On macOS all forms are written; Windows/Linux choose one rich representation as 
 
 ~~~rust
 pub fn on_drop_files<S: 'static>(
-    self,
+    mut self,
     f: impl Fn(&mut S, &[std::path::PathBuf], &mut Tx) + 'static
 ) -> Self;
-pub fn accepts_extensions(self, extensions: &[&str]) -> Self;
+pub fn accepts_extensions(mut self, extensions: &[&str]) -> Self;
 pub fn accepts_drag<S: 'static>(
     self, accepts: impl Fn(&S, &[std::path::PathBuf]) -> bool + 'static
 ) -> Self;
-pub fn on_drop_hover<S: 'static>(self, f: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self;
-pub fn on_drop_move<S: 'static>(self, f: impl Fn(&mut S, PointerEvent, &mut Tx) + 'static) -> Self;
+pub fn on_drop_hover<S: 'static>(mut self, f: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self;
+pub fn on_drop_move<S: 'static>(mut self, f: impl Fn(&mut S, PointerEvent, &mut Tx) + 'static) -> Self;
 ~~~
 See **examples/drop-files/src/main.rs**. Paths arrive after the drop; hand them to a worker for reading/upload. **on_drop_hover_within**/**on_drop_move_within** observe descendants without owning the drop. **DragItem** supports dragging files/text/images **out** through **.drag_out(|s| Option\<DragItem\>)** (**drag_out/mod.rs**).
 ~~~rust
@@ -965,11 +968,11 @@ impl<S> MenuItem<S> {
     pub fn with_action(title: impl Into<String>,
         action: impl Fn(&mut S, &mut Tx) + Send + Sync + 'static) -> Self;
     pub fn submenu(title: impl Into<String>, items: impl IntoIterator<Item = MenuItem<S>>) -> Self;
-    pub fn separator() -> Self; pub fn id(self, id: impl Into<String>) -> Self;
-    pub fn menu(self, title: impl Into<String>) -> Self;
-    pub fn after(self, anchor: impl Into<String>) -> Self;
-    pub fn key_equivalent(self, shortcut: Shortcut) -> Self; pub fn keys_first(self) -> Self;
-    pub fn enabled(self, enabled: bool) -> Self; pub fn checked(self, checked: bool) -> Self;
+    pub fn separator() -> Self; pub fn id(mut self, id: impl Into<String>) -> Self;
+    pub fn menu(mut self, title: impl Into<String>) -> Self;
+    pub fn after(mut self, anchor: impl Into<String>) -> Self;
+    pub fn key_equivalent(mut self, shortcut: Shortcut) -> Self; pub fn keys_first(mut self) -> Self;
+    pub fn enabled(mut self, enabled: bool) -> Self; pub fn checked(mut self, checked: bool) -> Self;
 }
 ~~~
 Example:
@@ -1020,8 +1023,8 @@ pub struct Chrome {
 **Titlebar** (**window/titlebar.rs**) is the recommended higher-level API:
 ~~~rust
 pub const fn new(height: f32) -> Self;
-pub const fn traffic_lights(self, x: f32, y: f32) -> Self;
-pub const fn controls(self, shown: bool) -> Self;
+pub const fn traffic_lights(mut self, x: f32, y: f32) -> Self;
+pub const fn controls(mut self, shown: bool) -> Self;
 ~~~
 On macOS **App::titlebar(...)** creates full-size content under a transparent titlebar, enables **.window_drag()** regions only and places native traffic lights. Coordinates are the close button's top-left in points from the window's top-left. Use **cx.chrome_insets()** (**leading**, **trailing**, **height**, **top**) or **cx.titlebar_inset()** to keep controls clear. Mark titlebar backgrounds **.window_drag()** and interactive gaps **.no_window_drag()**; actual controls already keep their presses.
 **opencode-rune** uses exactly this in **apps/desktop/src/lib.rs** and computes variants in **shell/view/chrome.rs**:
@@ -1224,5 +1227,5 @@ This installs **~/Applications/Notion Rune.app** with:
 - **Contents/Info.plist** (**CFBundleIdentifier=com.wanner.notionrune**, **CFBundleExecutable=notion-rune**, **LSMinimumSystemVersion=13.0**, high-resolution enabled)
 - optional **Contents/Resources/icon.icns** via **--icon path/to/icon.icns**
 Ad-hoc signing is the default: **codesign --force --sign - \<bundle\>**. **MAC_APP_SIGN** selects another identity; if that signing fails, the script falls back to ad hoc. It does not add Hardened Runtime, timestamp or entitlements and is not notarizable.
-**--no-rune-ready** skips the replacement readiness receipt requirement. Without it, the app must implement Rune's ready-receipt protocol within 15 seconds. The installer stages beside the live bundle, takes an install lock, asks a running app to quit, atomically exchanges bundles, launches, and rolls back on failure. Arguments after **--** are passed to the app. Use **--only-relaunch** to update without opening a closed app, or **--bundle path/to/Notion\\ Rune.app** to install an already signed bundle unchanged.
+**--no-rune-ready** skips the replacement readiness receipt requirement. Without it, the app must implement Rune's ready-receipt protocol within 15 seconds. The installer stages beside the live bundle, takes an install lock, asks a running app to quit, atomically exchanges bundles, launches, and rolls back on failure. Arguments after **--** are passed to the app. Use **--only-relaunch** to update without opening a closed app, or **--bundle 'path/to/Notion Rune.app'** to install an already signed bundle unchanged.
 **opencode-rune-ref/apps/desktop/scripts/bundle.sh** shows the minimal wrapper pattern: set **BUNDLE_ID**, then call **scripts/mac-app --name ... --id ... --exe ... --bin ... --icon ...**. Notion should use bundle ID **com.wanner.notionrune** from the spec.

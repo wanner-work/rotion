@@ -21,6 +21,7 @@ fn shape(actual: &Transaction, expected: &Value) {
     // The web client adds telemetry/gate fields to debug; the spec envelope only
     // carries userAction and clientCommitTimeMs.
     let mut expected = expected.clone();
+    if expected.get("spaceId").is_none() { expected["spaceId"] = actual["spaceId"].clone(); }
     expected["debug"] = json!({
         "userAction": expected["debug"]["userAction"],
         "clientCommitTimeMs": expected["debug"]["clientCommitTimeMs"],

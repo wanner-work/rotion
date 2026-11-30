@@ -45,19 +45,17 @@ pub struct HttpResponse {
 impl HttpResponse {
     /// First value of the named header (case-insensitive).
     pub fn header(&self, name: &str) -> Option<&str> {
-        let lower = name.to_ascii_lowercase();
         self.headers
             .iter()
-            .find(|(k, _)| *k == lower)
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
 
     /// All values of the named header (case-insensitive).
     pub fn headers_all(&self, name: &str) -> Vec<&str> {
-        let lower = name.to_ascii_lowercase();
         self.headers
             .iter()
-            .filter(|(k, _)| *k == lower)
+            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
             .collect()
     }

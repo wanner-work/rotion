@@ -63,6 +63,17 @@ fn utf16_ids_rust_byte_ranges_and_tombstones() {
 }
 
 #[test]
+fn markdown_filter_accepts_non_ascii_at_end() {
+    let mut map = RecordMap::new();
+    root(&mut map, "root", &["a"]);
+    let ctx = context();
+    let mut text = CrdtText::empty();
+    text.insert_text(&ctx.client_id, 0, "café😺").unwrap();
+    add_block(&mut map, "a", "text", "root", &[], &text);
+    assert!(actions::markdown_shortcut(&map, &ctx, "a").unwrap().is_none());
+}
+
+#[test]
 fn apply_is_atomic_and_delete_is_undoable_with_marks() {
     let mut map = RecordMap::new();
     root(&mut map, "root", &["a"]);

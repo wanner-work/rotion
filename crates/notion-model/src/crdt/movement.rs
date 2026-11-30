@@ -112,17 +112,22 @@ impl CrdtText {
         }
         // Independent instances may use the same session counter. Such a slice
         // needs scoped IDs; the action builder re-inserts it when scopes collide.
+        // A previously moved split boundary can already exist in the target.
+        // It is zero-width and redundant there; retain the target's boundary.
         if moved.iter().any(|item| match item {
             Item::Text(run) => target.runs().any(|other| other.i.0 == run.i.0
                 && run.i.1 < other.i.1 + other.units() && other.i.1 < run.i.1 + run.units())
                 || target.items.iter().any(|item| matches!(item, Item::Split { i, .. } if run.contains(i))),
-            Item::Split { i, .. } => target.find(&ItemRef::Item(i.clone())).is_ok(),
+            Item::Split { i, .. } => matches!(target.find(&ItemRef::Item(i.clone())), Ok((index, _))
+                if !matches!(&target.items[index], Item::Split { .. })),
             _ => false,
         }) {
             self.items.splice(start_index + 1..start_index + 1, moved);
-            eprintln!("OVERLAP start={start:?} target_instance={}", target.text_instance_id);
             return Err(ModelError::Crdt("overlapping slice identities"));
         }
+        moved.retain(|item| !matches!(item, Item::Split { i, .. }
+            if matches!(target.find(&ItemRef::Item(i.clone())), Ok((index, _))
+                if matches!(&target.items[index], Item::Split { .. }))));
 
         // Redirect origins outside the moved suffix to the insertion boundary.
         let mut preceding = match target.items.get(target_index.wrapping_sub(1)) {

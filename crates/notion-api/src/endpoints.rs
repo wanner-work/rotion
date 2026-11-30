@@ -14,6 +14,18 @@ use crate::transport::{encode_multipart_form_data, Method};
 /// Hard cap on chunk iterations in load_all_page_chunks (defensive loop).
 const MAX_PAGE_CHUNKS: u32 = 200;
 
+/// Parameters of [Client::query_collection_legacy].
+pub struct LegacyQuery<'a> {
+    pub collection_id: &'a str,
+    pub collection_view_id: &'a str,
+    pub space_id: &'a str,
+    /// Explicit sort, e.g. [{"property":"title","direction":"descending"}].
+    pub sort: Option<&'a Value>,
+    pub search_query: &'a str,
+    pub limit: u32,
+    pub user_time_zone: &'a str,
+}
+
 impl Client {
     // ------------------------------------------------------------------
     // Workspaces / sidebar (capture B-sidebar.json)
@@ -201,25 +213,21 @@ impl Client {
                 if chunk_number >= MAX_PAGE_CHUNKS {
                     break;
                 }
-                match self.load_page_chunk(page_id, limit, &cursor, chunk_number) {
-                    Ok(response) => {
-                        if let Some(record_map) = response.get("recordMap") {
-                            merge_record_map(&mut merged, record_map);
-                        }
-                        let stack = response
-                            .get("cursor")
-                            .and_then(|c| c.get("stack"))
-                            .and_then(|s| s.as_array())
-                            .cloned()
-                            .unwrap_or_default();
-                        if stack.is_empty() {
-                            return Ok(json!({"recordMap": merged}));
-                        }
-                        cursor = response["cursor"].clone();
-                        chunk_number += 1;
-                    }
-                    Err(e) => return Err(e),
+                let response = self.load_page_chunk(page_id, limit, &cursor, chunk_number)?;
+                if let Some(record_map) = response.get("recordMap") {
+                    merge_record_map(&mut merged, record_map);
                 }
+                let stack = response
+                    .get("cursor")
+                    .and_then(|c| c.get("stack"))
+                    .and_then(|s| s.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if stack.is_empty() {
+                    return Ok(json!({"recordMap": merged}));
+                }
+                cursor = response["cursor"].clone();
+                chunk_number += 1;
             }
             break;
         }
@@ -294,24 +302,15 @@ impl Client {
     /// POST queryCollection with the legacy loader body (explicit reducer,
     /// sort and search query). Both 'collection' and 'source' key variants
     /// work server-side; we send the 'collection' variant.
-    pub fn query_collection_legacy(
-        &self,
-        collection_id: &str,
-        collection_view_id: &str,
-        space_id: &str,
-        sort: Option<&Value>,
-        search_query: &str,
-        limit: u32,
-        user_time_zone: &str,
-    ) -> Result<Value, Error> {
+    pub fn query_collection_legacy(&self, query: LegacyQuery) -> Result<Value, Error> {
         let body = query_collection_legacy_body(
-            collection_id,
-            collection_view_id,
-            space_id,
-            sort,
-            search_query,
-            limit,
-            user_time_zone,
+            query.collection_id,
+            query.collection_view_id,
+            query.space_id,
+            query.sort,
+            query.search_query,
+            query.limit,
+            query.user_time_zone,
         );
         self.post_json("queryCollection", &body, &[])
     }
