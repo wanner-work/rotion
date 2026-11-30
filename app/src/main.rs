@@ -90,6 +90,9 @@ fn main() {
                 s.focus_refresh(tx);
             }
         })
+        .on_ime(|s: &mut AppState, ev: &rune::Ime, tx: &mut Tx| {
+            s.phase == state::Phase::Ready && AppState::editor_lens(s).on_ime(ev, tx)
+        })
         .on_modifiers(|s: &mut AppState, mods: rune::Mods, _| {
             s.cmd_held = mods.cmd;
         })
@@ -131,6 +134,11 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.drain_pump(tx);
     changed |= s.drain_worker(tx);
     changed |= s.drain_quick_find(tx);
+    if s.phase == state::Phase::Ready
+        && let Some(tab) = s.tabs.active_tab_mut()
+    {
+        changed |= tab.editor.poll(tx, AppState::editor_lens);
+    }
     changed |= s.drain_editor_effects(tx);
     changed |= s.refresh_flattened();
     changed |= s.advance_timers(now, tx);
