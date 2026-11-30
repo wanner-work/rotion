@@ -1,0 +1,386 @@
+use rustc_hash::FxHashMap;
+use serde_json::{Map, Value, json};
+
+use crate::crdt::{Boundary, ItemId, ItemRef};
+use crate::{ClientId, CrdtText, ModelError, Operation, Pointer, Record, RecordMap, Result, Transaction};
+
+impl RecordMap {
+    /// Apply atomically. The server version stays unchanged for optimistic edits.
+    pub fn apply_transaction(&mut self, transaction: &Transaction) -> Result<()> {
+        self.apply_transactions(std::iter::once(transaction))
+    }
+
+    pub fn apply_transactions<'a>(&mut self, transactions: impl IntoIterator<Item = &'a Transaction>) -> Result<()> {
+        let mut staged = Staged::new(self, None);
+        for transaction in transactions {
+            staged.apply(&transaction.operations)?;
+        }
+        for ((table, id), record) in staged.changed {
+            self.replace(table, id, record);
+        }
+        Ok(())
+    }
+
+    pub fn inverse_transactions<'a>(
+        &self, transactions: impl IntoIterator<Item = &'a Transaction>, client: &ClientId,
+    ) -> Result<Vec<Operation>> {
+        let mut staged = Staged::new(self, Some(client));
+        let mut steps = Vec::new();
+        for transaction in transactions {
+            steps.push(staged.apply(&transaction.operations)?);
+        }
+        Ok(steps.into_iter().rev().flatten().collect())
+    }
+
+    pub fn apply_operations(&mut self, operations: &[Operation]) -> Result<()> {
+        let mut staged = Staged::new(self, None);
+        staged.apply(operations)?;
+        for ((table, id), record) in staged.changed {
+            self.replace(table, id, record);
+        }
+        Ok(())
+    }
+
+    /// Build inverse operations from the current state. Use a fresh undo client
+    /// if the inverse will be stored for later use, so counters cannot be reused.
+    pub fn inverse_operations(&self, operations: &[Operation], client: &ClientId) -> Result<Vec<Operation>> {
+        Staged::new(self, Some(client)).apply(operations)
+    }
+
+    /// Apply and derive a redo/undo counterpart from the exact state being edited.
+    pub fn apply_with_inverse(&mut self, operations: &[Operation], client: &ClientId) -> Result<Vec<Operation>> {
+        let mut staged = Staged::new(self, Some(client));
+        let inverse = staged.apply(operations)?;
+        for ((table, id), record) in staged.changed {
+            self.replace(table, id, record);
+        }
+        Ok(inverse)
+    }
+}
+
+struct Staged<'a> {
+    base: &'a RecordMap,
+    changed: FxHashMap<(String, String), Record>,
+    client: Option<&'a ClientId>,
+}
+
+impl<'a> Staged<'a> {
+    fn new(base: &'a RecordMap, client: Option<&'a ClientId>) -> Self {
+        Self { base, changed: FxHashMap::default(), client }
+    }
+
+    fn edit(&mut self, pointer: &Pointer) -> Result<&mut Record> {
+        let key = (pointer.table.clone(), pointer.id.clone());
+        match self.changed.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let record = self.base.record(pointer).ok_or_else(|| ModelError::MissingRecord(pointer.clone()))?;
+                Ok(entry.insert(record.clone()))
+            }
+        }
+    }
+
+    fn apply(&mut self, operations: &[Operation]) -> Result<Vec<Operation>> {
+        let mut inverse = Vec::new();
+        for op in operations {
+            let mut step = match op.command.as_str() {
+                "set" | "update" | "updateBlockPropertyValue" | "updateCollectionPropertySchema" => self.primitive(op)?,
+                "listBefore" | "listAfter" | "listRemove" | "insertChildrenAfter" => self.list(op)?,
+                "setParent" => self.set_parent(op)?,
+                "moveToPrivate" => self.move_private(op)?,
+                "insertText" | "deleteText" | "splitText" | "addAnnotation" | "removeAnnotation" => self.text(op)?,
+                "moveTextSlice" | "moveTextSliceIntoBlock" => self.move_text(op)?,
+                _ => return Err(invalid(op)),
+            };
+            step.reverse();
+            inverse.extend(step);
+        }
+        inverse.reverse();
+        Ok(inverse)
+    }
+
+    fn primitive(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let (command, args) = match op.command.as_str() {
+            "updateBlockPropertyValue" | "updateCollectionPropertySchema" => (
+                op.args["primitiveOp"]["command"].as_str().ok_or_else(|| invalid(op))?,
+                &op.args["primitiveOp"]["args"],
+            ),
+            _ => (op.command.as_str(), &op.args),
+        };
+        let track = self.client.is_some();
+        if command == "set" && op.path.is_empty() {
+            if !args.is_object() { return Err(invalid(op)); }
+            let key = (op.pointer.table.clone(), op.pointer.id.clone());
+            let previous = self.changed.get(&key).or_else(|| self.base.record(&op.pointer));
+            let mut record = Record::new(args.clone(), previous.and_then(|r| r.role.clone()));
+            record.version = record.version.max(previous.map_or(0, |r| r.version));
+            // Space is metadata, even on a primitive set without space_id.
+            if record.space_id().is_none() && let Some(space_id) = &op.pointer.space_id {
+                record.value["space_id"] = json!(space_id);
+            }
+            let inverse = if track {
+                vec![match previous {
+                    Some(old) => reissue(op, "set", old.value.clone()),
+                    None => Operation::update(op.pointer.clone(), json!({ "alive": false })),
+                }]
+            } else { Vec::new() };
+            self.changed.insert(key, record);
+            return Ok(inverse);
+        }
+
+        let record = self.edit(&op.pointer)?;
+        let old = at_path(&record.value, &op.path);
+        // Last-edited metadata is refreshed when wrapping inverse ops for submission.
+        let touch = op.path.is_empty() && args.as_object().is_some_and(|fields| {
+            fields.len() == 3 && fields.contains_key("last_edited_time")
+                && fields.contains_key("last_edited_by_id") && fields.contains_key("last_edited_by_table")
+        });
+        let inverse = if track && !touch {
+            vec![match command {
+                "set" => reissue(op, "set", old.clone()),
+                "update" => {
+                    let fields = args.as_object().ok_or_else(|| invalid(op))?;
+                    let restore = fields.keys().map(|key| (key.clone(), old[key].clone())).collect();
+                    reissue(op, "update", Value::Object(restore))
+                }
+                _ => return Err(invalid(op)),
+            }]
+        } else { Vec::new() };
+        let value = at_path_mut(&mut record.value, &op.path).ok_or_else(|| invalid(op))?;
+        match command {
+            "set" => *value = args.clone(),
+            "update" => patch_object(value, args).ok_or_else(|| invalid(op))?,
+            _ => return Err(invalid(op)),
+        }
+        if op.path.is_empty() {
+            record.version = record.version.max(record.value["version"].as_u64().unwrap_or_default());
+        }
+        Ok(inverse)
+    }
+
+    fn list(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let track = self.client.is_some();
+        let children = op.command == "insertChildrenAfter";
+        let ids: Vec<&Value> = if children {
+            op.args["ids"].as_array().ok_or_else(|| invalid(op))?.iter().collect()
+        } else {
+            vec![&op.args["id"]]
+        };
+        if ids.iter().any(|id| !id.is_string()) { return Err(invalid(op)); }
+        let record = self.edit(&op.pointer)?;
+        let list = at_path_mut(&mut record.value, &op.path).and_then(as_array_mut).ok_or_else(|| invalid(op))?;
+        let mut inverse = Vec::new();
+        for id in &ids {
+            if let Some(index) = list.iter().position(|existing| existing == *id) {
+                if track {
+                    inverse.push(restore_list_position(op, id, list, index));
+                }
+                list.remove(index);
+            } else if track && op.command != "listRemove" {
+                inverse.push(reissue(op, "listRemove", json!({ "id": id })));
+            }
+        }
+        if op.command != "listRemove" {
+            let before = op.command == "listBefore";
+            let anchor = &op.args[if before { "before" } else { "after" }];
+            let index = if let Some(index) = list.iter().position(|item| item == anchor) {
+                index + usize::from(!before)
+            } else if before { 0 } else { list.len() };
+            list.splice(index..index, ids.iter().map(|id| (*id).clone()));
+        }
+        if children {
+            for id in ids {
+                let child = Pointer::new("block", id.as_str().unwrap(), op.pointer.space_id.clone());
+                let args = json!({ "parent_id": op.pointer.id, "parent_table": op.pointer.table, "alive": true });
+                let changes = self.primitive(&Operation::update(child, args))?;
+                inverse.splice(0..0, changes);
+            }
+        }
+        // The group is undone in reverse: if B's original anchor was A,
+        // restoring A first guarantees that B's anchor is available.
+        let child_ops = if children { inverse.len().saturating_sub(op.args["ids"].as_array().map_or(0, Vec::len)) } else { 0 };
+        inverse[child_ops..].reverse();
+        Ok(inverse)
+    }
+
+    fn set_parent(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let parent_id = op.args["parentId"].as_str().ok_or_else(|| invalid(op))?;
+        let parent_table = op.args["parentTable"].as_str().ok_or_else(|| invalid(op))?;
+        self.primitive(&Operation::update(op.pointer.clone(), json!({
+            "parent_id": parent_id, "parent_table": parent_table, "alive": true,
+        })))
+    }
+
+    fn move_private(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let pointer: Pointer = serde_json::from_value(op.args["spaceViewPointer"].clone())?;
+        let space_id = pointer.space_id.as_deref().or(op.pointer.space_id.as_deref()).ok_or_else(|| invalid(op))?;
+        let old = self.edit(&op.pointer)?.value.clone();
+        let mut inverse = Vec::new();
+        if let Some(parent_id) = old["parent_id"].as_str() {
+            let table = old["parent_table"].as_str().unwrap_or("block");
+            let parent = Pointer::new(table, parent_id, op.pointer.space_id.clone());
+            if self.base.record(&parent).is_some() && table == "block" {
+                inverse.extend(self.list(&Operation::new(parent, &["content"], "listRemove", json!({ "id": op.pointer.id })))?);
+            }
+        }
+        inverse.splice(0..0, self.primitive(&Operation::update(op.pointer.clone(), json!({
+            "parent_id": space_id, "parent_table": "space", "alive": true,
+            "nav_parent_id": space_id, "nav_parent_table": "space",
+        })))?);
+        if self.base.record(&pointer).is_some() {
+            let changes = self.list(&Operation::new(pointer, &["private_pages"], "listAfter", json!({ "id": op.pointer.id })))?;
+            inverse.splice(0..0, changes);
+        }
+        Ok(inverse)
+    }
+
+    fn text(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let client = self.client;
+        let record = self.edit(&op.pointer)?;
+        let mut text = load_text(record, &op.args)?;
+        let inverse = match op.command.as_str() {
+            "insertText" => {
+                text.apply_insert(&op.args)?;
+                if client.is_some() {
+                    let id = serde_json::from_value(op.args["id"].clone())?;
+                    let length = op.args["content"].as_str().ok_or_else(|| invalid(op))?.encode_utf16().count();
+                    vec![Operation::text(op.pointer.clone(), "deleteText", text.delete_args(vec![(id, length as u64)]))]
+                } else { Vec::new() }
+            }
+            "deleteText" => {
+                let before = client.map(|_| text.clone());
+                text.apply_delete(&op.args)?;
+                if let Some((client, before)) = client.zip(before) {
+                    let mut restored = text.clone();
+                    before.restore_deleted(&mut restored, client, &op.args)?.into_iter().map(|args| {
+                        let command = args["type"].as_str().unwrap().to_owned();
+                        Operation::text(op.pointer.clone(), command, args)
+                    }).collect()
+                } else { Vec::new() }
+            }
+            "splitText" => {
+                text.apply_split(&op.args)?;
+                Vec::new() // A boundary alone has no visible change; the move is invertible.
+            }
+            "addAnnotation" => {
+                text.apply_annotation(&op.args)?;
+                if client.is_some() {
+                    vec![Operation::text(op.pointer.clone(), "removeAnnotation", json!({
+                        "type": "removeAnnotation", "textInstanceId": text.text_instance_id,
+                        "searchLabel": text.search_label, "id": op.args["id"],
+                    }))]
+                } else { Vec::new() }
+            }
+            "removeAnnotation" => {
+                let previous = if client.is_some() { text.annotation_for_undo(&op.args)? } else { None };
+                text.apply_remove_annotation(&op.args)?;
+                previous.map(|args| Operation::text(op.pointer.clone(), "addAnnotation", args)).into_iter().collect()
+            }
+            _ => return Err(invalid(op)),
+        };
+        store_text(record, &text);
+        Ok(inverse)
+    }
+
+    fn move_text(&mut self, op: &Operation) -> Result<Vec<Operation>> {
+        let id = op.args["targetBlockId"].as_str().ok_or_else(|| invalid(op))?;
+        if id == op.pointer.id { return Err(invalid(op)); }
+        let target_pointer = Pointer::new("block", id, op.pointer.space_id.clone());
+        let mut source = load_text(self.edit(&op.pointer)?, &op.args)?;
+        let target_record = self.edit(&target_pointer)?;
+        let mut target = load_text(target_record, &json!({ "textInstanceId": op.args["targetTextInstanceId"] }))?;
+        let start: ItemId = serde_json::from_value(op.args["textSliceStartItemId"].clone())?;
+        let end = if op.command == "moveTextSlice" {
+            serde_json::from_value::<ItemRef>(op.args["targetTextSliceEndItemId"].clone())?
+        } else {
+            ItemRef::Boundary(Boundary::End)
+        };
+        let byte = target.slice_offset(&end)?;
+        let undo_source_end = source.slice_offset(&ItemRef::Item(start.clone()))?;
+        let moved_len = source.len() - undo_source_end;
+        source.apply_move(&start, &mut target, &end)?;
+        store_text(target_record, &target);
+        store_text(self.edit(&op.pointer)?, &source);
+
+        if let Some(client) = self.client && moved_len > 0 {
+            // Captured moves carry a suffix, so use another split/move for undo.
+            if byte + moved_len != target.len() { return Err(invalid(op)); }
+            let split = target.split_text(client, byte)?;
+            let split_id: ItemId = serde_json::from_value(split["id"].clone())?;
+            let args = target.move_text_slice(&split_id, &op.pointer.id, &mut source)?;
+            return Ok(vec![Operation::text(target_pointer.clone(), "splitText", split),
+                Operation::text(target_pointer, "moveTextSlice", args)]);
+        }
+        Ok(Vec::new())
+    }
+}
+
+fn reissue(op: &Operation, command: &str, args: Value) -> Operation {
+    let mut inverse = Operation::new(op.pointer.clone(), &[], command, args);
+    inverse.path = op.path.clone();
+    if matches!(op.command.as_str(), "updateBlockPropertyValue" | "updateCollectionPropertySchema") {
+        inverse.args = json!({ "primitiveOp": { "command": command, "args": inverse.args } });
+        inverse.command = op.command.clone();
+        inverse.block_property_value_expected_versions = op.block_property_value_expected_versions.clone();
+        inverse.additional_updated_pointers = op.additional_updated_pointers.clone();
+    }
+    inverse
+}
+
+fn restore_list_position(op: &Operation, id: &Value, list: &[Value], index: usize) -> Operation {
+    if let Some(previous) = index.checked_sub(1).and_then(|index| list.get(index)) {
+        reissue(op, "listAfter", json!({ "id": id, "after": previous }))
+    } else {
+        reissue(op, "listBefore", json!({ "id": id }))
+    }
+}
+
+fn invalid(op: &Operation) -> ModelError { ModelError::InvalidOperation(op.command.clone()) }
+
+fn at_path<'a>(mut value: &'a Value, path: &[String]) -> &'a Value {
+    for key in path {
+        value = if value.is_array() {
+            key.parse::<usize>().ok().and_then(|index| value.get(index)).unwrap_or(&Value::Null)
+        } else { &value[key] };
+    }
+    value
+}
+
+fn at_path_mut<'a>(mut value: &'a mut Value, path: &[String]) -> Option<&'a mut Value> {
+    for key in path {
+        if value.is_array() {
+            value = value.get_mut(key.parse::<usize>().ok()?)?;
+        } else {
+            if value.is_null() { *value = Value::Object(Map::new()); }
+            value = value.as_object_mut()?.entry(key).or_insert(Value::Null);
+        }
+    }
+    Some(value)
+}
+
+fn as_array_mut(value: &mut Value) -> Option<&mut Vec<Value>> {
+    if value.is_null() { *value = Value::Array(Vec::new()); }
+    value.as_array_mut()
+}
+
+fn patch_object(value: &mut Value, args: &Value) -> Option<()> {
+    let changes = args.as_object()?;
+    if value.is_null() { *value = Value::Object(Map::new()); }
+    value.as_object_mut()?.extend(changes.clone());
+    Some(())
+}
+
+fn load_text(record: &Record, args: &Value) -> Result<CrdtText> {
+    let text = CrdtText::from_data(&record.value["crdt_data"])?;
+    if args["textInstanceId"].as_str().is_some_and(|id| id != text.text_instance_id)
+        || args["searchLabel"].as_str().is_some_and(|label| label != text.search_label)
+    {
+        return Err(ModelError::Crdt("operation targets a different text instance"));
+    }
+    Ok(text)
+}
+
+fn store_text(record: &mut Record, text: &CrdtText) {
+    record.value["crdt_data"]["title"] = text.to_property();
+    record.value["properties"]["title"] = json!(text.segments().iter().map(crate::Segment::to_wire).collect::<Vec<_>>());
+}

@@ -1,7 +1,31 @@
 [package]
 name = "notion-api"
+description = "Client for Notion's internal app.notion.com/api/v3 API: sessions, endpoints, worker threads, login window"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+ureq = { workspace = true }
+thiserror.workspace = true
+log.workspace = true
+uuid = { workspace = true }
+keyring = { workspace = true }
+crossbeam-channel.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+block2.workspace = true
+# Not in the workspace dependency list; pinned to the same release line as the other objc2 crates.
+objc2-web-kit = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[example]]
+name = "login"
+path = "examples/login.rs"
