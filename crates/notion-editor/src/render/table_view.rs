@@ -238,7 +238,9 @@ fn cell_lines(cell: &[Segment], p: &Pal, header: bool) -> El {
     stack
 }
 fn menu_panel<S: 'static>(p:&Pal,lens:fn(&mut S)->EditorMut<'_>, items:&[(&str,&'static str)]) -> El {
-    let mut panel=notion_ui::widgets::popover(p).key("table-context-menu").absolute(0.0,24.0).w(200.0).raise();
+    let mut panel=notion_ui::widgets::popover(p).key("table-context-menu").absolute(0.0,24.0).w(200.0).raise()
+        // Click outside (or Esc) dismisses the menu, like the block menu.
+        .modal_tx(true, move |s: &mut S, tx| { lens(s).editor.table_menu = None; tx.instant(); });
     for (label,choice) in items {let choice=*choice; panel=panel.child(row().key(format!("table-action-{choice}")).w_full().h(30.0).px(8.0).items_center().radius(4.0).hover_fill(p.hover)
         .child(text(*label).font(T::CHROME).color(p.text)).on_press_tx(move |s: &mut S,tx| {crate::table::menu_action(lens(s),choice,tx.clock());tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();}));}
     panel
