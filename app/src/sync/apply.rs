@@ -65,6 +65,28 @@ pub fn changed(records: &RecordMap, map: &Value) -> Vec<Incoming> {
     incoming
 }
 
+/// Ignore records with unacknowledged local operations. This preserves the
+/// optimistic state until the write has settled; unrelated records still merge.
+pub fn merge_changed_protected(
+    records: &mut RecordMap,
+    response: &Value,
+    protected: &rustc_hash::FxHashSet<(String, String)>,
+) -> Vec<RecordInput> {
+    let mut inputs = Vec::new();
+    for map in record_maps(response) {
+        let mut filtered = map.clone();
+        if let Some(tables) = filtered.as_object_mut() {
+            for (table, rows) in tables {
+                if let Some(rows) = rows.as_object_mut() {
+                    rows.retain(|id, _| !protected.contains(&(table.clone(), id.clone())));
+                }
+            }
+        }
+        inputs.extend(merge_changed(records, &filtered));
+    }
+    inputs
+}
+
 /// Merges every record map in `response` that carries newer records.
 /// Returns the persistable inputs for exactly the merged records; empty
 /// when nothing changed.

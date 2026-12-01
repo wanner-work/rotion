@@ -95,6 +95,8 @@ impl AppState {
     pub fn logout(&mut self, tx: &mut Tx) {
         self.phase = Phase::Onboarding;
         self.session = None;
+        self.pending_writes.clear();
+        self.awaiting_refresh.clear();
         self.onboarding_note = None;
         self.onboarding.busy = false;
         self.tabs = crate::tabs::Tabs::default();
@@ -167,17 +169,9 @@ impl AppState {
             .expect("store open");
         let waker = self.waker.clone().expect("waker attached in setup");
         self.sync.connect(client, store, waker);
-        if data.pending > 0 {
-            self.wq.pending = data.pending;
-            // The queue from a previous run goes out right away; failure
-            // handling (offline/retry) takes over if it cannot leave.
-            if !self.wq.needs_login() {
-                self.wq.state = crate::sync::WqState::Offline {
-                    attempt: rune::machine::Attempt(0),
-                    due: 0.0,
-                    step: 0,
-                };
-            }
+        for value in &data.pending { self.track_pending(value); }
+        if !data.pending.is_empty() {
+            self.wq.pending = data.pending.len();
             if let Some(pump) = self.sync.pump() {
                 pump.resend_pending();
             }
@@ -361,7 +355,8 @@ fn spawn_startup(
             let records = handle.load_all_records().unwrap_or_default();
             let tabs_json = handle.kv_get("tabs").ok().flatten();
             let toggles = handle.toggle_all().unwrap_or_default();
-            let pending = handle.pending_queue().map(|rows| rows.len()).unwrap_or(0);
+            let pending = handle.pending_queue().unwrap_or_default().into_iter()
+                .filter_map(|row| serde_json::from_str(&row.tx_json).ok()).collect();
             let cached_version = handle.kv_get("client_version").ok().flatten();
             // Start from the cached version or the pinned fallback; the real
             // one is refreshed in the background once the app is ready.

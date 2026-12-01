@@ -169,6 +169,12 @@ impl SyncEngine {
         )
     }
 
+    pub fn submit_ack_refresh(&mut self, space_id: String, requests: Vec<SyncRecordRequest>) -> Option<u64> {
+        self.client.as_ref()?;
+        let ids = requests.iter().filter(|r| r.table == "block").map(|r| r.id.clone()).collect();
+        self.submit(JobKind::SyncRecords(ids), Box::new(move |client| client.sync_record_values_for_space(&space_id, &requests)))
+    }
+
     pub fn submit_search(&mut self, query: &str, mention_req: Option<u64>) -> Option<u64> {
         let Some(client) = self.client.as_ref() else { return None };
         let space_id = client.space_id().unwrap_or_default();

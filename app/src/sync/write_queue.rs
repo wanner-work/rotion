@@ -17,6 +17,8 @@ const UNKNOWN_STREAK_LIMIT: u32 = 3;
 pub enum WqState {
     Online,
     Offline { attempt: Attempt, due: f64, step: u8 },
+    Throttled { attempt: Attempt, due: f64 },
+    Retrying { step: u8, offline: bool },
     NeedsLogin,
     ReadOnly,
 }
@@ -37,6 +39,8 @@ pub enum WqEvent {
     },
     /// The backoff timer fired for `attempt`.
     RetryDue { attempt: Attempt, now: f64 },
+    RateLimited { now: f64 },
+    Stuck,
     /// A fresh login re-established the session.
     LoginRestored,
     Logout,
@@ -72,20 +76,43 @@ impl Default for WqState {
 impl Wq {
     pub fn step(&mut self, event: WqEvent) -> Effects<WqEffect> {
         match (&self.state, event) {
+            (_, WqEvent::Stuck) => {
+                self.state = WqState::ReadOnly;
+                Effects::two(WqEffect::KillSwitch, WqEffect::ShowToast("Sync stopped — retry or discard changes"))
+            }
             (_, WqEvent::Queued) => {
                 self.pending += 1;
                 Effects::none()
             }
-            (WqState::Online | WqState::Offline { .. }, WqEvent::Acked { count }) => {
+            (WqState::Online | WqState::Offline { .. } | WqState::Throttled { .. } | WqState::Retrying { .. }, WqEvent::Acked { count }) => {
                 self.pending = self.pending.saturating_sub(count);
                 self.unknown_streak = 0;
-                if matches!(self.state, WqState::Offline { .. }) {
+                if matches!(self.state, WqState::Offline { .. } | WqState::Throttled { .. } | WqState::Retrying { .. }) {
                     self.state = WqState::Online;
                     Effects::one(WqEffect::ShowToast("Back online"))
                 } else {
                     Effects::none()
                 }
             }
+            (WqState::Online | WqState::Offline { .. } | WqState::Throttled { .. } | WqState::Retrying { .. }, WqEvent::RateLimited { now }) => {
+                let attempt = self.seq.next();
+                let due = now + BACKOFF[0];
+                self.state = WqState::Throttled { attempt, due };
+                Effects::one(WqEffect::WakeAt(due))
+            }
+            (WqState::Retrying { step, .. }, WqEvent::Failed { retryable: true, now, .. }) => {
+                let attempt = self.seq.next(); let step = (*step).saturating_add(1).min(BACKOFF.len() as u8 - 1);
+                let due = now + BACKOFF[step as usize];
+                self.state = WqState::Offline { attempt, due, step };
+                Effects::one(WqEffect::WakeAt(due))
+            }
+            (WqState::Retrying { .. }, WqEvent::Failed { retryable: false, unauthorized: false, .. }) => Effects::none(),
+            (WqState::Throttled { .. }, WqEvent::Failed { retryable: true, now, .. }) => {
+                let attempt = self.seq.next(); let due = now + BACKOFF[0];
+                self.state = WqState::Offline { attempt, due, step: 0 };
+                Effects::one(WqEffect::WakeAt(due))
+            }
+            (WqState::Throttled { .. }, WqEvent::Failed { retryable: false, unauthorized: false, .. }) => Effects::none(),
             (WqState::Online, WqEvent::Failed { retryable: true, now, .. }) => {
                 let attempt = self.seq.next();
                 let due = now + BACKOFF[0];
@@ -126,12 +153,16 @@ impl Wq {
                 self.state = WqState::NeedsLogin;
                 Effects::one(WqEffect::ShowToast("Session expired — log in again"))
             }
-            (WqState::Offline { attempt, due, .. }, WqEvent::RetryDue { attempt: a, now })
+            (WqState::Offline { attempt, due, step }, WqEvent::RetryDue { attempt: a, now })
                 if *attempt == a && now >= *due =>
             {
-                let _ = due;
+                self.state = WqState::Retrying { step: *step, offline: true };
                 Effects::one(WqEffect::ResendQueue)
             }
+            (WqState::Throttled { attempt, due }, WqEvent::RetryDue { attempt: a, now }) if *attempt == a && now >= *due => {
+                self.state = WqState::Retrying { step: 0, offline: false };
+                Effects::one(WqEffect::ResendQueue)
+            },
             // A stale or early retry: nothing.
             (_, WqEvent::RetryDue { .. }) => Effects::none(),
             (WqState::NeedsLogin, WqEvent::LoginRestored) => {
@@ -159,7 +190,7 @@ impl Wq {
     }
 
     pub fn is_offline(&self) -> bool {
-        matches!(self.state, WqState::Offline { .. })
+        matches!(self.state, WqState::Offline { .. } | WqState::Retrying { offline: true, .. })
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -173,7 +204,7 @@ impl Wq {
     /// The retry attempt currently scheduled, if any.
     pub fn scheduled(&self) -> Option<(Attempt, f64)> {
         match &self.state {
-            WqState::Offline { attempt, due, .. } => Some((*attempt, *due)),
+            WqState::Offline { attempt, due, .. } | WqState::Throttled { attempt, due } => Some((*attempt, *due)),
             _ => None,
         }
     }

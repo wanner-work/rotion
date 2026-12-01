@@ -23,12 +23,17 @@ pub enum PumpEvent {
     Queued,
     Acked {
         count: usize,
+        ids: Vec<String>,
+        affected: Vec<(String, String)>,
+        space_id: Option<String>,
     },
     Failed {
         count: usize,
         retryable: bool,
         unauthorized: bool,
+        rate_limited: bool,
         rejection: Option<String>,
+        ids: Vec<String>,
         /// (table, id) touched by the failed transactions, for a rollback
         /// resync.
         affected: Vec<(String, String)>,
@@ -93,6 +98,7 @@ impl Pump {
         let ack = AckFn(
             move |transactions: &[Value], error: Option<&notion_api::Error>| {
                 let count = transactions.len();
+                let ids = transactions.iter().filter_map(|tx| tx["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
                 let mut affected = Vec::new();
                 let mut seqs = ack_seqs
                     .lock()
@@ -132,12 +138,14 @@ impl Pump {
                     log_error(err);
                 }
                 let _ = match error {
-                    None => event_tx.send(PumpEvent::Acked { count }),
+                    None => event_tx.send(PumpEvent::Acked { count, ids, affected, space_id: transactions.first().and_then(|tx| tx["spaceId"].as_str()).map(str::to_owned) }),
                     Some(err) => event_tx.send(PumpEvent::Failed {
                         count,
                         retryable: err.is_retryable_transport(),
                         unauthorized: matches!(err, notion_api::Error::Unauthorized),
+                        rate_limited: matches!(err, notion_api::Error::RateLimited),
                         rejection: err.rejection_message(),
+                        ids,
                         affected,
                     }),
                 };
@@ -172,14 +180,15 @@ impl Pump {
                             pump_waker();
                         }
                         Msg::DiscardPending => {
+                            sender.discard();
                             if let Ok(rows) = pump_store.pending_queue() {
                                 for row in rows {
                                     if let Ok(value) = serde_json::from_str::<Value>(&row.tx_json) {
                                         let affected = value["operations"].as_array().into_iter().flatten().filter_map(|op| {
                                             Some((op["pointer"]["table"].as_str()?.to_owned(), op["pointer"]["id"].as_str()?.to_owned()))
                                         }).collect();
-                                        let _ = pump_event_tx.send(PumpEvent::Failed { count: 1, retryable: false, unauthorized: false,
-                                            rejection: Some("Changes discarded".into()), affected });
+                                        let _ = pump_event_tx.send(PumpEvent::Failed { count: 1, retryable: false, unauthorized: false, rate_limited: false,
+                                            rejection: Some("Changes discarded".into()), ids: value["id"].as_str().map(|v| vec![v.to_owned()]).unwrap_or_default(), affected });
                                     }
                                     pump_store.ack_tx(row.seq);
                                 }
@@ -208,18 +217,20 @@ impl Pump {
                                     let affected = value["operations"].as_array().into_iter().flatten().filter_map(|op| {
                                         Some((op["pointer"]["table"].as_str()?.to_owned(), op["pointer"]["id"].as_str()?.to_owned()))
                                     }).collect();
-                                    let _ = pump_event_tx.send(PumpEvent::Failed { count: 1, retryable: false, unauthorized: false,
-                                        rejection: Some("Discarded an invalid failed write from a previous session".into()), affected });
+                                    let _ = pump_event_tx.send(PumpEvent::Failed { count: 1, retryable: false, unauthorized: false, rate_limited: false,
+                                        rejection: Some("Discarded an invalid failed write from a previous session".into()), ids: value["id"].as_str().map(|v| vec![v.to_owned()]).unwrap_or_default(), affected });
                                     pump_waker();
                                     continue;
                                 }
                                 let tx_id = value["id"].as_str().unwrap_or_default().to_owned();
+                                if seqs.contains_key(&tx_id) { continue; }
                                 seqs.insert(tx_id, row.seq);
                                 // Re-sends batch like typing; the rows arrive
                                 // ordered by seq.
                                 sender.queue(value);
                             }
                             drop(seqs);
+                            sender.resume();
                         }
                     }
                 }

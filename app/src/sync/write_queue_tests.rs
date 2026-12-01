@@ -122,3 +122,24 @@ fn logout_resets_everything() {
     assert!(wq.is_online());
     assert_eq!(wq.pending, 0);
 }
+
+#[test]
+fn retry_is_scheduled_only_once_while_a_request_is_in_flight() {
+    let mut wq = Wq::default();
+    wq.step(WqEvent::Failed { count: 1, retryable: true, unauthorized: false, now: 0.0 });
+    let (attempt, due) = wq.scheduled().unwrap();
+    assert_eq!(wq.step(WqEvent::RetryDue { attempt, now: due }), Effects::One(WqEffect::ResendQueue));
+    assert!(wq.scheduled().is_none());
+    assert!(wq.step(WqEvent::RetryDue { attempt, now: due + 1.0 }).is_empty());
+}
+
+#[test]
+fn rate_limiting_does_not_claim_the_network_is_offline() {
+    let mut wq = Wq::default();
+    wq.step(WqEvent::RateLimited { now: 0.0 });
+    assert!(!wq.is_offline());
+    let (attempt, due) = wq.scheduled().unwrap();
+    wq.step(WqEvent::RetryDue { attempt, now: due });
+    assert!(!wq.is_offline());
+    assert!(wq.scheduled().is_none());
+}

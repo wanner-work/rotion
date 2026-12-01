@@ -132,11 +132,6 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     };
     let location = entry.location.clone();
     let id = location.page_id().to_owned();
-    let icon = titlebar::page_icon(s, &location)
-        .map(|icon| crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0))
-        .unwrap_or_else(|| {
-            icons::ic(if location.is_db() { &icons::TABLE } else { &icons::FILE_TEXT }, 15.0, pal.text_muted)
-        });
 
     let mut chain: Vec<(String, String)> = Vec::new();
     let mut current = Some(id);
@@ -149,49 +144,70 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         current = record.value["parent_id"].as_str().map(str::to_owned);
     }
     chain.reverse();
-    let workspace = s.spaces.iter()
-        .find(|space| Some(&space.id) == s.active_space.as_ref())
-        .map(|space| space.name.clone());
     let last = chain.len().saturating_sub(1);
-    let mut crumbs = row().key("breadcrumbs").min_w(0.0).h(30.0).center_y().child(icon);
-    let crumbs_has_workspace = workspace.is_some();
-    if let Some(workspace) = workspace {
-        crumbs = crumbs.child(
-            text(workspace).font(T::CHROME).color(pal.text_faint).truncate().max_w(150.0).pl(6.0),
-        );
-    }
-    let has_workspace = crumbs_has_workspace;
-    for (index, (block_id, title)) in chain.into_iter().enumerate() {
-        let active = index == last;
-        if index > 0 || has_workspace {
-            crumbs = crumbs.child(slash(pal));
-        }
+    let mut crumbs = row().key("breadcrumbs").min_w(0.0).h(30.0).center_y();
+    let mut first = true;
+
+    // Workspace: rounded avatar + muted name (like the reference: "[N] notion / … / [icon] Current").
+    if let Some(space) = s.spaces.iter().find(|space| Some(&space.id) == s.active_space.as_ref()) {
         crumbs = crumbs.child(
             row()
-                .key(format!("crumb-{block_id}"))
+                .key("crumb-workspace")
                 .h(28.0)
-                .px(4.0)
+                .px(6.0)
+                .gap(8.0)
                 .center_y()
                 .radius(6.0)
-                .hover_fill(pal.hover)
-                .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-                .role("button")
-                .label(title.clone())
-                .max_w(if active { 320.0 } else { 170.0 })
                 .shrink()
                 .min_w(0.0)
-                .no_window_drag()
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    s.open_location(Location::Page(block_id.clone()), false, tx);
-                })
-                .child(
-                    text(title)
-                        .font(if active { T::CHROME_MEDIUM } else { T::CHROME })
-                        .color(if active { pal.text } else { pal.text_muted })
-                        .truncate()
-                        .shrink()
-                        .min_w(0.0),
-                ),
+                .child(crate::icon_view::workspace(s, space.icon.as_deref(), &space.name, &space.id, pal, 18.0))
+                .child(text(space.name.clone()).font(T::CHROME).color(pal.text_muted).truncate().max_w(160.0)),
+        );
+        first = false;
+    }
+    for (index, (block_id, title)) in chain.into_iter().enumerate() {
+        let active = index == last;
+        if !first {
+            crumbs = crumbs.child(slash(pal));
+        }
+        first = false;
+        let mut item = row()
+            .key(format!("crumb-{block_id}"))
+            .h(28.0)
+            .px(6.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .hover_fill(pal.hover)
+            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+            .role("button")
+            .label(title.clone())
+            .max_w(if active { 360.0 } else { 200.0 })
+            .shrink()
+            .min_w(0.0)
+            .no_window_drag();
+        if active {
+            // Only the current page carries its icon, like the reference.
+            let icon = titlebar::page_icon(s, &location)
+                .map(|icon| crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0))
+                .unwrap_or_else(|| {
+                    icons::ic(if location.is_db() { &icons::TABLE } else { &icons::FILE_TEXT }, 16.0, pal.text_muted)
+                });
+            item = item.child(icon);
+        }
+        let target = block_id.clone();
+        crumbs = crumbs.child(
+            item.on_press_tx(move |s: &mut AppState, tx| {
+                s.open_location(Location::Page(target.clone()), false, tx);
+            })
+            .child(
+                text(title)
+                    .font(if active { T::CHROME_MEDIUM } else { T::CHROME })
+                    .color(if active { pal.text } else { pal.text_muted })
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            ),
         );
     }
     crumbs
@@ -204,20 +220,21 @@ fn record_title(value: &serde_json::Value) -> String {
 }
 
 fn slash(pal: &Pal) -> El {
-    text("/").font(T::CHROME).color(pal.text_faint).px(3.0)
+    // Equal breathing room on both sides of the separator (items already carry 6pt padding).
+    text("/").font(T::CHROME).color(pal.text_faint).px(4.0)
 }
 
 fn status_chip(s: &AppState, pal: &'static Pal) -> Option<El> {
     let (icon, label) = if s.wq.is_read_only() {
-        (&icons::LOCK, "Read only".to_owned())
+        (&icons::LOCK, "Sync error".to_owned())
     } else if s.wq.needs_login() {
         (&icons::LOCK, "Logged out".to_owned())
     } else if s.wq.is_offline() {
-        (&icons::WIFI_OFF, if s.wq.pending > 0 { format!("Offline · {} pending", s.wq.pending) } else { "Offline".into() })
+        (&icons::WIFI_OFF, if s.wq.pending > 0 { format!("Offline – {} changes pending", s.wq.pending) } else { "Offline".into() })
     } else if s.wq.pending > 0 {
-        (&icons::CLOUD_OFF, format!("{} pending", s.wq.pending))
+        (&icons::CLOUD_OFF, "Syncing…".to_owned())
     } else {
-        return None;
+        (&icons::CHECK, "All changes synced".to_owned())
     };
     Some(
         row()

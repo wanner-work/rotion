@@ -183,6 +183,7 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
                 |s: &mut AppState, tx| {
                     if let Some(id) = s.create_private_page(tx) {
                         s.open_location(Location::Page(id), false, tx);
+                        if let Some(tab) = s.tabs.active_tab_mut() { tab.editor.focus_title(); }
                     }
                 },
             )
@@ -253,6 +254,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
                     move |s: &mut AppState, tx| {
                         if let Some(new_id) = s.create_subpage(&plus_id, tx) {
                             s.open_location(Location::Page(new_id), false, tx);
+                            if let Some(tab) = s.tabs.active_tab_mut() { tab.editor.focus_title(); }
                         }
                     },
                 )

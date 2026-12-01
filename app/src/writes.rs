@@ -18,7 +18,7 @@ impl AppState {
     /// app action: persist the touched records, make the transactions
     /// durable, then batch them to the server (structural: immediately).
     pub fn commit_transactions(&mut self, transactions: &[Transaction], flush_now: bool) {
-        let Some(pump) = self.sync.pump() else { return };
+        if self.sync.pump().is_none() { return; }
         let mut touched = FxHashSet::default();
         for transaction in transactions {
             for op in &transaction.operations {
@@ -29,7 +29,9 @@ impl AppState {
             let Ok(value) = serde_json::to_value(transaction) else {
                 continue;
             };
-            pump.queue(value, flush_now);
+            self.track_pending(&value);
+            self.wq.step(crate::sync::WqEvent::Queued);
+            if let Some(pump) = self.sync.pump() { pump.queue(value, flush_now); }
         }
         self.persist_blocks(&touched);
     }

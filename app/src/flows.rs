@@ -73,10 +73,14 @@ impl AppState {
             changed = true;
             let now = tx.clock();
             match event {
-                crate::sync::PumpEvent::Queued => {
-                    self.wq.step(crate::sync::WqEvent::Queued);
-                }
-                crate::sync::PumpEvent::Acked { count } => {
+                crate::sync::PumpEvent::Queued => {}
+                crate::sync::PumpEvent::Acked { count, ids, affected, space_id } => {
+                    for id in ids { self.pending_writes.remove(&id); }
+                    self.awaiting_refresh.extend(affected.iter().cloned());
+                    if let Some(space_id) = space_id {
+                        let requests: Vec<_> = affected.iter().map(|(table, id)| SyncRecordRequest::new(table, id, Some(space_id.clone()), -1)).collect();
+                        if !requests.is_empty() { self.sync.submit_ack_refresh(space_id, requests); }
+                    }
                     let effects = self.wq.step(crate::sync::WqEvent::Acked { count });
                     changed |= apply_wq_effects(self, effects);
                 }
@@ -84,14 +88,28 @@ impl AppState {
                     count,
                     retryable,
                     unauthorized,
+                    rate_limited,
                     rejection,
+                    ids,
                     affected,
                 } => {
-                    // Rollback: resync everything the failed batch touched.
-                    self.resync_records(&affected, tx);
                     if let Some(message) = rejection {
+                        for id in ids { self.pending_writes.remove(&id); }
+                        for pointer in &affected { self.awaiting_refresh.remove(pointer); }
+                        self.resync_records(&affected, tx);
+                        if self.wq.is_offline() { self.wq.state = crate::sync::WqState::Online; }
                         self.wq.pending = self.wq.pending.saturating_sub(count);
                         self.toasts.show(message, None, now, TOAST_SECS);
+                        continue;
+                    }
+                    if rate_limited {
+                        let effects = self.wq.step(crate::sync::WqEvent::RateLimited { now });
+                        changed |= apply_wq_effects(self, effects);
+                        continue;
+                    }
+                    if !retryable && !unauthorized {
+                        let effects = self.wq.step(crate::sync::WqEvent::Stuck);
+                        changed |= apply_wq_effects(self, effects);
                         continue;
                     }
                     let effects = self.wq.step(crate::sync::WqEvent::Failed {

@@ -58,6 +58,7 @@ impl Error {
         let Error::Http { status, body } = self else {
             return None;
         };
+        if *status == 413 { return Some("A single change is too large to sync".into()); }
         let value: serde_json::Value = serde_json::from_str(body).ok()?;
         fn find<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
             match value {
@@ -70,9 +71,11 @@ impl Error {
         }
         let name = find(&value, "name").and_then(|v| v.as_str()).unwrap_or("");
         let message = find(&value, "debugMessage").and_then(|v| v.as_str());
-        let permanent = name == "ValidationError"
-            || (name == "CrdtAssertionError"
-                && find(&value, "retryable").and_then(|v| v.as_bool()) == Some(false))
+        let permanent = (find(&value, "isNotionError").and_then(|v| v.as_bool()) == Some(true))
+            || (find(&value, "retryable").and_then(|v| v.as_bool()) == Some(false))
+            || name == "ValidationError"
+            || name == "CrdtAssertionError"
+            || (*status >= 500 && message.is_some())
             || ((400..500).contains(status) && *status != 429 && message.is_some());
         permanent.then(|| message.unwrap_or(name).to_owned())
     }
@@ -80,7 +83,7 @@ impl Error {
     /// True when the app should keep the pending queue and retry later
     /// (offline / flaky network), as opposed to a hard failure.
     pub fn is_retryable_transport(&self) -> bool {
-        matches!(self, Error::Network(_) | Error::RateLimited)
+        matches!(self, Error::Network(_)) || matches!(self, Error::Http { status: 500..=599, .. } if self.rejection_message().is_none())
     }
 }
 

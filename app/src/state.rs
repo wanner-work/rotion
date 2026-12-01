@@ -37,7 +37,7 @@ pub struct StartupData {
     pub records: Vec<notion_store::RecordRow>,
     pub tabs_json: Option<String>,
     pub toggles: Vec<notion_store::ToggleEntry>,
-    pub pending: usize,
+    pub pending: Vec<serde_json::Value>,
 }
 
 /// A workspace in the switcher.
@@ -99,6 +99,10 @@ pub struct AppState {
     pub toasts: Toasts,
     /// The write path's mode machine + pending count.
     pub wq: crate::sync::Wq,
+    /// Records protected from stale responses until their local writes settle.
+    pub pending_writes: FxHashMap<String, FxHashSet<(String, String)>>,
+    /// Acknowledged records remain protected until a matching server snapshot arrives.
+    pub awaiting_refresh: FxHashSet<(String, String)>,
     pub sync: crate::sync::SyncEngine,
     /// Database view state per collection_view block id.
     pub db: FxHashMap<String, DbState>,
@@ -212,11 +216,51 @@ impl AppState {
         store.kv_set("tabs", &snapshot);
     }
 
+    pub(crate) fn track_pending(&mut self, transaction: &serde_json::Value) {
+        let Some(id) = transaction["id"].as_str() else { return };
+        let mut touched = FxHashSet::default();
+        for op in transaction["operations"].as_array().into_iter().flatten() {
+            for pointer in std::iter::once(&op["pointer"]).chain(op["additionalUpdatedPointers"].as_array().into_iter().flatten()) {
+                if let (Some(table), Some(id)) = (pointer["table"].as_str(), pointer["id"].as_str()) {
+                    touched.insert((table.to_owned(), id.to_owned()));
+                }
+            }
+            if let Some(id) = op["args"]["targetBlockId"].as_str() { touched.insert(("block".into(), id.into())); }
+        }
+        self.pending_writes.insert(id.to_owned(), touched);
+    }
+
     /// Merges a response's record maps (only what is newer), persists the
     /// merged records and bumps the tracked version. Returns how many
     /// records changed; 0 leaves the tracked version untouched.
     pub fn merge_records(&mut self, response: &serde_json::Value) -> usize {
-        let inputs = crate::sync::apply::merge_changed(&mut self.records, response);
+        let pending: FxHashSet<_> = self.pending_writes.values().flat_map(|p| p.iter().cloned()).collect();
+        let incoming = RecordMap::from_response(response);
+        self.awaiting_refresh.retain(|(table, id)| {
+            if pending.contains(&(table.clone(), id.clone())) { return true; }
+            let (Some(local), Some(remote)) = (self.records.get(table, id), incoming.get(table, id)) else { return true };
+            if remote.version < local.version { return true; }
+            if table == "block" {
+                let local_block = self.records.block(id).expect("block exists");
+                let remote_block = incoming.block(id).expect("block exists");
+                let local_title = local_block.crdt().map(|t| t.visible_text()).unwrap_or_else(|_| local_block.title());
+                let remote_title = remote_block.crdt().map(|t| t.visible_text()).unwrap_or_else(|_| remote_block.title());
+                if local_title != remote_title { return true; }
+                for key in ["type", "alive", "content"] {
+                    if let Some(value) = local.value.get(key) {
+                        if remote.value.get(key) != Some(value) { return true; }
+                    }
+                }
+            } else if table == "space_view" {
+                if let Some(pages) = local.value.get("private_pages") {
+                    if remote.value.get("private_pages") != Some(pages) { return true; }
+                }
+            }
+            false
+        });
+        let mut protected = pending;
+        protected.extend(self.awaiting_refresh.iter().cloned());
+        let inputs = crate::sync::apply::merge_changed_protected(&mut self.records, response, &protected);
         let count = inputs.len();
         if count == 0 {
             return 0;
@@ -225,5 +269,60 @@ impl AppState {
             store.put_records(inputs);
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod pending_merge_tests {
+    use super::*;
+    use notion_model::{actions, ClientId, CrdtText, EditContext, Pointer, Record};
+    use serde_json::json;
+
+    #[test]
+    fn new_page_title_survives_older_poll_until_ack_and_resync() {
+        let mut state = AppState::new();
+        let ctx = EditContext::new("space", "user", ClientId::from("client"), 1);
+        state.records.insert(Pointer::block("parent", "space"), Record::new(json!({
+            "id":"parent","type":"page","content":[],"version":1,
+            "crdt_data":CrdtText::for_block_property("parent", "title").to_data()
+        }), None));
+        let create = actions::create_page(&state.records, &ctx, actions::PageDestination::Child { parent_id:"parent" }, "").unwrap();
+        let id = match &create.caret { notion_model::CaretHint::Page(id) => id.clone(), _ => panic!("page") };
+        create.apply(&mut state.records).unwrap();
+        for tx in create.transactions() { state.track_pending(&serde_json::to_value(tx).unwrap()); }
+        let title = actions::type_text(&state.records, &ctx, &id, 0, "Meeting notes").unwrap();
+        title.apply(&mut state.records).unwrap();
+        for tx in title.transactions() { state.track_pending(&serde_json::to_value(tx).unwrap()); }
+        let enter = actions::enter(&state.records, &ctx, &id, "Meeting notes".len(), false).unwrap();
+        let child = match &enter.caret { notion_model::CaretHint::Text { block_id, .. } => block_id.clone(), _ => panic!("child") };
+        enter.apply(&mut state.records).unwrap();
+        for tx in enter.transactions() { state.track_pending(&serde_json::to_value(tx).unwrap()); }
+        let body = actions::type_text(&state.records, &ctx, &child, 0, &"x".repeat(30)).unwrap();
+        body.apply(&mut state.records).unwrap();
+        for tx in body.transactions() { state.track_pending(&serde_json::to_value(tx).unwrap()); }
+        state.tabs.open(crate::tabs::Location::Page(id.clone()));
+        state.tabs.open(crate::tabs::Location::Page("parent".into()));
+        state.tabs.open(crate::tabs::Location::Page(id.clone()));
+        let instance = CrdtText::for_block_property(&id, "title").text_instance_id;
+        assert_eq!(title.transaction.operations[0].args["textInstanceId"], instance);
+        let old = json!({"recordMap":{"block":{(&id):{"value":{"value":{
+            "id":id,"type":"page","version":20,"properties":{"title":[]},
+            "crdt_data":CrdtText::for_block_property(&id, "title").to_data()
+        }}}}}});
+        state.merge_records(&old);
+        assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
+        assert_eq!(state.records.block(&id).unwrap().crdt().unwrap().visible_text(), "Meeting notes");
+        assert_eq!(state.records.block(&child).unwrap().crdt().unwrap().visible_text(), "x".repeat(30));
+        // The current local record is shared by sidebar and editor. After the
+        // server acknowledges, its matching authoritative record can merge.
+        let mut synced = state.records.get("block", &id).unwrap().value.clone();
+        synced["version"] = json!(21);
+        state.pending_writes.clear();
+        state.awaiting_refresh.insert(("block".into(), id.clone()));
+        state.merge_records(&old);
+        assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
+        state.merge_records(&json!({"recordMap":{"block":{(&id):{"value":{"value":synced}}}}}));
+        assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
+        assert_eq!(state.records.block(&id).unwrap().crdt().unwrap().visible_text(), "Meeting notes");
     }
 }
