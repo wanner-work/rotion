@@ -13,6 +13,14 @@ use crate::transport::{Method, encode_multipart_form_data};
 
 /// Hard cap on chunk iterations in load_all_page_chunks (defensive loop).
 const MAX_PAGE_CHUNKS: u32 = 200;
+/// Follow-up record requests after the chunks: max block ids per
+/// syncRecordValuesSpaceInitial call (the browser batches ~100).
+const MISSING_BATCH: usize = 100;
+/// Follow-up rounds: each round walks the tree again over what the previous
+/// round loaded, so parents that arrive late still get their children.
+const MAX_MISSING_ROUNDS: u32 = 8;
+/// Hard cap on follow-up block records fetched for one page load.
+const MAX_MISSING_BLOCKS: usize = 2_000;
 
 /// Parameters of [Client::query_collection_legacy].
 pub struct LegacyQuery<'a> {
@@ -24,6 +32,85 @@ pub struct LegacyQuery<'a> {
     pub search_query: &'a str,
     pub limit: u32,
     pub user_time_zone: &'a str,
+}
+
+/// The block ids reachable from `page_id`'s content tree that `merged`
+/// does not hold: breadth-first through the `content` of every loaded,
+/// alive block -- tables, toggles (open or not), column_list/column,
+/// callouts, quotes, lists, synced blocks -- except child pages, whose
+/// bodies belong to their own page loads. `skip` holds ids that were
+/// already requested but not answered; they are not asked for twice.
+fn missing_tree_blocks(
+    merged: &Value,
+    page_id: &str,
+    skip: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let blocks = merged.get("block").and_then(|table| table.as_object());
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(page_id.to_owned());
+    let mut visited = std::collections::HashSet::from([page_id.to_owned()]);
+    let mut missing = Vec::new();
+    while let Some(id) = queue.pop_front() {
+        let Some(entry) = blocks.and_then(|blocks| blocks.get(&id)) else {
+            // Without the page record there is no tree to walk; a missing
+            // child below a loaded parent is worth one backfill request.
+            if id != page_id && !skip.contains(&id) {
+                missing.push(id);
+            }
+            continue;
+        };
+        let Some(record) = record_value(entry)
+            .filter(|record| record.as_object().is_some_and(|r| !r.is_empty()))
+        else {
+            continue;
+        };
+        // Deleted blocks keep their place in the parent, but nothing below
+        // them is worth fetching.
+        if record["alive"].as_bool() == Some(false) {
+            continue;
+        }
+        // A nested page renders as its own page, not as content here.
+        if id != page_id && record["type"].as_str() == Some("page") {
+            continue;
+        }
+        for child in record.get("content").and_then(Value::as_array).into_iter().flatten() {
+            let Some(child) = child.as_str() else { continue };
+            if !visited.insert(child.to_owned()) {
+                continue;
+            }
+            match blocks.and_then(|blocks| blocks.get(child)) {
+                Some(entry) => {
+                    if record_value(entry)
+                        .is_some_and(|record| record["alive"].as_bool() != Some(false))
+                    {
+                        queue.push_back(child.to_owned());
+                    }
+                }
+                None => {
+                    if !skip.contains(child) {
+                        missing.push(child.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    missing
+}
+
+/// The record payload of a recordMap entry, in the doubly-nested
+/// (`value.value`, with `role`) or single-nested (`value`) shape Notion
+/// sends (same shapes `notion-model`'s merge accepts).
+fn record_value(entry: &Value) -> Option<&Value> {
+    let layer = entry.get("value")?;
+    Some(
+        layer
+            .get("value")
+            .filter(|_| {
+                layer.get("role").is_some()
+                    || layer.as_object().is_some_and(|map| map.len() == 1)
+            })
+            .unwrap_or(layer),
+    )
 }
 
 impl Client {
@@ -188,7 +275,8 @@ impl Client {
     }
 
     /// Loads ALL chunks of a page and merges the recordMaps into one
-    /// {"recordMap": {...}} answer.
+    /// {"recordMap": {...}} answer, then backfills every block the chunks
+    /// left out (see [Self::fetch_missing_tree_blocks]).
     ///
     /// Tries loadCachedPageChunkV2 first (cursors come back as an array);
     /// when that endpoint fails outright, falls back to loadPageChunk
@@ -200,7 +288,7 @@ impl Client {
         let mut use_v2 = true;
         let mut cursor = json!({"stack": []});
         let mut chunks = 0u32;
-        loop {
+        'chunks: loop {
             if chunks >= MAX_PAGE_CHUNKS {
                 break;
             }
@@ -216,12 +304,14 @@ impl Client {
                             .cloned()
                             .unwrap_or_default();
                         match cursors.first() {
-                            Some(next) => {
+                            Some(next) if next != &cursor => {
                                 cursor = next.clone();
                                 chunks += 1;
-                                continue;
+                                continue 'chunks;
                             }
-                            None => break,
+                            // No next cursor, or the server repeats the one
+                            // we just sent: the page is fully loaded.
+                            _ => break 'chunks,
                         }
                     }
                     Err(e) => {
@@ -251,15 +341,74 @@ impl Client {
                     .and_then(|s| s.as_array())
                     .cloned()
                     .unwrap_or_default();
-                if stack.is_empty() {
-                    return Ok(json!({"recordMap": merged}));
+                // An empty stack ends the page; a cursor echoing the one we
+                // just sent means the server is stuck: stop either way
+                // instead of paging the same chunk until the cap.
+                if stack.is_empty() || response["cursor"] == cursor {
+                    break 'chunks;
                 }
                 cursor = response["cursor"].clone();
                 chunk_number += 1;
             }
             break;
         }
+        let merged = self.fetch_missing_tree_blocks(page_id, merged)?;
         Ok(json!({"recordMap": merged}))
+    }
+
+    /// Backfills the blocks the chunks left out.
+    ///
+    /// The chunk endpoints answer with the page and its direct children
+    /// but sometimes without the children of container blocks -- simple-table
+    /// rows, collapsed toggles, column lists, synced blocks. The browser
+    /// backfills those from the record-values endpoint; so does this walk:
+    /// every block id reachable from the page's content tree that `merged`
+    /// does not hold yet is fetched via syncRecordValuesSpaceInitial (which
+    /// follows fanoutData) in batches of [MISSING_BATCH], and every response
+    /// recordMap is merged so later rounds see the newly loaded parents.
+    /// Ids the server does not answer (deleted blocks) are requested once
+    /// only; [MAX_MISSING_ROUNDS] rounds and [MAX_MISSING_BLOCKS] records
+    /// keep the loop bounded. Runs on the worker like the chunks themselves;
+    /// the single merged answer is applied like any other response.
+    fn fetch_missing_tree_blocks(
+        &self,
+        page_id: &str,
+        mut merged: Value,
+    ) -> Result<Value, Error> {
+        // syncRecordValues needs an active space; without one the chunks are
+        // everything this load can get, and the page still renders.
+        let Ok(space_id) = self.space_id_or_err() else {
+            return Ok(merged);
+        };
+        let mut requested = std::collections::HashSet::new();
+        let mut fetched = 0usize;
+        for _ in 0..MAX_MISSING_ROUNDS {
+            if fetched >= MAX_MISSING_BLOCKS {
+                break;
+            }
+            let missing = missing_tree_blocks(&merged, page_id, &requested);
+            if missing.is_empty() {
+                break;
+            }
+            for batch in missing.chunks(MISSING_BATCH) {
+                let requests: Vec<SyncRecordRequest> = batch
+                    .iter()
+                    .map(|id| {
+                        requested.insert(id.clone());
+                        SyncRecordRequest::new("block", id, Some(space_id.clone()), -1)
+                    })
+                    .collect();
+                fetched += batch.len();
+                let response = self.sync_record_values_space_initial(&requests)?;
+                if let Some(record_map) = response.get("recordMap") {
+                    merge_record_map(&mut merged, record_map);
+                }
+                if fetched >= MAX_MISSING_BLOCKS {
+                    break;
+                }
+            }
+        }
+        Ok(merged)
     }
 
     // ------------------------------------------------------------------

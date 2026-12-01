@@ -13,6 +13,9 @@ pub(super) fn data(block: Block<'_>, records: &RecordMap) -> Option<Table> {
         return None;
     }
     let format = block.format();
+    // Columns come from the column order only: width entries in
+    // table_block_column_format whose id is no longer in the order
+    // (renamed or deleted columns) are ignored.
     let columns: Vec<_> = format["table_block_column_order"]
         .as_array()
         .into_iter()
@@ -172,8 +175,7 @@ fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: f
                 });
             item = item.border(1.0,p.accent).radius(4.0).child(input);
         } else {
-            let content = rich_text(cell," ",T::BODY,p);
-            item = item.child(if header { content.color(p.text_muted) } else { content });
+            item = item.child(cell_lines(cell, p, header));
             if !read_only {
                 let id=id.to_owned(); let row=row_id.clone(); let col=col_id.clone();
                 item=item.key(format!("table-cell-{row}-{col}")).cursor(rune::Cursor::Text).on_press_tx(move |s: &mut S,tx| {
@@ -208,6 +210,32 @@ fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: f
         line=line.child(item);
     }
     line
+}
+/// A cell for reading: its segments split at newline boundaries into
+/// lines -- Notion keeps soft breaks in a cell as "\n" inside the segment
+/// text -- so each line lays out (and wraps) on its own like in the browser.
+fn cell_lines(cell: &[Segment], p: &Pal, header: bool) -> El {
+    let mut lines: Vec<Vec<Segment>> = vec![Vec::new()];
+    for part in cell {
+        let mut pieces = part.text.split('\n');
+        if let Some(first) = pieces.next() {
+            if !first.is_empty() {
+                lines.last_mut().unwrap().push(Segment { text: first.to_owned(), marks: part.marks.clone() });
+            }
+        }
+        for piece in pieces {
+            lines.push(Vec::new());
+            if !piece.is_empty() {
+                lines.last_mut().unwrap().push(Segment { text: piece.to_owned(), marks: part.marks.clone() });
+            }
+        }
+    }
+    let mut stack = col().w_full();
+    for line in &lines {
+        let content = rich_text(line, " ", T::BODY, p);
+        stack = stack.child(if header { content.color(p.text_muted) } else { content });
+    }
+    stack
 }
 fn menu_panel<S: 'static>(p:&Pal,lens:fn(&mut S)->EditorMut<'_>, items:&[(&str,&'static str)]) -> El {
     let mut panel=notion_ui::widgets::popover(p).key("table-context-menu").absolute(0.0,24.0).w(200.0).raise();
