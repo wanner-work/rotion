@@ -87,11 +87,11 @@ fn utf16_ids_rust_byte_ranges_and_tombstones() {
     assert_eq!(first["id"], json!([CLIENT, 1]));
     assert_eq!(text.next_counter(&client), 6);
     assert!(text.insert_text(&client, 2, "?").is_err());
-    let annotation = text.add_annotation(&client, 1..5, &Mark::Bold).unwrap();
+    let annotation = text.add_annotation(&client, 1..5, &Mark::Bold).unwrap().remove(0);
     assert_eq!(annotation["start"]["id"], json!([CLIENT, 2]));
     assert_eq!(annotation["end"]["id"], json!([CLIENT, 4]));
     assert_eq!(text.spans()[0].range, 1..5);
-    let delete = text.delete_text(1..5).unwrap();
+    let delete = text.delete_text(1..5).unwrap().remove(0);
     assert_eq!(delete["idRanges"], json!([[[CLIENT, 2], 2]]));
     assert_eq!(text.visible_text(), "ae\u{301}");
     assert!(text.spans().is_empty());
@@ -107,9 +107,9 @@ fn remove_annotation_keys_toggles_and_append_only_markers() {
     let mut text = CrdtText::with_identity("text", "label");
     let client = ClientId::from(CLIENT);
     text.insert_text(&client, 0, "format test").unwrap();
-    let add = text.add_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    let add = text.add_annotation(&client, 0..6, &Mark::Bold).unwrap().remove(0);
     assert_eq!(add["id"], json!([CLIENT, 12]));
-    let remove = text.remove_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    let remove = text.remove_annotation(&client, 0..6, &Mark::Bold).unwrap().remove(0);
     assert_eq!(remove["annotationKey"], json!("b"));
     assert_eq!(remove["id"], json!([CLIENT, 13]));
     assert_eq!(remove["start"], add["start"]);
@@ -120,17 +120,17 @@ fn remove_annotation_keys_toggles_and_append_only_markers() {
     let mut reloaded = CrdtText::from_data(&text.to_data()).unwrap();
     assert!(reloaded.spans().is_empty());
     // A later add wins over the earlier remove (J4: a12/r13/a14).
-    reloaded.add_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    reloaded.add_annotation(&client, 0..6, &Mark::Bold).unwrap().remove(0);
     assert!(reloaded.range_has_mark(&(0..6), &Mark::Bold).unwrap());
     assert_eq!(reloaded.spans()[0].range, 0..6);
 
     // Colour removal uses the layer-specific key `hf` and anchors at the start
     // sentinel; the remove marker is stored on the sentinel (J3).
     text.add_annotation(&client, 0..6, &Mark::Color("red".into()))
-        .unwrap();
+        .unwrap().remove(0);
     let colour_off = text
         .remove_annotation(&client, 0..6, &Mark::Color("red".into()))
-        .unwrap();
+        .unwrap().remove(0);
     assert_eq!(colour_off["annotationKey"], json!("hf"));
     assert_eq!(colour_off["start"]["id"], json!("start"));
     assert_eq!(colour_off["start"]["anchor"], json!("after"));
@@ -146,11 +146,11 @@ fn remove_annotation_keys_toggles_and_append_only_markers() {
     assert!(text.spans().is_empty());
     let underlined = text
         .remove_annotation(&client, 0..6, &Mark::Underline)
-        .unwrap();
+        .unwrap().remove(0);
     assert_eq!(underlined["annotationKey"], json!("_"));
     let background = text
         .remove_annotation(&client, 0..6, &Mark::Color("red_background".into()))
-        .unwrap();
+        .unwrap().remove(0);
     assert_eq!(background["annotationKey"], json!("hb"));
 }
 
@@ -177,7 +177,7 @@ fn apply_is_atomic_and_delete_is_undoable_with_marks() {
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "😺abc").unwrap();
     text.add_annotation(&ctx.client_id, 4..6, &Mark::Italic)
-        .unwrap();
+        .unwrap().remove(0);
     add_block(&mut map, "a", "text", "root", &[], &text);
     let delete = actions::delete_range(&map, &ctx, "a", 0..6).unwrap();
     let mut broken = delete.transaction.operations.clone();
@@ -210,7 +210,7 @@ fn split_renders_moved_annotated_text_and_allows_typing() {
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "ab😺cd").unwrap();
     text.add_annotation(&ctx.client_id, 1..7, &Mark::Bold)
-        .unwrap();
+        .unwrap().remove(0);
     add_block(&mut map, "a", "text", "root", &[], &text);
     let split = actions::enter(&map, &ctx, "a", 2, false).unwrap();
     let CaretHint::Text { block_id: new, .. } = &split.caret else {
@@ -234,7 +234,16 @@ fn split_renders_moved_annotated_text_and_allows_typing() {
     assert_eq!(previous["annotationOpsBefore"][0]["searchLabel"], "");
     typing.apply(&mut map).unwrap();
     assert_eq!(text_of(&map, new), "x😺cd");
-    assert!(actions::backspace_at_start(&map, &ctx, new, Some("a")).is_err());
+    // Merging the split block back (capture K): split at the source root start.
+    let merge = actions::backspace_at_start(&map, &ctx, new, Some("a")).unwrap();
+    let ops = &merge.transaction.operations;
+    assert_eq!(ops[0].command, "splitText");
+    assert_eq!(ops[0].args["originId"], "start");
+    assert_eq!(ops[1].command, "moveTextSlice");
+    assert_eq!(ops[1].args["textInstanceId"], ops[0].args["textInstanceId"]);
+    assert_eq!(ops[1].args["targetTextInstanceId"], text.text_instance_id);
+    merge.apply(&mut map).unwrap();
+    assert_eq!(text_of(&map, "a"), "abx😺cd");
 }
 
 #[test]
@@ -351,10 +360,10 @@ fn lamport_counter_includes_foreign_items_and_markers() {
     let first = ClientId::from("first");
     let other = ClientId::from("other");
     text.insert_text(&first, 0, "hello").unwrap();
-    text.add_annotation(&first, 0..5, &Mark::Bold).unwrap();
+    text.add_annotation(&first, 0..5, &Mark::Bold).unwrap().remove(0);
     let op = text.insert_text(&other, 5, "!").unwrap();
     assert_eq!(op["id"], json!(["other", 7]));
-    text.delete_text(0..5).unwrap();
+    text.delete_text(0..5).unwrap().remove(0);
     assert_eq!(text.next_counter(&first), 8);
 }
 
@@ -386,8 +395,141 @@ fn nested_slice_tree_renders_and_refuses_unverified_edits() {
     assert_eq!(text.visible_text(), "world");
     assert_eq!(text.to_property(), property);
     assert!(text.is_nested());
-    assert!(text.insert_text(&ClientId::new(), 5, "!").is_err());
-    assert!(text.delete_text(0..1).is_err());
+    // Every slice is editable; operations address the slice under the caret.
+    let typed = text.insert_text(&ClientId::new(), 5, "!").unwrap();
+    assert_eq!(typed["textInstanceId"], "old-instance");
+    assert_eq!(text.visible_text(), "world!");
+    let deleted = text.delete_text(0..1).unwrap();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(text.visible_text(), "orld!");
+}
+
+fn captured_tree(block: &str) -> CrdtText {
+    let records: Value = serde_json::from_str(include_str!("../../../fixtures/notion-capture/K-slice-tree-records.json")).unwrap();
+    CrdtText::from_data(&records[block]["crdt"]).unwrap()
+}
+
+#[test]
+fn captured_slice_tree_round_trips_and_edits_the_slice_under_the_caret() {
+    // Block 4540b3 after Enter splits and merges in the web client (capture K):
+    // root head slice "YabcX" + child slices "d" and "ef" of the same instance.
+    let records: Value = serde_json::from_str(include_str!("../../../fixtures/notion-capture/K-slice-tree-records.json")).unwrap();
+    let text = captured_tree("4540b3");
+    assert_eq!(text.visible_text(), "YabcXdef");
+    assert_eq!(text.to_property(), records["4540b3"]["crdt"]["title"]);
+    let client = ClientId::from("_cSea98xF1LD");
+
+    // End of the head slice: before its trailing split, chain to start (capture headEnd).
+    let mut t = text.clone();
+    let op = t.insert_text(&client, 5, "Z").unwrap();
+    assert_eq!(op["textInstanceId"], "7L5LMCsI2O4dL8HexLDQQw");
+    assert_eq!(op["searchLabel"], "L");
+    assert_eq!(op["originId"], json!(["_cSea98xF1LD", 8]));
+    assert_eq!(op["prevItems"].as_array().unwrap().last().unwrap(), &json!({"type":"start"}));
+    assert_eq!(t.visible_text(), "YabcXZdef");
+
+    // Inside the "d" slice: its own identity, chain ends at its leading split.
+    let mut t = text.clone();
+    let op = t.insert_text(&client, 6, "!").unwrap();
+    assert_eq!(op["searchLabel"], "d");
+    assert_eq!(op["originId"], json!(["_cSea98xF1LD", 4]));
+    // "d" originates outside its slice, so the chain stops there (as SUMMARY4 §7).
+    assert_eq!(op["prevItems"].as_array().unwrap().len(), 1);
+    assert_eq!(op["prevItems"][0]["content"], "d");
+    assert_eq!(t.visible_text(), "YabcXd!ef");
+
+    // Deleting across slices: one deleteText per slice.
+    let mut t = text.clone();
+    let ops = t.delete_text(4..7).unwrap();
+    assert_eq!(ops.len(), 3);
+    assert_eq!(t.visible_text(), "Yabcf");
+
+    // Formatting across slices: one addAnnotation per slice, rendered as one span.
+    let mut t = text.clone();
+    let ops = t.add_annotation(&client, 3..7, &Mark::Bold).unwrap();
+    assert_eq!(ops.len(), 3);
+    assert_eq!(t.spans(), vec![crate::Span { range: 3..7, mark: Mark::Bold }]);
+}
+
+#[test]
+fn captured_enter_in_slice_tree_matches_web_client() {
+    let client = ClientId::from("_cSea98xF1LD");
+    // "YabcX|def": a slice begins at the caret -> move it, no split (splitAtNodeBoundary).
+    let mut source = captured_tree("4540b3");
+    let mut target = CrdtText::for_block_property("new", "title");
+    let (split, moved) = source.enter_split(&client, 5, "new", &mut target).unwrap();
+    assert!(split.is_none());
+    assert_eq!(moved["textInstanceId"], "Ojl_3QWhGCcLM5-01kxAvA");
+    assert_eq!(moved["textSliceStartItemId"], json!(["_cSea98xF1LD", 21]));
+    assert_eq!(source.visible_text(), "YabcX");
+    assert_eq!(target.visible_text(), "def");
+    assert_eq!(CrdtText::from_property(&target.to_property()).unwrap().visible_text(), "def");
+
+    // "YabcXde|f": split inside the deepest slice (splitDeepLeaf).
+    let mut source = captured_tree("4540b3");
+    let mut target = CrdtText::for_block_property("new", "title");
+    let (split, _) = source.enter_split(&client, 7, "new", &mut target).unwrap();
+    let split = split.unwrap();
+    assert_eq!(split["textInstanceId"], "7L5LMCsI2O4dL8HexLDQQw");
+    assert_eq!(split["originId"], json!(["_cSea98xF1LD", 5]));
+    assert_eq!(source.visible_text(), "YabcXde");
+    assert_eq!(target.visible_text(), "f");
+    let reparsed = CrdtText::from_property(&source.to_property()).unwrap();
+    assert_eq!(reparsed.visible_text(), "YabcXde");
+
+    // "Ya|bcXdef": split in the root slice; the rest moves.
+    let mut source = captured_tree("4540b3");
+    let mut target = CrdtText::for_block_property("new", "title");
+    let (split, _) = source.enter_split(&client, 2, "new", &mut target).unwrap();
+    assert_eq!(split.unwrap()["originId"], json!(["_cSea98xF1LD", 1]));
+    assert_eq!(source.visible_text(), "Ya");
+    assert_eq!(target.visible_text(), "bcXdef");
+    assert_eq!(CrdtText::from_property(&target.to_property()).unwrap().visible_text(), "bcXdef");
+}
+
+#[test]
+fn captured_merge_targets_the_slice_holding_the_end() {
+    let client = ClientId::from("_cSea98xF1LD");
+    // Plain target "gh" ending at "end" (mergePlainTarget).
+    let mut target = CrdtText::with_identity("S95KX5ES2SWj5kYNOs5LaQ", "");
+    target.insert_text(&client, 0, "gh").unwrap();
+    let mut source = CrdtText::with_identity("nNJ7j7pbgGDNn3Ut43DLyw", "");
+    source.insert_text(&ClientId::from("other"), 0, "ij").unwrap();
+    let (split, moved) = source.merge_into(&client, "t", &mut target).unwrap();
+    assert_eq!(split["originId"], "start");
+    assert_eq!(moved["targetTextSliceEndItemId"], "end");
+    assert_eq!(moved["targetTextInstanceId"], "S95KX5ES2SWj5kYNOs5LaQ");
+    assert_eq!(target.visible_text(), "ghij");
+    // The merged result reparses like the server's tree for 88e108.
+    assert_eq!(CrdtText::from_property(&target.to_property()).unwrap().visible_text(), "ghij");
+    assert_eq!(captured_tree("88e108").visible_text(), "ghij");
+
+    // Head-slice target ends at its trailing split (tailMerge).
+    let mut head = captured_tree("4540b3");
+    let mut tail = CrdtText::for_block_property("new", "title");
+    head.enter_split(&client, 5, "new", &mut tail).unwrap();
+    let mut extra = CrdtText::with_identity("src", "");
+    extra.insert_text(&ClientId::from("other"), 0, "Q").unwrap();
+    let (_, moved) = extra.merge_into(&client, "head", &mut head).unwrap();
+    assert_eq!(moved["targetTextSliceEndItemId"], json!(["_cSea98xF1LD", 7]));
+    assert_eq!(head.visible_text(), "YabcXQ");
+}
+
+#[test]
+fn head_slice_after_split_is_editable() {
+    // Block 4982cf81 from the diagnostics log: root slice start..split, no end sentinel.
+    let key = r#"TYS,"start",["ftk",50]"#;
+    let property = json!({"r":key,"n":{(key):{"c":[],"s":{"i":[
+        {"t":"s"},{"c":"Dass es bei Go","i":["ftk",1],"l":14,"o":"start","t":"t"},
+        {"c":"tt keinen Lohn gibt","i":["ftk",17],"l":19,"o":["ftk",14],"t":"t"},
+        {"i":["ftk",50],"o":["ftk",35],"t":"p"}],"l":"L","x":"TYS"}}}});
+    let mut text = CrdtText::from_property(&property).unwrap();
+    assert_eq!(text.visible_text(), "Dass es bei Gott keinen Lohn gibt");
+    let op = text.insert_text(&ClientId::from("me"), text.len(), "!").unwrap();
+    assert_eq!(op["originId"], json!(["ftk", 35]));
+    assert_eq!(op["searchLabel"], "L");
+    assert!(text.visible_text().ends_with("gibt!"));
+    assert_eq!(text.to_property()["r"], property["r"]);
 }
 
 #[test]

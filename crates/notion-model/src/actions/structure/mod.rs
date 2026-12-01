@@ -6,7 +6,6 @@ use super::*;
 pub use navigation::{Direction, indent, move_blocks, outdent};
 pub use pages::{PageDestination, create_page, duplicate};
 
-use crate::crdt::ItemId;
 
 pub fn enter(
     map: &RecordMap,
@@ -50,10 +49,10 @@ pub fn enter(
         ),
     ];
     if offset < source.len() {
-        let split = source.split_text(&context.client_id, offset)?;
-        let start: ItemId = serde_json::from_value(split["id"].clone())?;
-        let moved = source.move_text_slice_into_block(&start, &new_id, &mut target)?;
-        ops.push(Operation::text(context.block(id), "splitText", split));
+        let (split, moved) = source.enter_split(&context.client_id, offset, &new_id, &mut target)?;
+        if let Some(split) = split {
+            ops.push(Operation::text(context.block(id), "splitText", split));
+        }
         ops.push(Operation::text(
             context.block(id),
             "moveTextSliceIntoBlock",
@@ -193,43 +192,9 @@ fn merge(
     let caret = CaretHint::text(target.id, to.len());
     let mut ops = Vec::new();
     if !from.is_empty() {
-        let split = from.split_text(&context.client_id, 0)?;
-        let start: ItemId = serde_json::from_value(split["id"].clone())?;
-        match from.move_text_slice(&start, target.id, &mut to) {
-            Ok(moved) => {
-                ops.push(Operation::text(
-                    context.block(source.id),
-                    "splitText",
-                    split,
-                ));
-                ops.push(Operation::text(
-                    context.block(source.id),
-                    "moveTextSlice",
-                    moved,
-                ));
-            }
-            Err(ModelError::Crdt("overlapping slice identities")) => {
-                let start = to.len();
-                let text = from.visible_text();
-                ops.push(Operation::text(
-                    context.block(target.id),
-                    "insertText",
-                    to.insert_text(&context.client_id, start, &text)?,
-                ));
-                for span in from.spans() {
-                    ops.push(Operation::text(
-                        context.block(target.id),
-                        "addAnnotation",
-                        to.add_annotation(
-                            &context.client_id,
-                            start + span.range.start..start + span.range.end,
-                            &span.mark,
-                        )?,
-                    ));
-                }
-            }
-            Err(error) => return Err(error),
-        }
+        let (split, moved) = from.merge_into(&context.client_id, target.id, &mut to)?;
+        ops.push(Operation::text(context.block(source.id), "splitText", split));
+        ops.push(Operation::text(context.block(source.id), "moveTextSlice", moved));
     }
     for child in source.content_ids() {
         ops.extend([

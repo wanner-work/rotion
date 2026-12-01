@@ -26,38 +26,40 @@ impl CrdtText {
         content: &str,
         context: bool,
     ) -> Result<Value> {
-        let origin = self.origin(offset)?;
-        self.insert_at_origin(client, &origin, content, context)
+        let (node, origin) = self.origin(offset)?;
+        self.insert_at_origin(client, node, &origin, content, context)
     }
 
+    /// Insert into slice `node` after `origin`; the operation carries that slice's identity.
     pub(crate) fn insert_at_origin(
         &mut self,
         client: &ClientId,
+        node: usize,
         origin: &ItemRef,
         content: &str,
         context: bool,
     ) -> Result<Value> {
-        self.require_editable()?;
         if content.is_empty() {
             return Err(ModelError::InvalidRange);
         }
         let id = self.allocate(client, utf16_len(content))?;
+        let (x, l) = self.identity(node);
         let mut args = json!({
-            "type": "insertText", "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
+            "type": "insertText", "textInstanceId": x, "searchLabel": l,
             "id": id, "originId": origin, "content": content,
         });
         if context {
-            args["prevItems"] = self.prev_items(origin)?;
+            args["prevItems"] = self.prev_items(node, origin)?;
         }
         self.apply_insert(&args)?;
         Ok(args)
     }
 
-    pub fn delete_text(&mut self, range: Range<usize>) -> Result<Value> {
-        self.require_editable()?;
+    /// One deleteText per slice the range touches.
+    pub fn delete_text(&mut self, range: Range<usize>) -> Result<Vec<Value>> {
         self.check_range(&range)?;
         let mut byte = 0;
-        let mut ranges = Vec::<(ItemId, u64)>::new();
+        let mut groups: Vec<(usize, Vec<(ItemId, u64)>)> = Vec::new();
         for run in self.runs() {
             let text = run.text();
             let end = byte + text.len();
@@ -66,105 +68,196 @@ impl CrdtText {
                 let last = range.end.min(end) - byte;
                 let id = run.i.offset(utf16_len(&text[..first]));
                 let len = utf16_len(&text[first..last]);
-                if let Some((prev, count)) = ranges.last_mut()
-                    && prev.0 == id.0
-                    && prev.1 + *count == id.1
-                {
-                    *count += len;
-                } else if len != 0 {
-                    ranges.push((id, len));
+                if len != 0 {
+                    let position = groups.iter().position(|(node, _)| *node == run.n).unwrap_or_else(|| {
+                        groups.push((run.n, Vec::new()));
+                        groups.len() - 1
+                    });
+                    let ranges = &mut groups[position].1;
+                    if let Some((prev, count)) = ranges.last_mut()
+                        && prev.0 == id.0
+                        && prev.1 + *count == id.1
+                    {
+                        *count += len;
+                    } else {
+                        ranges.push((id, len));
+                    }
                 }
             }
             byte = end;
         }
-        let args = self.delete_args(ranges);
-        self.apply_delete(&args)?;
-        Ok(args)
+        let mut ops = Vec::new();
+        for (node, ranges) in groups {
+            let (x, l) = self.identity(node);
+            let args = json!({ "type": "deleteText", "textInstanceId": x, "searchLabel": l, "idRanges": ranges });
+            self.apply_delete(&args)?;
+            ops.push(args);
+        }
+        Ok(ops)
     }
 
-    pub(crate) fn delete_args(&self, ranges: Vec<(ItemId, u64)>) -> Value {
+    /// A deleteText addressing the same slice as `args` (undo of an insert).
+    pub(crate) fn delete_args_like(args: &Value, ranges: Vec<(ItemId, u64)>) -> Value {
         json!({
-            "type": "deleteText", "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
+            "type": "deleteText", "textInstanceId": args["textInstanceId"], "searchLabel": args["searchLabel"],
             "idRanges": ranges,
         })
     }
 
+    /// Visible pieces of `range`, one per contiguous slice.
+    fn node_chunks(&self, range: &Range<usize>) -> Vec<(usize, Range<usize>)> {
+        let mut chunks: Vec<(usize, Range<usize>)> = Vec::new();
+        let mut byte = 0;
+        for run in self.runs() {
+            let len = run.text().len();
+            let first = range.start.max(byte);
+            let last = range.end.min(byte + len);
+            if first < last {
+                match chunks.last_mut() {
+                    Some((node, chunk)) if *node == run.n && chunk.end == first => chunk.end = last,
+                    _ => chunks.push((run.n, first..last)),
+                }
+            }
+            byte += len;
+        }
+        chunks
+    }
+
+    /// Anchor before the visible character at `offset`.
+    fn before_char(&self, offset: usize) -> Result<(usize, Anchor)> {
+        let mut byte = 0;
+        for run in self.runs() {
+            let text = run.text();
+            if offset < byte + text.len() {
+                let prefix = text.get(..offset - byte).ok_or(ModelError::InvalidRange)?;
+                return Ok((run.n, Anchor {
+                    id: ItemRef::Item(run.i.offset(utf16_len(prefix))),
+                    anchor: AnchorSide::Before,
+                }));
+            }
+            byte += text.len();
+        }
+        Err(ModelError::InvalidRange)
+    }
+
+    /// End anchor of a chunk in slice `node` ending at `offset`: before the next
+    /// character when it is in the same slice, else the slice's own boundary.
+    fn chunk_end(&self, node: usize, offset: usize) -> Result<Anchor> {
+        if let Ok((next, anchor)) = self.before_char(offset)
+            && next == node
+        {
+            return Ok(anchor);
+        }
+        let last = match self.visible_location(offset)? {
+            Some((index, _)) => index,
+            None => 0,
+        };
+        for item in &self.items[last + 1..] {
+            if item.node() != node {
+                continue;
+            }
+            match item {
+                Item::Text(run) if run.l > 0 => {
+                    return Ok(Anchor { id: ItemRef::Item(run.i.clone()), anchor: AnchorSide::Before });
+                }
+                Item::Split { i, .. } => {
+                    return Ok(Anchor { id: ItemRef::Item(i.clone()), anchor: AnchorSide::Before });
+                }
+                Item::End { .. } => break,
+                _ => (),
+            }
+        }
+        Ok(Anchor { id: ItemRef::END, anchor: AnchorSide::Before })
+    }
+
+    /// One addAnnotation per slice the range touches.
     pub fn add_annotation(
         &mut self,
         client: &ClientId,
         range: Range<usize>,
         mark: &Mark,
-    ) -> Result<Value> {
-        self.require_editable()?;
+    ) -> Result<Vec<Value>> {
         self.check_range(&range)?;
         if range.is_empty() {
             return Err(ModelError::InvalidRange);
         }
-        let start = self.before(range.start)?;
-        let end = if mark.is_mention() {
-            Anchor {
-                id: self.origin(range.end)?,
-                anchor: AnchorSide::After,
-            }
-        } else {
-            self.before(range.end)?
-        };
-        let id = self.allocate(client, 1)?;
-        let args = self.annotation_args(&id, start, end, mark.to_wire());
-        self.apply_annotation(&args)?;
-        Ok(args)
+        let mut ops = Vec::new();
+        for (node, chunk) in self.node_chunks(&range) {
+            let (_, start) = self.before_char(chunk.start)?;
+            let end = if mark.is_mention() {
+                let (_, origin) = self.origin(chunk.end)?;
+                Anchor { id: origin, anchor: AnchorSide::After }
+            } else {
+                self.chunk_end(node, chunk.end)?
+            };
+            let id = self.allocate(client, 1)?;
+            let args = self.annotation_args(node, &id, start, end, mark.to_wire());
+            self.apply_annotation(&args)?;
+            ops.push(args);
+        }
+        Ok(ops)
     }
 
-    fn annotation_args(&self, id: &ItemId, start: Anchor, end: Anchor, mark: Value) -> Value {
-        json!({ "type": "addAnnotation", "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
+    fn annotation_args(&self, node: usize, id: &ItemId, start: Anchor, end: Anchor, mark: Value) -> Value {
+        let (x, l) = self.identity(node);
+        json!({ "type": "addAnnotation", "textInstanceId": x, "searchLabel": l,
             "id": id, "start": start, "end": end, "annotation": mark })
     }
 
-    fn remove_args(&self, id: &ItemId, start: Anchor, end: Anchor, key: &str) -> Value {
-        json!({ "type": "removeAnnotation", "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
+    fn remove_args(x: &Value, l: &Value, id: &ItemId, start: Anchor, end: Anchor, key: &str) -> Value {
+        json!({ "type": "removeAnnotation", "textInstanceId": x, "searchLabel": l,
             "id": id, "start": start, "end": end, "annotationKey": key })
     }
 
-    fn marker_args(&self, marker: &Annotation) -> Value {
+    fn marker_args(&self, node: usize, marker: &Annotation) -> Value {
         match &marker.k {
             None => self.annotation_args(
+                node,
                 &marker.i,
                 (&marker.s).into(),
                 (&marker.e).into(),
                 marker.a.clone(),
             ),
-            Some(key) => self.remove_args(&marker.i, (&marker.s).into(), (&marker.e).into(), key),
+            Some(key) => {
+                let (x, l) = self.identity(node);
+                Self::remove_args(&json!(x), &json!(l), &marker.i, (&marker.s).into(), (&marker.e).into(), key)
+            }
         }
     }
 
     /// Remove inline formatting over `range` (J1): a `removeAnnotation` with
-    /// its own fresh marker id and only the annotation key. Colour removal
-    /// anchors at the start sentinel instead of the first item (J3, observed
+    /// its own fresh marker id and only the annotation key, one per slice. Colour
+    /// removal anchors at the start sentinel instead of the first item (J3, observed
     /// for a selection starting at offset 0).
     pub fn remove_annotation(
         &mut self,
         client: &ClientId,
         range: Range<usize>,
         mark: &Mark,
-    ) -> Result<Value> {
-        self.require_editable()?;
+    ) -> Result<Vec<Value>> {
         self.check_range(&range)?;
         if range.is_empty() {
             return Err(ModelError::InvalidRange);
         }
-        let start = if matches!(mark, Mark::Color(_)) && range.start == 0 && !self.is_nested() {
-            Anchor {
-                id: ItemRef::START,
-                anchor: AnchorSide::After,
-            }
-        } else {
-            self.before(range.start)?
-        };
         let key = annotation_key(mark).ok_or(ModelError::Unavailable("unsupported annotation"))?;
-        let id = self.allocate(client, 1)?;
-        let args = self.remove_args(&id, start, self.before(range.end)?, &key);
-        self.apply_remove_annotation(&args)?;
-        Ok(args)
+        let mut ops = Vec::new();
+        for (node, chunk) in self.node_chunks(&range) {
+            let start = if matches!(mark, Mark::Color(_)) && chunk.start == 0 && !self.is_nested() {
+                Anchor {
+                    id: ItemRef::START,
+                    anchor: AnchorSide::After,
+                }
+            } else {
+                self.before_char(chunk.start)?.1
+            };
+            let end = self.chunk_end(node, chunk.end)?;
+            let id = self.allocate(client, 1)?;
+            let (x, l) = self.identity(node);
+            let args = Self::remove_args(&json!(x), &json!(l), &id, start, end, &key);
+            self.apply_remove_annotation(&args)?;
+            ops.push(args);
+        }
+        Ok(ops)
     }
 
     pub(super) fn allocate(&self, client: &ClientId, units: u64) -> Result<ItemId> {
@@ -174,63 +267,55 @@ impl CrdtText {
         Ok(ItemId(client.0.clone(), next))
     }
 
-    pub(super) fn origin(&self, offset: usize) -> Result<ItemRef> {
-        match self.visible_location(offset)? {
-            Some((index, units)) => match &self.items[index] {
-                Item::Text(run) => Ok(ItemRef::Item(run.i.offset(units - 1))),
-                _ => unreachable!(),
-            },
-            None => Ok(match self.items.first() {
-                Some(Item::Split { i, .. }) if self.is_nested() => ItemRef::Item(i.clone()),
-                _ => ItemRef::START,
-            }),
+    /// Where typing at `offset` attaches: the visible character to the left (in its
+    /// slice), or at the very beginning the nearest slice start to the left of the first
+    /// character (a start sentinel or a leading split).
+    pub(super) fn origin(&self, offset: usize) -> Result<(usize, ItemRef)> {
+        if let Some((index, units)) = self.visible_location(offset)?
+            && let Item::Text(run) = &self.items[index]
+        {
+            return Ok((run.n, ItemRef::Item(run.i.offset(units - 1))));
         }
-    }
-
-    pub(super) fn before(&self, offset: usize) -> Result<Anchor> {
-        let mut byte = 0;
-        for run in self.runs() {
-            let text = run.text();
-            if offset < byte + text.len() {
-                let prefix = text.get(..offset - byte).ok_or(ModelError::InvalidRange)?;
-                return Ok(Anchor {
-                    id: ItemRef::Item(run.i.offset(utf16_len(prefix))),
-                    anchor: AnchorSide::Before,
-                });
+        let slot = self.items.iter()
+            .position(|item| matches!(item, Item::Text(run) if run.l > 0))
+            .unwrap_or(self.items.len());
+        for index in (0..slot).rev() {
+            match &self.items[index] {
+                Item::Start { n, .. } => return Ok((*n, ItemRef::START)),
+                Item::Split { i, n, .. } if self.is_leading(index) => return Ok((*n, ItemRef::Item(i.clone()))),
+                _ => (),
             }
-            byte += text.len();
         }
-        if byte == offset {
-            Ok(Anchor {
-                id: ItemRef::END,
-                anchor: AnchorSide::Before,
-            })
-        } else {
-            Err(ModelError::InvalidRange)
-        }
+        Ok((0, ItemRef::START))
     }
 
-    fn prev_items(&self, origin: &ItemRef) -> Result<Value> {
+    /// Context for an insert: the origin chain within the insertion slice, nearest first.
+    /// It ends at the start sentinel, at the slice's leading split, or where the chain
+    /// leaves the slice.
+    fn prev_items(&self, node: usize, origin: &ItemRef) -> Result<Value> {
+        let x = self.nodes[node].x.clone();
         let mut prev: Vec<Value> = Vec::new();
         let mut id = origin.clone();
         let mut seen = FxHashSet::default();
-        // Context follows the origin chain, starting with the nearest predecessor.
         while seen.insert(id.clone()) {
-            let (index, _) = match self.find(&id) {
+            let (index, _) = match self.find(&x, &id) {
                 Ok(found) => found,
                 Err(_) if self.is_nested() => break,
                 Err(err) => return Err(err),
             };
+            if self.items[index].node() != node {
+                break;
+            }
             match &self.items[index] {
                 Item::Start { .. } => {
                     prev.push(json!({"type": "start"}));
                     break;
                 }
                 Item::End { .. } => break,
-                Item::Split { i, o, b, a } if self.is_nested() => {
+                Item::Split { i, o, b, a, .. } if self.is_leading(index) => {
                     let mut item = json!({"type":"split", "originId":o, "id":i});
                     for (key, markers) in [("annotationOpsBefore", b), ("annotationOpsAfter", a)] {
-                        if !markers.is_empty() { item[key] = json!(markers.iter().map(|m| self.marker_args(m)).collect::<Vec<_>>()); }
+                        if !markers.is_empty() { item[key] = json!(markers.iter().map(|m| self.marker_args(node, m)).collect::<Vec<_>>()); }
                     }
                     prev.push(item);
                     break;
@@ -250,7 +335,7 @@ impl CrdtText {
                             if !markers.is_empty() { item[key] = json!(
                                 markers
                                     .iter()
-                                    .map(|marker| self.marker_args(marker))
+                                    .map(|marker| self.marker_args(node, marker))
                                     .collect::<Vec<_>>()
                             ); }
                         }
@@ -288,15 +373,24 @@ impl CrdtText {
         Ok(json!(prev))
     }
 
-    fn index_after(&mut self, origin: &ItemRef) -> Result<usize> {
-        let (index, units) = self.find(origin)?;
+    /// Index right after `origin` (splitting its run) and the origin's slice.
+    fn index_after(&mut self, x: &str, origin: &ItemRef) -> Result<(usize, usize)> {
+        let (index, units) = self.find(x, origin)?;
+        if matches!(self.items[index], Item::End { .. }) {
+            return Err(ModelError::Crdt("cannot insert after end"));
+        }
         if matches!(self.items[index], Item::Text(_)) {
             self.split_run(index, units + 1)?;
         }
-        Ok(index + 1)
+        Ok((index + 1, self.items[index].node()))
+    }
+
+    pub(super) fn scope(&self, args: &Value) -> String {
+        args["textInstanceId"].as_str().unwrap_or(&self.text_instance_id).to_owned()
     }
 
     pub(crate) fn apply_insert(&mut self, args: &Value) -> Result<()> {
+        let x = self.scope(args);
         let id: ItemId = serde_json::from_value(args["id"].clone())?;
         let origin: ItemRef = serde_json::from_value(args["originId"].clone())?;
         let content = args["content"]
@@ -306,7 +400,7 @@ impl CrdtText {
         if length == 0 || id.1.checked_add(length).is_none() {
             return Err(ModelError::Crdt("invalid insert length"));
         }
-        if let Ok((index, units)) = self.find(&ItemRef::Item(id.clone())) {
+        if let Ok((index, units)) = self.find(&x, &ItemRef::Item(id.clone())) {
             if matches!(&self.items[index], Item::Text(run) if units + length <= run.units()) {
                 return Ok(()); // Retry, including a run since tombstoned by undo.
             }
@@ -314,16 +408,14 @@ impl CrdtText {
         }
         if self
             .runs()
-            .any(|run| run.i.0 == id.0 && run.i.1 > id.1 && run.i.1 < id.1 + length)
+            .any(|run| self.nodes[run.n].x == x && run.i.0 == id.0 && run.i.1 > id.1 && run.i.1 < id.1 + length)
         {
             return Err(ModelError::Crdt("overlapping insert identity"));
         }
-        let index = self.index_after(&origin)?;
-        if index == self.items.len() {
-            return Err(ModelError::Crdt("cannot insert after end"));
-        }
+        let (index, node) = self.index_after(&x, &origin)?;
         if let Item::Text(run) = &mut self.items[index - 1]
             && run.l > 0
+            && run.n == node
             && run.i.0 == id.0
             && run.i.1 + run.units() == id.1
             && run.a.is_empty()
@@ -340,6 +432,7 @@ impl CrdtText {
                     c: Some(content.into()),
                     b: Vec::new(),
                     a: Vec::new(),
+                    n: node,
                 }),
             );
         }
@@ -347,11 +440,12 @@ impl CrdtText {
     }
 
     pub(crate) fn apply_delete(&mut self, args: &Value) -> Result<()> {
+        let x = self.scope(args);
         let ranges: Vec<(ItemId, u64)> = serde_json::from_value(args["idRanges"].clone())?;
         // Validate all intersecting UTF-16 boundaries before mutating the text.
         for (id, len) in &ranges {
             let end = id.1.checked_add(*len).ok_or(ModelError::InvalidRange)?;
-            for run in self.runs().filter(|run| run.l > 0 && run.i.0 == id.0) {
+            for run in self.runs().filter(|run| run.l > 0 && run.i.0 == id.0 && self.nodes[run.n].x == x) {
                 let first = id.1.max(run.i.1);
                 let last = end.min(run.i.1 + run.units());
                 if first < last {
@@ -362,11 +456,12 @@ impl CrdtText {
         }
         for (id, len) in ranges {
             let end = id.1 + len;
-            let mut index = 1;
-            while index < self.items.len() - 1 {
+            let mut index = 0;
+            while index < self.items.len() {
                 if let Item::Text(run) = &self.items[index]
                     && run.l > 0
                     && run.i.0 == id.0
+                    && self.nodes[run.n].x == x
                 {
                     let first = id.1.max(run.i.1);
                     let last = end.min(run.i.1 + run.units());
@@ -391,16 +486,17 @@ impl CrdtText {
     }
 
     pub(crate) fn apply_annotation(&mut self, args: &Value) -> Result<()> {
+        let x = self.scope(args);
         let id: ItemId = serde_json::from_value(args["id"].clone())?;
-        if self.markers().any(|marker| marker.i == id) {
+        if self.markers().any(|(node, marker)| marker.i == id && self.nodes[node].x == x) {
             return Ok(());
         }
         let start: Anchor = serde_json::from_value(args["start"].clone())?;
         let end: Anchor = serde_json::from_value(args["end"].clone())?;
-        if self.anchor_offset(&start)? > self.anchor_offset(&end)? {
+        if self.anchor_offset(&x, &start)? > self.anchor_offset(&x, &end)? {
             return Err(ModelError::InvalidRange);
         }
-        self.place_marker(Annotation {
+        self.place_marker(&x, Annotation {
             i: id,
             s: start.into(),
             e: end.into(),
@@ -409,20 +505,20 @@ impl CrdtText {
         })
     }
 
-    pub(super) fn place_marker(&mut self, marker: Annotation) -> Result<()> {
+    pub(super) fn place_marker(&mut self, x: &str, marker: Annotation) -> Result<()> {
         let end = Anchor::from(&marker.e);
-        let (index, unit) = self.find(&end.id)?;
+        let (index, unit) = self.find(x, &end.id)?;
         if let Item::Text(_) = &self.items[index] {
             self.split_run(index, unit + u64::from(end.anchor == AnchorSide::After))?;
         }
 
         let start = Anchor::from(&marker.s);
-        let (mut index, unit) = self.find(&start.id)?;
+        let (mut index, unit) = self.find(x, &start.id)?;
         if !matches!(self.items.get(index), Some(Item::Text(_))) {
             // A start-boundary anchor is stored on the start sentinel itself,
             // like the colour remove in J3.
             if start.id == ItemRef::START
-                && let Some(Item::Start { b, a }) = self.items.first_mut()
+                && let Some(Item::Start { b, a, .. }) = self.items.get_mut(index)
             {
                 match start.anchor {
                     AnchorSide::Before => b.push(marker),
@@ -450,8 +546,9 @@ impl CrdtText {
     /// at its anchors (J1). The remove covers adds of a matching key that are
     /// not later than itself; readers merge both kinds of markers.
     pub(crate) fn apply_remove_annotation(&mut self, args: &Value) -> Result<()> {
+        let x = self.scope(args);
         let id: ItemId = serde_json::from_value(args["id"].clone())?;
-        if self.markers().any(|marker| marker.i == id) {
+        if self.markers().any(|(node, marker)| marker.i == id && self.nodes[node].x == x) {
             return Ok(());
         }
         let start: Anchor = serde_json::from_value(args["start"].clone())?;
@@ -459,10 +556,10 @@ impl CrdtText {
         let key = args["annotationKey"]
             .as_str()
             .ok_or(ModelError::Crdt("missing annotationKey"))?;
-        if self.anchor_offset(&start)? > self.anchor_offset(&end)? {
+        if self.anchor_offset(&x, &start)? > self.anchor_offset(&x, &end)? {
             return Err(ModelError::InvalidRange);
         }
-        self.place_marker(Annotation {
+        self.place_marker(&x, Annotation {
             i: id,
             s: start.into(),
             e: end.into(),
@@ -483,7 +580,7 @@ impl CrdtText {
         let key = annotation_key(&Mark::from_wire(&add_args["annotation"]))
             .ok_or(ModelError::Crdt("missing addAnnotation annotation"))?;
         let id = self.allocate(client, 1)?;
-        Ok(self.remove_args(&id, start, end, &key))
+        Ok(Self::remove_args(&add_args["textInstanceId"], &add_args["searchLabel"], &id, start, end, &key))
     }
 
     /// Captured-shape undo of a `removeAnnotation` (J4): an `addAnnotation`
@@ -494,16 +591,17 @@ impl CrdtText {
         _client: &ClientId,
         remove_args: &Value,
     ) -> Result<Value> {
+        let x = self.scope(remove_args);
         let start: Anchor = serde_json::from_value(remove_args["start"].clone())?;
         let end: Anchor = serde_json::from_value(remove_args["end"].clone())?;
         let key = remove_args["annotationKey"]
             .as_str()
             .ok_or(ModelError::Crdt("missing annotationKey"))?;
-        let span = self.anchor_offset(&start)?..self.anchor_offset(&end)?;
+        let span = self.anchor_offset(&x, &start)?..self.anchor_offset(&x, &end)?;
         let annotation = self
             .markers()
-            .filter(|marker| marker.k.is_none() && key_matches(key, &marker.a))
-            .filter_map(|marker| Some((marker, self.span_of(marker)?.range)))
+            .filter(|(node, marker)| self.nodes[*node].x == x && marker.k.is_none() && key_matches(key, &marker.a))
+            .filter_map(|(node, marker)| Some((marker, self.span_of(node, marker)?.range)))
             .filter(|(_, range)| range.start < span.end && span.start < range.end)
             .max_by(|(left, _), (right, _)| marker_order(left, right))
             .map(|(marker, _)| marker.a.clone())
@@ -517,7 +615,9 @@ impl CrdtText {
             .1
             .saturating_add(1)
             .max(self.next_counter(&client));
-        Ok(self.annotation_args(&ItemId(remove_id.0, counter), start, end, annotation))
+        Ok(json!({ "type": "addAnnotation", "textInstanceId": remove_args["textInstanceId"],
+            "searchLabel": remove_args["searchLabel"], "id": ItemId(remove_id.0, counter),
+            "start": start, "end": end, "annotation": annotation }))
     }
 
     pub(crate) fn restore_deleted(
@@ -526,34 +626,37 @@ impl CrdtText {
         client: &ClientId,
         args: &Value,
     ) -> Result<Vec<Value>> {
+        let x = self.scope(args);
         let ranges: Vec<(ItemId, u64)> = serde_json::from_value(args["idRanges"].clone())?;
         let mut inserts = Vec::new();
         let mut byte = 0;
         for run in self.runs() {
             let text = run.text();
-            for (id, len) in ranges
-                .iter()
-                .filter(|(id, _)| id.0 == run.i.0 && !text.is_empty())
-            {
-                let first = id.1.max(run.i.1);
-                let last = (id.1 + len).min(run.i.1 + run.units());
-                if first < last {
-                    let start = utf16_boundary(text, first - run.i.1)?;
-                    let end = utf16_boundary(text, last - run.i.1)?;
-                    let origin = ItemRef::Item(run.i.offset(last - run.i.1 - 1));
-                    inserts.push((byte + start..byte + end, &text[start..end], origin));
+            if self.nodes[run.n].x == x {
+                for (id, len) in ranges
+                    .iter()
+                    .filter(|(id, _)| id.0 == run.i.0 && !text.is_empty())
+                {
+                    let first = id.1.max(run.i.1);
+                    let last = (id.1 + len).min(run.i.1 + run.units());
+                    if first < last {
+                        let start = utf16_boundary(text, first - run.i.1)?;
+                        let end = utf16_boundary(text, last - run.i.1)?;
+                        let origin = ItemRef::Item(run.i.offset(last - run.i.1 - 1));
+                        inserts.push((byte + start..byte + end, &text[start..end], origin, run.n));
+                    }
                 }
             }
             byte += text.len();
         }
         let spans = self.spans();
         let mut ops = Vec::new();
-        for (old_range, text, origin) in inserts {
-            let byte = after.anchor_offset(&Anchor {
+        for (old_range, text, origin, node) in inserts {
+            let byte = after.anchor_offset(&x, &Anchor {
                 id: origin.clone(),
                 anchor: AnchorSide::After,
             })?;
-            ops.push(after.insert_at_origin(client, &origin, text, false)?);
+            ops.push(after.insert_at_origin(client, node, &origin, text, false)?);
             // Existing markers usually expand across a re-insertion. Restore only
             // marks whose surviving anchors no longer cover the restored text.
             let existing = after.spans();
@@ -567,7 +670,7 @@ impl CrdtText {
                             && span_after.range.start <= range.start
                             && range.end <= span_after.range.end
                     }) {
-                        ops.push(after.add_annotation(client, range, &span.mark)?);
+                        ops.extend(after.add_annotation(client, range, &span.mark)?);
                     }
                 }
             }

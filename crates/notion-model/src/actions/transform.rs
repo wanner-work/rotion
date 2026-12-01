@@ -87,14 +87,8 @@ pub fn markdown_shortcut(
         _ => return typography_or_inline(map, context, id, &mut text, &visible),
     };
 
-    let mut edits = vec![
-        Operation::update(pointer.clone(), json!({ "type": kind })),
-        Operation::text(
-            pointer.clone(),
-            "deleteText",
-            text.delete_text(0..visible.len())?,
-        ),
-    ];
+    let mut edits = vec![Operation::update(pointer.clone(), json!({ "type": kind }))];
+    edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..visible.len())?));
     let mut next = None;
     match kind {
         "numbered_list" => edits.push(clear_list_start(pointer)),
@@ -136,11 +130,7 @@ pub fn markdown_shortcut(
                 "update",
                 json!({}),
             ));
-            edits.push(Operation::text(
-                pointer,
-                "deleteText",
-                text.delete_text(0..3)?,
-            ));
+            edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..3)?));
         }
         _ => (),
     }
@@ -161,14 +151,12 @@ fn typography_or_inline(
         let caret = CaretHint::text(id, range.start + content.len());
         let start = range.start;
         let pointer = context.block(id);
-        let edits = vec![
-            Operation::text(pointer.clone(), "deleteText", text.delete_text(range)?),
-            Operation::text(
-                pointer,
-                "insertText",
-                text.insert_text(&context.client_id, start, content)?,
-            ),
-        ];
+        let mut edits = Operation::texts(&pointer, "deleteText", text.delete_text(range)?);
+        edits.push(Operation::text(
+            pointer,
+            "insertText",
+            text.insert_text(&context.client_id, start, content)?,
+        ));
         return build(map, context, FILTER, edits, &[id], caret).map(Some);
     }
 
@@ -190,27 +178,17 @@ fn typography_or_inline(
             continue;
         }
         let pointer = context.block(id);
-        let edits = vec![
-            Operation::text(
-                pointer.clone(),
-                "deleteText",
-                text.delete_text(prefix.len()..visible.len())?,
-            ),
-            Operation::text(
-                pointer.clone(),
-                "deleteText",
-                text.delete_text(start..content_start)?,
-            ),
-            Operation::text(
-                pointer,
-                "addAnnotation",
-                text.add_annotation(
-                    &context.client_id,
-                    start..prefix.len() - delimiter.len(),
-                    &mark,
-                )?,
-            ),
-        ];
+        let mut edits = Operation::texts(&pointer, "deleteText", text.delete_text(prefix.len()..visible.len())?);
+        edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(start..content_start)?));
+        edits.extend(Operation::texts(
+            &pointer,
+            "addAnnotation",
+            text.add_annotation(
+                &context.client_id,
+                start..prefix.len() - delimiter.len(),
+                &mark,
+            )?,
+        ));
         return build(
             map,
             context,
@@ -267,11 +245,7 @@ pub fn slash_replace(
     let accept = transaction(
         context,
         "SlashMenu.handleAccept",
-        vec![Operation::text(
-            context.block(id),
-            "deleteText",
-            source.delete_text(range)?,
-        )],
+        Operation::texts(&context.block(id), "deleteText", source.delete_text(range)?),
         &[id],
     );
 

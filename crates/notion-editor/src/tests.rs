@@ -326,10 +326,10 @@ fn enter_midpoint_split_and_undo() {
             ..Mods::default()
         },
     );
-    // Undo requires an unverified nested-slice edit and is safely refused.
-    assert_eq!(value(&rt.state, "block"), "a");
-    assert_eq!(value(&rt.state, &ids[1]), "bc");
-    assert!(rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(m) if m.contains("nested text slices"))));
+    // Undo merges the split-off slice back (captured merge shape).
+    assert_eq!(value(&rt.state, "block"), "abc");
+    assert!(!rt.state.records.block("page").unwrap().content_ids().any(|id| id == ids[1]));
+    assert!(!rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(_))));
 }
 #[test]
 fn ime_preedit_is_uncommitted_then_commit_emits_insert() {

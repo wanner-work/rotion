@@ -24,7 +24,7 @@ pub fn replace_text(
     let nested = text.is_nested();
     let mut ops = Vec::new();
     if !range.is_empty() {
-        ops.push(Operation::text(context.block(id), "deleteText", text.delete_text(range)?));
+        ops.extend(Operation::texts(&context.block(id), "deleteText", text.delete_text(range)?));
     } else if range.start != range.end {
         return Err(ModelError::InvalidRange);
     }
@@ -51,7 +51,7 @@ pub fn annotate_selection(
 ) -> Result<Action> {
     let mut text = editable_text(map, block(map, context, id)?)?;
     let args = text.add_annotation(&context.client_id, range, mark)?;
-    annotate_action(map, context, id, Operation::text(context.block(id), "addAnnotation", args))
+    annotate_action(map, context, id, Operation::texts(&context.block(id), "addAnnotation", args))
 }
 
 /// Remove inline formatting over `range` (J1): `removeAnnotation` carrying only
@@ -62,7 +62,7 @@ pub fn remove_annotation(
 ) -> Result<Action> {
     let mut text = editable_text(map, block(map, context, id)?)?;
     let args = text.remove_annotation(&context.client_id, range, mark)?;
-    annotate_action(map, context, id, Operation::text(context.block(id), "removeAnnotation", args))
+    annotate_action(map, context, id, Operation::texts(&context.block(id), "removeAnnotation", args))
 }
 
 /// Toggle behaviour (J5): the selection already carries `mark` everywhere ->
@@ -81,7 +81,7 @@ pub fn toggle_annotation(
 
 /// Annotation transactions close with a last-edited touch on the block, and on
 /// the parent page only when its own time is stale (J1-J5).
-fn annotate_action(map: &RecordMap, context: &EditContext, id: &str, op: Operation) -> Result<Action> {
+fn annotate_action(map: &RecordMap, context: &EditContext, id: &str, ops: Vec<Operation>) -> Result<Action> {
     let block = block(map, context, id)?;
     let mut edited = vec![id];
     let parent = block.parent_id()
@@ -93,7 +93,7 @@ fn annotate_action(map: &RecordMap, context: &EditContext, id: &str, op: Operati
                 .is_none_or(|time| context.time_ms.saturating_sub(time) > PARENT_TOUCH_INTERVAL_MS)
         });
     edited.extend(parent.map(|parent| parent.id));
-    build(map, context, "textAnnotationActions.annotateSelection", vec![op], &edited, CaretHint::Keep)
+    build(map, context, "textAnnotationActions.annotateSelection", ops, &edited, CaretHint::Keep)
 }
 
 pub fn insert_mention(
@@ -106,7 +106,7 @@ pub fn insert_mention(
     let start = query.start;
     let mut ops = Vec::new();
     if query.start != query.end {
-        ops.push(Operation::text(context.block(id), "deleteText", text.delete_text(query)?));
+        ops.extend(Operation::texts(&context.block(id), "deleteText", text.delete_text(query)?));
     }
     let (action, content) = if matches!(mark, Mark::Page { .. }) {
         ("MentionMenu.getPageResultsMenuSection", "‣ ")
@@ -114,7 +114,7 @@ pub fn insert_mention(
         ("MentionMenu.menuItem", "‣")
     };
     ops.push(Operation::text(context.block(id), "insertText", text.insert_text(&context.client_id, start, content)?));
-    ops.push(Operation::text(context.block(id), "addAnnotation",
+    ops.extend(Operation::texts(&context.block(id), "addAnnotation",
         text.add_annotation(&context.client_id, start..start + "‣".len(), mark)?));
     build(map, context, action, ops, &[id], CaretHint::text(id, start + content.len()))
 }

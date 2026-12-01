@@ -228,8 +228,8 @@ fn copy_group<'a>(
                 text.insert_copy(client, 0, &content)?,
             ));
             for span in spans.into_iter().filter(|span| !span.range.is_empty()) {
-                ops.push(Operation::text(
-                    pointer.clone(),
+                ops.extend(Operation::texts(
+                    &pointer,
                     "addAnnotation",
                     text.add_annotation(client, span.range, &span.mark)?,
                 ));

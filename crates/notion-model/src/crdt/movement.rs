@@ -1,207 +1,303 @@
+//! Slice moves between blocks (Enter split, Backspace merge), live-captured
+//! (fixtures SUMMARY4 and capture K):
+//! - Enter inside a slice: `splitText` in the caret's slice (origin = character to the
+//!   left), then `moveTextSliceIntoBlock` of that slice from the new split.
+//! - Enter exactly where a slice begins: no split; the existing slice is moved.
+//! - Merge: `splitText` at the start of the source's root slice, then `moveTextSlice`
+//!   to the slice holding the end of the target's text, ending at its trailing split
+//!   or at `"end"`.
+
+use rustc_hash::FxHashMap;
+
 use super::*;
 
+/// Items cut out of a block together with their slices.
+struct Fragment {
+    items: Vec<Item>,
+    nodes: Vec<Node>,
+}
+
 impl CrdtText {
-    /// Mark a suffix with an address usable by a subsequent slice move.
+    /// Mark a slice boundary at `offset`, in the slice of the character to the left.
     pub fn split_text(&mut self, client: &ClientId, offset: usize) -> Result<Value> {
-        self.require_structural_editable()?;
+        let (node, origin) = self.origin(offset)?;
         let id = self.allocate(client, 1)?;
+        let (x, l) = self.identity(node);
         let args = json!({
-            "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
-            "id": id, "originId": self.origin(offset)?,
+            "textInstanceId": x, "searchLabel": l,
+            "id": id, "originId": origin,
         });
         self.apply_split(&args)?;
         Ok(args)
     }
 
-    pub fn move_text_slice_into_block(
-        &mut self, start: &ItemId, target_block_id: &str, target: &mut Self,
-    ) -> Result<Value> {
-        let args = self.move_args(start, target_block_id);
-        self.apply_move(start, target, &ItemRef::END)?;
-        Ok(args)
+    /// Enter at `offset`: the optional `splitText` and the `moveTextSliceIntoBlock`
+    /// that carries everything after the caret into `target`.
+    pub fn enter_split(
+        &mut self, client: &ClientId, offset: usize, target_block_id: &str, target: &mut Self,
+    ) -> Result<(Option<Value>, Value)> {
+        if let Some(index) = self.boundary_at(offset)
+            && let Item::Split { i, n, .. } = &self.items[index]
+        {
+            let (start, node) = (i.clone(), *n);
+            let moved = self.move_into_block(node, &start, target_block_id, target)?;
+            return Ok((None, moved));
+        }
+        let split = self.split_text(client, offset)?;
+        let start: ItemId = serde_json::from_value(split["id"].clone())?;
+        let x = self.scope(&split);
+        let (index, _) = self.find(&x, &ItemRef::Item(start.clone()))?;
+        let node = self.items[index].node();
+        let moved = self.move_into_block(node, &start, target_block_id, target)?;
+        Ok((Some(split), moved))
     }
 
-    pub fn move_text_slice(
-        &mut self, start: &ItemId, target_block_id: &str, target: &mut Self,
-    ) -> Result<Value> {
-        let end = target.merge_end();
-        self.move_to_boundary(start, target_block_id, target, &end)
-    }
-
-    pub(crate) fn move_to_boundary(
-        &mut self, start: &ItemId, target_block_id: &str, target: &mut Self, end: &ItemRef,
-    ) -> Result<Value> {
-        let mut args = self.move_args(start, target_block_id);
-        args["targetTextInstanceId"] = json!(target.text_instance_id);
-        args["targetSearchLabel"] = json!(target.search_label);
-        args["targetTextSliceEndItemId"] = json!(end);
-        args["isMerge"] = json!(true);
-        self.apply_move(start, target, end)?;
-        Ok(args)
-    }
-
-    fn move_args(&self, start: &ItemId, target_block_id: &str) -> Value {
-        json!({
-            "textInstanceId": self.text_instance_id, "textSliceStartItemId": start,
-            "sourceSearchLabel": self.search_label, "targetBlockId": target_block_id,
-        })
-    }
-
-    fn merge_end(&self) -> ItemRef {
-        for item in self.items.iter().rev() {
-            match item {
-                Item::Split { i, .. } => return ItemRef::Item(i.clone()),
-                Item::Text(run) if run.l > 0 => break,
+    /// A leading split right after the caret (only boundaries or tombstones between):
+    /// Enter there moves that existing slice instead of splitting.
+    fn boundary_at(&self, offset: usize) -> Option<usize> {
+        let from = match self.visible_location(offset).ok()? {
+            Some((index, units)) => match &self.items[index] {
+                Item::Text(run) if units < run.units() => return None,
+                _ => index + 1,
+            },
+            None => 0,
+        };
+        for index in from..self.items.len() {
+            match &self.items[index] {
+                Item::Text(run) if run.l > 0 => return None,
+                Item::Split { .. } if self.is_leading(index) => return Some(index),
                 _ => (),
             }
         }
-        ItemRef::END
+        None
+    }
+
+    fn move_into_block(
+        &mut self, node: usize, start: &ItemId, target_block_id: &str, target: &mut Self,
+    ) -> Result<Value> {
+        let (x, l) = self.identity(node);
+        let args = json!({
+            "textInstanceId": x, "textSliceStartItemId": start,
+            "sourceSearchLabel": l, "targetBlockId": target_block_id,
+        });
+        self.apply_move_into(&x, start, target)?;
+        Ok(args)
+    }
+
+    /// Backspace merge of this block into `target` (captured shape, see module docs).
+    pub fn merge_into(
+        &mut self, client: &ClientId, target_block_id: &str, target: &mut Self,
+    ) -> Result<(Value, Value)> {
+        let id = self.allocate(client, 1)?;
+        let (x, l) = self.identity(0);
+        let split = json!({
+            "textInstanceId": x, "searchLabel": l, "id": id, "originId": "start",
+        });
+        self.apply_split(&split)?;
+        let (node, end) = target.merge_end();
+        let (tx, tl) = target.identity(node);
+        let args = json!({
+            "textInstanceId": x, "textSliceStartItemId": id, "sourceSearchLabel": l,
+            "targetBlockId": target_block_id, "targetTextInstanceId": tx,
+            "targetSearchLabel": tl, "targetTextSliceEndItemId": end, "isMerge": true,
+        });
+        self.apply_merge(&x, &id, target, &tx, &end)?;
+        Ok((split, args))
+    }
+
+    /// The slice holding the end of the visible text and its closing item.
+    fn merge_end(&self) -> (usize, ItemRef) {
+        for index in (0..self.items.len()).rev() {
+            match &self.items[index] {
+                Item::End { .. } => continue,
+                Item::Split { .. } if !self.is_leading(index) => continue,
+                item => {
+                    let node = item.node();
+                    let last = self.items.iter().rposition(|item| item.node() == node).unwrap_or(index);
+                    return (node, match &self.items[last] {
+                        Item::Split { i, .. } => ItemRef::Item(i.clone()),
+                        _ => ItemRef::END,
+                    });
+                }
+            }
+        }
+        (0, ItemRef::END)
     }
 
     pub(crate) fn apply_split(&mut self, args: &Value) -> Result<()> {
+        let x = self.scope(args);
         let id: ItemId = serde_json::from_value(args["id"].clone())?;
         let origin: ItemRef = serde_json::from_value(args["originId"].clone())?;
-        if let Ok((index, _)) = self.find(&ItemRef::Item(id.clone())) {
+        if let Ok((index, _)) = self.find(&x, &ItemRef::Item(id.clone())) {
             return if matches!(self.items[index], Item::Split { .. }) {
                 Ok(())
             } else {
                 Err(ModelError::Crdt("overlapping split identity"))
             };
         }
-        let index = self.index_after_for_split(&origin)?;
-        self.items.insert(index, Item::Split { i: id, o: origin, b: Vec::new(), a: Vec::new() });
-        Ok(())
-    }
-
-    fn index_after_for_split(&mut self, origin: &ItemRef) -> Result<usize> {
-        let (index, unit) = self.find(origin)?;
+        let (index, unit) = self.find(&x, &origin)?;
         if matches!(self.items[index], Item::End { .. }) {
             return Err(ModelError::Crdt("cannot split after end"));
         }
+        let node = self.items[index].node();
         self.split_run(index, unit + 1)?;
-        Ok(index + 1)
-    }
-
-    pub(crate) fn slice_offset(&self, id: &ItemRef) -> Result<usize> {
-        self.anchor_offset(&Anchor { id: id.clone(), anchor: AnchorSide::Before })
-    }
-
-    pub(crate) fn apply_move(&mut self, start: &ItemId, target: &mut Self, end: &ItemRef) -> Result<()> {
-        self.require_structural_editable()?;
-        target.require_structural_editable()?;
-        let start_ref = ItemRef::Item(start.clone());
-        let (start_index, _) = self.find(&start_ref)?;
-        let (target_index, _) = target.find(end)?;
-        if !matches!(self.items[start_index], Item::Split { .. })
-            || !matches!(target.items[target_index], Item::Split { .. } | Item::End { .. })
-        {
-            return Err(ModelError::Crdt("move requires a slice boundary"));
-        }
-        let source_byte = self.slice_offset(&start_ref)?;
-        let target_byte = target.slice_offset(end)?;
-        let source_markers: Vec<_> = self.markers().filter_map(|marker| {
-            Some((marker.clone(), self.span_of(marker)?.range))
-        }).filter(|(_, range)| range.end > source_byte).collect();
-        let mut target_end_markers = Vec::new();
-        if matches!(*end, ItemRef::END) {
-            target_end_markers.extend(target.markers().filter(|m| matches!(m.e.i, ItemRef::END))
-                .filter_map(|m| Some((m.i.clone(), target.span_of(m)?.range.end))));
-        }
-
-        let old_end = self.items.len() - 1;
-        let mut moved: Vec<_> = self.items.drain(start_index + 1..old_end).collect();
-        if moved.is_empty() {
-            return Ok(());
-        }
-        // Independent instances may use the same session counter. Such a slice
-        // needs scoped IDs; the action builder re-inserts it when scopes collide.
-        // A previously moved split boundary can already exist in the target.
-        // It is zero-width and redundant there; retain the target's boundary.
-        if moved.iter().any(|item| match item {
-            Item::Text(run) => target.runs().any(|other| other.i.0 == run.i.0
-                && run.i.1 < other.i.1 + other.units() && other.i.1 < run.i.1 + run.units())
-                || target.items.iter().any(|item| matches!(item, Item::Split { i, .. } if run.contains(i))),
-            Item::Split { i, .. } => matches!(target.find(&ItemRef::Item(i.clone())), Ok((index, _))
-                if !matches!(&target.items[index], Item::Split { .. })),
-            _ => false,
-        }) {
-            self.items.splice(start_index + 1..start_index + 1, moved);
-            return Err(ModelError::Crdt("overlapping slice identities"));
-        }
-        moved.retain(|item| !matches!(item, Item::Split { i, .. }
-            if matches!(target.find(&ItemRef::Item(i.clone())), Ok((index, _))
-                if matches!(&target.items[index], Item::Split { .. }))));
-
-        // Redirect origins outside the moved suffix to the insertion boundary.
-        let mut preceding = match target.items.get(target_index.wrapping_sub(1)) {
-            Some(Item::Text(run)) => ItemRef::Item(run.i.offset(run.units() - 1)),
-            Some(Item::Split { i, .. }) => ItemRef::Item(i.clone()),
-            _ => ItemRef::START,
-        };
-        let mut known = Vec::<(ItemId, u64)>::new();
-        for item in &mut moved {
-            let (id, len, origin) = match item {
-                Item::Text(run) => (run.i.clone(), run.units(), &mut run.o),
-                Item::Split { i, o, .. } => (i.clone(), 1, o),
-                _ => continue,
-            };
-            let origin_is_available = match origin {
-                ItemRef::Item(id) => known.iter().any(|(first, len)| {
-                    id.0 == first.0 && id.1 >= first.1 && id.1 - first.1 < *len
-                }) || target.find(origin).is_ok(),
-                ItemRef::Boundary(_) => false,
-            };
-            if !origin_is_available {
-                *origin = preceding;
-            }
-            known.push((id.clone(), len));
-            preceding = ItemRef::Item(id.offset(len - 1));
-        }
-        target.items.splice(target_index..target_index, moved);
-
-        for (marker, range) in source_markers {
-            self.remove_marker(&marker.i);
-            target.remove_marker(&marker.i);
-            if range.start < source_byte {
-                let mut clipped = marker.clone();
-                clipped.e = Anchor { id: start_ref.clone(), anchor: AnchorSide::Before }.into();
-                self.place_marker(clipped)?;
-            }
-            let range = target_byte + range.start.saturating_sub(source_byte)..target_byte + range.end - source_byte;
-            let start = target.before(range.start)?;
-            let end = if Mark::from_wire(&marker.a).is_mention() {
-                Anchor { id: target.origin(range.end)?, anchor: AnchorSide::After }
-            } else {
-                target.before(range.end)?
-            };
-            target.place_marker(Annotation { s: start.into(), e: end.into(), ..marker })?;
-        }
-        for (id, byte) in target_end_markers {
-            let anchor = target.before(byte)?;
-            for item in &mut target.items {
-                if let Item::Text(run) = item {
-                    for marker in run.b.iter_mut().chain(&mut run.a).filter(|marker| marker.i == id) {
-                        marker.e = anchor.clone().into();
-                    }
-                }
-            }
-        }
+        self.items.insert(index + 1, Item::Split { i: id, o: origin, b: Vec::new(), a: Vec::new(), n: node });
         Ok(())
     }
 
-    fn remove_marker(&mut self, id: &ItemId) {
-        for item in &mut self.items {
-            match item {
-                Item::Text(run) => {
-                    run.b.retain(|marker| &marker.i != id);
-                    run.a.retain(|marker| &marker.i != id);
-                }
-                Item::Start { b, a } | Item::End { b, a } | Item::Split { b, a, .. } => {
-                    b.retain(|marker| &marker.i != id);
-                    a.retain(|marker| &marker.i != id);
+    /// Local effect of `moveTextSliceIntoBlock`: the slice from `start` (and everything
+    /// after it that is not closing an enclosing slice) becomes a child of the target's root.
+    pub(crate) fn apply_move_into(&mut self, x: &str, start: &ItemId, target: &mut Self) -> Result<()> {
+        let (index, _) = self.find(x, &ItemRef::Item(start.clone()))?;
+        if !matches!(self.items[index], Item::Split { .. }) {
+            return Err(ModelError::Crdt("move requires a slice boundary"));
+        }
+        let fresh = !self.is_leading(index);
+        let fragment = self.extract(index, fresh)?;
+        let at = target.items.iter()
+            .rposition(|item| item.node() == 0 && matches!(item, Item::End { .. }))
+            .unwrap_or(target.items.len());
+        target.graft(fragment, at, 0);
+        Ok(())
+    }
+
+    /// Local effect of a merging `moveTextSlice`: everything from `start` moves behind
+    /// the target slice's closing item `end`.
+    pub(crate) fn apply_merge(
+        &mut self, x: &str, start: &ItemId, target: &mut Self, target_x: &str, end: &ItemRef,
+    ) -> Result<()> {
+        let (index, _) = self.find(x, &ItemRef::Item(start.clone()))?;
+        if !matches!(self.items[index], Item::Split { .. }) {
+            return Err(ModelError::Crdt("move requires a slice boundary"));
+        }
+        let (target_index, _) = target.find(target_x, end)?;
+        let (at, parent) = match &target.items[target_index] {
+            Item::End { n, .. } => (target_index, *n),
+            Item::Split { n, .. } => (target_index + 1, *n),
+            _ => return Err(ModelError::Crdt("move requires a slice boundary")),
+        };
+        let fresh = !self.is_leading(index);
+        let fragment = self.extract(index, fresh)?;
+        target.graft(fragment, at, parent);
+        Ok(())
+    }
+
+    /// Cut the slice starting at split `index` and everything after it, except the
+    /// closing items of slices that began earlier. A fresh split stays behind as the
+    /// source's trailing boundary, and formatting crossing it is carried on the moved
+    /// split's `b` list, as the server stores it (SUMMARY4 §8).
+    fn extract(&mut self, index: usize, fresh: bool) -> Result<Fragment> {
+        let split_node = self.items[index].node();
+        let x = self.nodes[split_node].x.clone();
+        let boundary = self.byte_at(index);
+        let crossing: Vec<Annotation> = if fresh {
+            self.items[..index].iter()
+                .filter(|item| self.nodes[item.node()].x == x)
+                .flat_map(|item| {
+                    let node = item.node();
+                    let (before, after) = item.marker_lists();
+                    before.iter().chain(after).map(move |marker| (node, marker))
+                })
+                .filter(|(node, marker)| self.span_of(*node, marker).is_some_and(|span| span.range.end > boundary))
+                .map(|(_, marker)| marker.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut open: FxHashSet<usize> = self.items[..index].iter().map(Item::node).collect();
+        if fresh {
+            open.remove(&split_node);
+        }
+        let tail: Vec<Item> = self.items.drain(index..).collect();
+        let (kept, mut moved): (Vec<Item>, Vec<Item>) = tail.into_iter().partition(|item| open.contains(&item.node()));
+        if fresh {
+            let mut marker = moved[0].clone();
+            if let Item::Split { b, a, .. } = &mut marker {
+                b.clear();
+                a.clear();
+            }
+            self.items.push(marker);
+        }
+        self.items.extend(kept);
+        if let Some(Item::Split { b, .. }) = moved.first_mut() {
+            for marker in crossing {
+                if !b.iter().any(|existing| existing.i == marker.i) {
+                    b.push(marker);
                 }
             }
         }
+
+        // Slices of the fragment, in reading order.
+        let mut map: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut nodes: Vec<Node> = Vec::new();
+        for item in &moved {
+            let old = item.node();
+            if map.contains_key(&old) {
+                continue;
+            }
+            map.insert(old, nodes.len());
+            let mut node = self.nodes[old].clone();
+            if fresh && old == split_node {
+                let close = match moved.iter().rev().find(|item| item.node() == old) {
+                    Some(Item::Split { i, .. }) => serde_json::to_string(i).expect("item id"),
+                    _ => "\"end\"".into(),
+                };
+                let open = match &moved[0] {
+                    Item::Split { i, .. } => serde_json::to_string(i).expect("item id"),
+                    _ => "\"start\"".into(),
+                };
+                node.key = format!("{},{open},{close}", node.x);
+            }
+            nodes.push(node);
+        }
+        let olds: Vec<usize> = {
+            let mut olds = vec![0; nodes.len()];
+            for (old, new) in &map {
+                olds[*new] = *old;
+            }
+            olds
+        };
+        for (new, old) in olds.iter().enumerate() {
+            nodes[new].parent = if fresh && *old == split_node {
+                None
+            } else {
+                self.nodes[*old].parent.and_then(|parent| map.get(&parent).copied())
+            };
+        }
+        for new in 0..nodes.len() {
+            let keys: Vec<String> = (0..nodes.len())
+                .filter(|child| nodes[*child].parent == Some(new))
+                .map(|child| nodes[child].key.clone())
+                .collect();
+            nodes[new].children = keys;
+        }
+        // Slices that left this block entirely are no longer children here.
+        let gone: FxHashSet<String> = map.keys()
+            .filter(|old| !(fresh && **old == split_node))
+            .map(|old| self.nodes[*old].key.clone())
+            .collect();
+        for node in &mut self.nodes {
+            node.children.retain(|key| !gone.contains(key));
+        }
+        for item in &mut moved {
+            item.set_node(map[&item.node()]);
+        }
+        Ok(Fragment { items: moved, nodes })
     }
 
+    /// Insert a fragment at item `at`; its top slices become children of `parent`.
+    fn graft(&mut self, fragment: Fragment, at: usize, parent: usize) {
+        let base = self.nodes.len();
+        let Fragment { mut items, mut nodes } = fragment;
+        for node in &mut nodes {
+            node.parent = Some(node.parent.map_or(parent, |inner| inner + base));
+        }
+        let tops: Vec<String> = nodes.iter().filter(|node| node.parent == Some(parent)).map(|node| node.key.clone()).collect();
+        self.nodes[parent].children.extend(tops);
+        self.nodes.extend(nodes);
+        for item in &mut items {
+            item.set_node(item.node() + base);
+        }
+        self.items.splice(at..at, items);
+    }
 }

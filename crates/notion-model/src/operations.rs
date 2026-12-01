@@ -26,6 +26,11 @@ impl Operation {
             block_property_value_expected_versions: None }
     }
 
+    /// One text operation per slice (deleteText / annotations over several slices).
+    pub fn texts(pointer: &Pointer, command: &str, args: Vec<Value>) -> Vec<Self> {
+        args.into_iter().map(|args| Self::text(pointer.clone(), command, args)).collect()
+    }
+
     pub fn text(pointer: Pointer, command: impl Into<String>, args: Value) -> Self {
         let mut op = Self::new(pointer, &[], command, args);
         op.op_version = Some(2);

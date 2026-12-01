@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
 
 use crate::actions::{EditContext, PARENT_TOUCH_INTERVAL_MS};
-use crate::crdt::{Boundary, ItemId, ItemRef};
+use crate::crdt::{ItemId, ItemRef};
 use crate::{ClientId, CrdtText, ModelError, Operation, Pointer, Record, RecordMap, Result, Transaction};
 
 impl RecordMap {
@@ -263,28 +263,30 @@ impl<'a> Staged<'a> {
         let client = self.client;
         // Undo marker/reinsertion allocation shares the same Lamport clock
         // as every loaded slice of this text instance.
-        let nested = self.changed.get(&(op.pointer.table.clone(), op.pointer.id.clone()))
+        // Without cloning: read the other slices of the same text instances by reference.
+        let floor = match self.changed.get(&(op.pointer.table.clone(), op.pointer.id.clone()))
             .or_else(|| self.base.record(&op.pointer))
             .and_then(|r| CrdtText::from_data(&r.value["crdt_data"]).ok())
-            .is_some_and(|text| text.is_nested());
-        if nested && op.command == "splitText" {
-            return Err(ModelError::Unavailable("nested text slices cannot yet be split or merged"));
-        }
-        let properties: Vec<Value> = if nested && client.is_some() {
-            self.base.iter().filter(|(table, _, _)| *table == "block")
-                .map(|(_, _, record)| record.value["crdt_data"]["title"].clone())
-                .chain(self.changed.values().map(|r| r.value["crdt_data"]["title"].clone())).collect()
-        } else { Vec::new() };
+        {
+            Some(mut probe) if probe.is_nested() && client.is_some() => {
+                for (table, _, record) in self.base.iter() {
+                    if table == "block" { probe.observe_property(&record.value["crdt_data"]["title"]); }
+                }
+                for record in self.changed.values() { probe.observe_property(&record.value["crdt_data"]["title"]); }
+                probe.counter_floor()
+            }
+            _ => 1,
+        };
         let record = self.edit(&op.pointer)?;
         let mut text = load_text(record, &op.args)?;
-        for property in &properties { text.observe_property(property); }
+        text.raise_counter_floor(floor);
         let inverse = match op.command.as_str() {
             "insertText" => {
                 text.apply_insert(&op.args)?;
                 if client.is_some() {
                     let id = serde_json::from_value(op.args["id"].clone())?;
                     let length = op.args["content"].as_str().ok_or_else(|| invalid(op))?.encode_utf16().count();
-                    vec![Operation::text(op.pointer.clone(), "deleteText", text.delete_args(vec![(id, length as u64)]))]
+                    vec![Operation::text(op.pointer.clone(), "deleteText", CrdtText::delete_args_like(&op.args, vec![(id, length as u64)]))]
                 } else { Vec::new() }
             }
             "deleteText" => {
@@ -331,33 +333,41 @@ impl<'a> Staged<'a> {
         let id = op.args["targetBlockId"].as_str().ok_or_else(|| invalid(op))?;
         if id == op.pointer.id { return Err(invalid(op)); }
         let target_pointer = Pointer::new("block", id, op.pointer.space_id.clone());
-        let mut source = load_text(self.edit(&op.pointer)?, &op.args)?;
-        let target_record = self.edit(&target_pointer)?;
-        let mut target = load_text(target_record, &json!({ "textInstanceId": op.args["targetTextInstanceId"] }))?;
+        let x = op.args["textInstanceId"].as_str().ok_or_else(|| invalid(op))?.to_owned();
         let start: ItemId = serde_json::from_value(op.args["textSliceStartItemId"].clone())?;
-        let end = if op.command == "moveTextSlice" {
-            serde_json::from_value::<ItemRef>(op.args["targetTextSliceEndItemId"].clone())?
+        let merge = op.command == "moveTextSlice";
+        let mut source = load_text(self.edit(&op.pointer)?, &json!({ "textInstanceId": x }))?;
+        let mut target = if merge {
+            load_text(self.edit(&target_pointer)?, &json!({ "textInstanceId": op.args["targetTextInstanceId"] }))?
         } else {
-            ItemRef::Boundary(Boundary::End)
+            load_text(self.edit(&target_pointer)?, &Value::Null)?
         };
-        let byte = target.slice_offset(&end)?;
-        let undo_source_end = source.slice_offset(&ItemRef::Item(start.clone()))?;
-        let moved_len = source.len() - undo_source_end;
-        let source_before = source.clone();
-        source.apply_move(&start, &mut target, &end)?;
-        if op.command == "moveTextSliceIntoBlock" && moved_len > 0 {
-            target_record.value["crdt_data"]["title"] = target.nested_move_property(&source_before, &start);
+        let before = source.len();
+        if merge {
+            let target_x = op.args["targetTextInstanceId"].as_str().ok_or_else(|| invalid(op))?;
+            let end: ItemRef = serde_json::from_value(op.args["targetTextSliceEndItemId"].clone())?;
+            source.apply_merge(&x, &start, &mut target, target_x, &end)?;
         } else {
-            store_text(target_record, &target);
+            source.apply_move_into(&x, &start, &mut target)?;
         }
+        let moved_len = before - source.len();
+        store_text(self.edit(&target_pointer)?, &target);
         store_text(self.edit(&op.pointer)?, &source);
 
         if let Some(client) = self.client && moved_len > 0 {
-            // Captured moves carry a suffix, so use another split/move for undo.
-            if byte + moved_len != target.len() { return Err(invalid(op)); }
-            let split = target.split_text(client, byte)?;
-            let split_id: ItemId = serde_json::from_value(split["id"].clone())?;
-            let args = target.move_text_slice(&split_id, &op.pointer.id, &mut source)?;
+            if merge {
+                // Undo of a merge moves the merged slice back (an existing slice
+                // boundary, so no split is needed).
+                let args = json!({
+                    "textInstanceId": x, "textSliceStartItemId": start,
+                    "sourceSearchLabel": op.args["sourceSearchLabel"], "targetBlockId": op.pointer.id,
+                });
+                return Ok(vec![Operation::text(target_pointer, "moveTextSliceIntoBlock", args)]);
+            }
+            // Undo of an Enter split merges the new block back.
+            let mut back = target.clone();
+            let mut into = source.clone();
+            let (split, args) = back.merge_into(client, &op.pointer.id, &mut into)?;
             return Ok(vec![Operation::text(target_pointer.clone(), "splitText", split),
                 Operation::text(target_pointer, "moveTextSlice", args)]);
         }
@@ -461,10 +471,9 @@ fn patch_object(value: &mut Value, args: &Value) -> Option<()> {
 
 fn load_text(record: &Record, args: &Value) -> Result<CrdtText> {
     let text = CrdtText::from_data(&record.value["crdt_data"])?;
-    text.require_editable()?;
-    if args["textInstanceId"].as_str().is_some_and(|id| id != text.text_instance_id)
-        || args["searchLabel"].as_str().is_some_and(|label| label != text.search_label)
-    {
+    // Search labels of slices are assigned by the server and may be stale locally;
+    // the text instance identifies the slice owner.
+    if args["textInstanceId"].as_str().is_some_and(|id| !text.has_instance(id)) {
         return Err(ModelError::Crdt("operation targets a different text instance"));
     }
     Ok(text)

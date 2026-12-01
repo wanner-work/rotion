@@ -175,11 +175,12 @@ fn backspace_merge() {
     let split = left.split_text(&ctx.client_id, 6).unwrap();
     let split_id = serde_json::from_value(split["id"].clone()).unwrap();
     let mut moved = CrdtText::with_identity("split", "");
-    left.move_text_slice_into_block(&split_id, "unused", &mut moved).unwrap();
+    let instance = left.text_instance_id.clone();
+    left.apply_move_into(&instance, &split_id, &mut moved).unwrap();
     let mut right = CrdtText::with_identity(ops[0]["args"]["textInstanceId"].as_str().unwrap(), "");
     let seed = ClientId::from("SeedClient00");
     right.insert_text(&seed, 0, "012345678901234world").unwrap();
-    right.delete_text(0..15).unwrap();
+    right.delete_text(0..15).unwrap().remove(0);
     add_block(&mut map, target, "text", "<LAB_PAGE>", &[], &left);
     add_block(&mut map, source, "text", "<LAB_PAGE>", &[], &right);
     let action = actions::backspace_at_start(&map, &ctx, source, Some(target)).unwrap();
@@ -262,8 +263,8 @@ fn duplicate_annotated_text() {
     let ctx = context();
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "second").unwrap();
-    text.add_annotation(&ctx.client_id, 0..6, &Mark::Bold).unwrap();
-    text.add_annotation(&ctx.client_id, 0..6, &Mark::Color("yellow_background".into())).unwrap();
+    text.add_annotation(&ctx.client_id, 0..6, &Mark::Bold).unwrap().remove(0);
+    text.add_annotation(&ctx.client_id, 0..6, &Mark::Color("yellow_background".into())).unwrap().remove(0);
     let mut map = RecordMap::new();
     root(&mut map, page, &[source]);
     add_block(&mut map, source, "numbered_list", page, &[], &text);
@@ -460,9 +461,9 @@ fn annotation_partial_selection_adds_j5() {
     let seed = context_at(1_000_000);
     let mut text = jtext();
     text.insert_text(&seed.client_id, 0, "format test").unwrap();
-    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
-    text.remove_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
-    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
+    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap().remove(0);
+    text.remove_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap().remove(0);
+    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap().remove(0);
     jblock(&mut map, &text);
 
     // "test" is entirely bold -> removeAnnotation.

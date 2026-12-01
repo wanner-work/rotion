@@ -154,9 +154,10 @@ fn enter_over_cross_block_selection_is_single_undo_step() {
             ..Mods::default()
         },
     );
-    assert_eq!(value(&rt.state, "block"), "a");
-    assert_eq!(value(&rt.state, &ids[1]), "f");
-    assert!(rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(m) if m.contains("nested text slices"))));
+    // One undo step restores both blocks.
+    assert_eq!(value(&rt.state, "block"), "abc");
+    assert_eq!(value(&rt.state, "next"), "def");
+    assert!(!rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(_))));
 }
 #[test]
 fn command_option_two_turns_block_into_heading() {
