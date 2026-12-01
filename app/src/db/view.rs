@@ -178,6 +178,8 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         })
         .collect();
 
+    // Columns keep their widths; a narrower window scrolls the table sideways.
+    let columns_width: f32 = columns.iter().map(|column| column.width).sum();
     let table_base = col()
         .key(format!("{kp}db-table"))
         .w_full()
@@ -186,6 +188,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .child(
             col()
                 .w_full()
+                .min_w(columns_width + 2.0 * side)
                 .px(side)
                 .pb(if inline { 8.0 } else { 64.0 })
                 .gap(0.0)
@@ -230,7 +233,11 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 }))
                 .children((row_count == 0 && !loading && !state.loading).then(|| empty_state(pal))),
         );
-    let table = if inline { table_base } else { table_base.scroll(rune::ScrollSpec { stick_bottom: false }) };
+    let table = if inline {
+        table_base.scroll_x()
+    } else {
+        table_base.scroll(rune::ScrollSpec { stick_bottom: false }).scroll_xy()
+    };
 
     col()
         .key(format!("{kp}db-root"))
