@@ -136,8 +136,14 @@ impl RecordMap {
                         .and_then(|v| v.value["format"]["collection_pointer"]["id"].as_str().map(str::to_owned))
                 })
             });
-            if let Some(collection) = collection_id.as_deref().and_then(|c| self.collection(c)) {
-                return collection.name();
+            if let Some(record) = collection_id.as_deref().and_then(|c| self.get("collection", c)) {
+                let name = Collection(record).name();
+                // A linked view (the collection lives elsewhere) is called "View of <name>" in Notion.
+                let owned_here = record.value["parent_id"].as_str() == Some(id);
+                if block.block_type() == "collection_view" && !owned_here && !name.is_empty() {
+                    return format!("View of {name}");
+                }
+                return name;
             }
         }
         own

@@ -119,12 +119,11 @@ fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &
     let content = block.value().get("content");
     let mut rows = vec![row_of(map, id, depth, key_prefix, false)];
     if sidebar.is_expanded(id) && let Some(content) = content {
-        let children: Vec<SidebarRow> = content
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().or_else(|| value["id"].as_str()))
-            .filter(|child| map.block(child).is_none_or(|b| b.alive() && is_sidebar_page(b.block_type())))
+        let _ = content;
+        let page_children = sidebar_children(map, id);
+        let children: Vec<SidebarRow> = page_children
+            .iter()
+            .map(String::as_str)
             .filter_map(|child| {
                 subtree(map, child, depth + 1, &format!("{key_prefix}page-{id}-"), sidebar)
                     .or_else(|| placeholder(map, child, depth + 1, key_prefix).map(|row| vec![row]))
@@ -134,6 +133,31 @@ fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &
         rows.extend(children);
     }
     Some(rows)
+}
+
+/// The pages and databases shown under `id` in the sidebar: like Notion, every page-like
+/// block anywhere in its content tree (inside toggles, columns, callouts …), in document
+/// order, without descending into those pages. Unloaded children are kept (placeholders).
+pub fn sidebar_children(map: &RecordMap, id: &str) -> Vec<String> {
+    fn walk(map: &RecordMap, id: &str, out: &mut Vec<String>, budget: &mut usize) {
+        let Some(block) = map.block(id) else { return };
+        for child in block.content_ids() {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            match map.block(child) {
+                None => out.push(child.to_owned()),
+                Some(b) if !b.alive() => {}
+                Some(b) if is_sidebar_page(b.block_type()) => out.push(child.to_owned()),
+                Some(_) => walk(map, child, out, budget),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut budget = 5000;
+    walk(map, id, &mut out, &mut budget);
+    out
 }
 
 /// Like Notion, the sidebar lists only pages and databases, never headings or other blocks.
