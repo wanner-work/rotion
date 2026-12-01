@@ -49,7 +49,8 @@ const SAFARI_USER_AGENT: &str =
 const POLL_INTERVAL: f64 = 0.5;
 
 /// Completion callback handed to open_login_window.
-pub type LoginDone = Box<dyn FnOnce(Result<Session, LoginError>)>;
+/// It may run on a worker thread (the cookies are verified against the API first).
+pub type LoginDone = Box<dyn FnOnce(Result<Session, LoginError>) + Send>;
 
 /// Everything the polling blocks need to reach. Main-thread only.
 struct LoginState {
@@ -210,44 +211,65 @@ unsafe fn poll_cookies(_mtm: MainThreadMarker, shared: &Shared) {
     unsafe { store.getAllCookies(&cookie_block) };
 }
 
-/// Runs inside the getAllCookies completion: checks for token_v2 +
-/// notion_user_id and completes the login when both exist.
+/// Runs inside the getAllCookies completion. The persistent cookie store can hold several
+/// `token_v2`/`notion_user_id` cookies (stale ones from earlier logins, host-only and
+/// domain cookies side by side), so every combination is a candidate: once the web view has
+/// left the login pages, the window closes and a worker keeps the first candidate the API
+/// accepts. Taking whichever cookie came last let a stale token through, which then failed
+/// with "session expired" right after a successful login.
 fn handle_cookies(shared: &Shared, cookies: &NSArray<NSHTTPCookie>) {
-    let mut session = Session::new("", "");
-    let mut saw_token = false;
-    let mut saw_user = false;
+    let mut tokens: Vec<(String, Option<i64>)> = Vec::new();
+    let mut users: Vec<String> = Vec::new();
+    let mut extras = Session::new("", "");
     for cookie in cookies.iter() {
-        let name = cookie.name().to_string();
         let domain = cookie.domain().to_string();
         if !domain.contains("notion.com") {
             continue;
         }
+        let name = cookie.name().to_string();
         let value = cookie.value().to_string();
+        if value.is_empty() {
+            continue;
+        }
         match name.as_str() {
             "token_v2" => {
-                saw_token = true;
-                session.token_v2 = value;
-                // Expiry of the cookie = expiry of the session.
-                if let Some(expires) = cookie.expiresDate() {
-                    let secs = expires.timeIntervalSince1970();
-                    session.expires_at = Some(secs as i64);
+                let expires = cookie.expiresDate().map(|d| d.timeIntervalSince1970() as i64);
+                if !tokens.iter().any(|(v, _)| v == &value) {
+                    tokens.push((value, expires));
                 }
             }
             "notion_user_id" => {
-                saw_user = true;
-                session.user_id = value;
+                if !users.contains(&value) {
+                    users.insert(0, value);
+                }
             }
-            "notion_users" => session.notion_users = Some(value),
-            "device_id" => session.device_id = Some(value),
-            "file_token" => session.file_token = Some(value),
+            "notion_users" => {
+                // URL-encoded JSON array of the signed-in user ids (account switcher).
+                for id in decode_user_list(&value) {
+                    if !users.contains(&id) {
+                        users.push(id);
+                    }
+                }
+                extras.notion_users = Some(value);
+            }
+            "device_id" => extras.device_id = Some(value),
+            "file_token" => extras.file_token = Some(value),
             _ => {}
         }
     }
-    if !(saw_token && saw_user) {
+    if tokens.is_empty() || users.is_empty() {
         return;
     }
     let mut state = shared.lock().unwrap();
     if state.done {
+        return;
+    }
+    // Still on the login pages: the user is signing in (cookies may be stale or partial).
+    let on_login_page = state.webview.as_ref().is_some_and(|webview| unsafe {
+        webview.URL().map(|url| url.absoluteString().map(|s| s.to_string()).unwrap_or_default())
+            .is_none_or(|url| url.contains("/login") || url.contains("/signup") || url.contains("/onboarding"))
+    });
+    if on_login_page {
         return;
     }
     state.done = true;
@@ -263,9 +285,42 @@ fn handle_cookies(shared: &Shared, cookies: &NSArray<NSHTTPCookie>) {
         // Triggers windowWillClose, which sees done=true and stays quiet.
         window.close();
     }
-    if let Some(on_done) = on_done {
-        on_done(Ok(session));
+    let Some(on_done) = on_done else { return };
+    let mut candidates = Vec::new();
+    for user in &users {
+        for (token, expires) in &tokens {
+            let mut session = extras.clone();
+            session.token_v2 = token.clone();
+            session.user_id = user.clone();
+            session.expires_at = *expires;
+            candidates.push(session);
+        }
     }
+    std::thread::Builder::new()
+        .name("notion-login-verify".into())
+        .spawn(move || on_done(verify(candidates)))
+        .expect("login verify thread");
+}
+
+/// The first candidate session the API accepts for its own user.
+fn verify(candidates: Vec<Session>) -> Result<Session, LoginError> {
+    let count = candidates.len();
+    let mut last = String::new();
+    for session in candidates {
+        let client = crate::Client::new(session.clone(), crate::FALLBACK_CLIENT_VERSION);
+        match client.load_user_content() {
+            Ok(value) if value["recordMap"]["notion_user"].get(&session.user_id).is_some() => return Ok(session),
+            Ok(_) => last = "the session belongs to another user".into(),
+            Err(err) => last = err.to_string(),
+        }
+    }
+    Err(LoginError::Failed(format!("Notion did not accept the login ({count} cookie combination(s) tried; last: {last})")))
+}
+
+/// User ids in the `notion_users` cookie (`%5B%22<id>%22%2C…%5D`).
+fn decode_user_list(value: &str) -> Vec<String> {
+    let decoded = value.replace("%22", "\"").replace("%2C", ",").replace("%5B", "[").replace("%5D", "]");
+    serde_json::from_str::<Vec<String>>(&decoded).unwrap_or_default()
 }
 
 /// windowWillClose: cancel when the user closes the window before logging
@@ -286,5 +341,16 @@ fn window_was_closed(shared: &Shared) {
     drop(state);
     if let Some(on_done) = on_done {
         on_done(Err(LoginError::Canceled));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decodes_the_account_switcher_cookie() {
+        // Shape as in the web client: `[%22<id>%22]`, and fully encoded.
+        assert_eq!(super::decode_user_list("[%22a-1%22]"), vec!["a-1".to_owned()]);
+        assert_eq!(super::decode_user_list("%5B%22a%22%2C%22b%22%5D"), vec!["a".to_owned(), "b".to_owned()]);
+        assert!(super::decode_user_list("garbage").is_empty());
     }
 }
