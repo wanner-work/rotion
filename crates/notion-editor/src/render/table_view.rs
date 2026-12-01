@@ -91,26 +91,30 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
                 notion_ui::icons::ic(&notion_ui::icons::PLUS,14.0,p.text_muted).group_opacity(0.0,1.0)))
             .on_press_tx(move |s: &mut S,tx| {crate::table::add_column(lens(s),&table_id,index,tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
         card=card.child(plus).child(plus_col);
+        // Row grips: the header row shares its line with the block gutter's + and grip, so
+        // only body rows get one; each lights while its own row is hovered, and all sit past
+        // the block gutter so the two handles never overlap.
+        let handle_x=M::PLUS_X-M::PLUS_SIZE-2.0;
         for (i,(row_id,_)) in table.rows.iter().enumerate() {
+            if has_header && i==0 {continue;}
             let y=if has_header && i>0 {32.0+36.0*(i-1) as f32} else {36.0*i as f32};
+            let row_group=format!("table-row-{id}-{row_id}");
             let tid=id.to_owned();let rid=row_id.clone();
-            let handle=row().key(format!("table-row-menu-{row_id}")).absolute(-22.0,y).size(20.0,30.0).center().radius(4.0).hover_fill(p.hover).raise()
-                .child(row().hover_group_shared(group.clone()).hover_group_pointer().child(notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL,14.0,p.text_muted).group_opacity(0.0,1.0)))
+            let handle=row().key(format!("table-row-menu-{row_id}")).absolute(handle_x,y).size(20.0,30.0).center().radius(4.0).hover_fill(p.hover).raise()
+                .child(row().hover_group_shared(row_group).hover_group_pointer().child(notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL,14.0,p.text_muted).group_opacity(0.0,1.0)))
                 .on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:Some(rid.clone()),col:None}));
             card=card.child(handle);
             if menu.as_ref().is_some_and(|m|m.table==id && m.row.as_deref()==Some(row_id) && m.col.is_none()) {
                 card=card.child(menu_panel(p,lens,&[("Insert above","above"),("Insert below","below"),("Delete row","delete-row"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(0.0,y+24.0));
             }
         }
+        // The header cells hold their own column-menu chevrons (see table_row); only the
+        // open menu panel is placed here, hanging below the header row.
         let mut x=0.0;
+        let panel_y=if has_header {36.0} else {8.0};
         for (col,w) in &table.columns {
-            let tid=id.to_owned();let cid=col.clone();
-            let button=row().key(format!("table-column-menu-{col}")).absolute(x,-20.0).size(24.0,20.0).center().radius(4.0).hover_fill(p.hover)
-                .child(row().hover_group_shared(group.clone()).hover_group_pointer().child(notion_ui::icons::ic(&notion_ui::icons::CHEVRON_DOWN,14.0,p.text_muted).group_opacity(0.0,1.0)))
-                .on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:None,col:Some(cid.clone())}));
-            card=card.child(button);
             if menu.as_ref().is_some_and(|m|m.table==id && m.col.as_deref()==Some(col)) {
-                card=card.child(menu_panel(p,lens,&[("Insert left","left"),("Insert right","right"),("Delete column","delete-col"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(x,20.0));
+                card=card.child(menu_panel(p,lens,&[("Insert left","left"),("Insert right","right"),("Delete column","delete-col"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(x,panel_y));
             }
             x+=*w;
         }
@@ -121,6 +125,7 @@ fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: f
     let (row_id, cells) = &table.rows[index];
     let _ = menu;
     let mut line = row().w_full().min_h(if header {32.0} else {36.0});
+    if !read_only { line=line.hover_group_shared(format!("table-row-{id}-{row_id}")).hover_group_pointer(); }
     for (j, cell) in cells.iter().enumerate() {
         let (col_id, width) = &table.columns[j];
         let selected = active.as_ref().filter(|a| a.table==id && a.row==*row_id && a.col==*col_id);
@@ -176,6 +181,20 @@ fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: f
                     if crate::table::open(lens(s),&id,&row,&col) {tx.focus(format!("table-input-{row}-{col}"),false); tx.instant();}
                 });
             }
+        }
+        if header && !read_only {
+            // Column-menu chevron inside the header cell, right-aligned and vertically
+            // centred: shown while this cell is hovered or open for editing, and clear of
+            // the resize strip pinned to the cell's right edge.
+            let head_group=format!("table-head-{id}-{row_id}-{col_id}");
+            item=item.hover_group_shared(head_group.clone()).hover_group_pointer();
+            let mut chevron=notion_ui::icons::ic(&notion_ui::icons::CHEVRON_DOWN,14.0,p.text_muted);
+            if selected.is_none() {chevron=chevron.group_opacity(0.0,1.0);}
+            let tid=id.to_owned(); let cid=col_id.clone();
+            let button=row().key(format!("table-column-menu-{col_id}")).pin(None,Some(0.0),Some(6.0),Some(0.0)).w(20.0).center().radius(4.0).hover_fill(p.hover)
+                .child(row().hover_group_shared(head_group).hover_group_pointer().child(chevron))
+                .on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:None,col:Some(cid.clone())}));
+            item=item.child(button);
         }
         if !read_only {
             let table_id=id.to_owned(); let col=col_id.clone();
