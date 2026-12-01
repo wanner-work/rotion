@@ -178,8 +178,8 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         })
         .collect();
 
-    // Columns keep their widths; a narrower window scrolls the table sideways.
-    let columns_width: f32 = columns.iter().map(|column| column.width).sum();
+    // Columns keep their widths. Inside the sideways scroller a full-width table is at least
+    // as wide as the view (max-content, min-width 100%) and scrolls when the columns need more.
     let table_base = col()
         .key(format!("{kp}db-table"))
         .w_full();
@@ -189,7 +189,6 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .child(
             col()
                 .w_full()
-                .min_w(columns_width + 2.0 * side)
                 .px(side)
                 .pb(if inline { 8.0 } else { 64.0 })
                 .gap(0.0)
