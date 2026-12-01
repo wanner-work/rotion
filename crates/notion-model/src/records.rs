@@ -130,7 +130,13 @@ impl RecordMap {
             return own;
         }
         if matches!(block.block_type(), "collection_view_page" | "collection_view") {
-            if let Some(collection) = block.collection_id().and_then(|c| self.collection(c)) {
+            let collection_id = block.collection_id().map(str::to_owned).or_else(|| {
+                block.view_ids().find_map(|view| {
+                    self.get("collection_view", view)
+                        .and_then(|v| v.value["format"]["collection_pointer"]["id"].as_str().map(str::to_owned))
+                })
+            });
+            if let Some(collection) = collection_id.as_deref().and_then(|c| self.collection(c)) {
                 return collection.name();
             }
         }

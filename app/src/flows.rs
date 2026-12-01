@@ -549,6 +549,32 @@ impl AppState {
 
     /// Queries every inline database on the page that has no state yet.
     pub fn ensure_inline_dbs(&mut self, page_id: &str) {
+        // Records a database view needs (its views and the collection with name + schema).
+        let mut missing: Vec<(String, Vec<SyncRecordRequest>)> = Vec::new();
+        for block_id in crate::sidebar_tree::inline_dbs(&self.records, page_id) {
+            let Some(space_id) = self.records.get("block", &block_id).and_then(|r| r.space_id()).map(str::to_owned) else { continue };
+            let mut wanted: Vec<(&str, String)> = crate::db::view_ids(&self.records, &block_id)
+                .into_iter()
+                .filter(|v| self.records.get("collection_view", v).is_none())
+                .map(|v| ("collection_view", v))
+                .collect();
+            if let Some(collection) = crate::db::collection_id(&self.records, &block_id) {
+                if self.records.get("collection", &collection).is_none() {
+                    wanted.push(("collection", collection));
+                }
+            }
+            let requests: Vec<_> = wanted
+                .into_iter()
+                .filter(|(table, id)| self.sidebar_requested.insert(format!("{space_id}:{table}:{id}")))
+                .map(|(table, id)| SyncRecordRequest::new(table, id, Some(space_id.clone()), -1))
+                .collect();
+            if !requests.is_empty() {
+                missing.push((space_id, requests));
+            }
+        }
+        for (space_id, requests) in missing {
+            self.sync.submit_sidebar_records(space_id, requests);
+        }
         for block_id in crate::sidebar_tree::inline_dbs(&self.records, page_id) {
             if self.db.contains_key(&block_id) {
                 continue;

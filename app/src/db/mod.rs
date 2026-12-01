@@ -82,14 +82,19 @@ impl Default for DbState {
 
 /// The collection id a database block points at.
 pub fn collection_id(records: &RecordMap, block_id: &str) -> Option<String> {
-    records
-        .get("block", block_id)
-        .and_then(|record| {
-            record.value["collection_id"]
-                .as_str()
-                .or_else(|| record.value["format"]["collection_pointer"]["id"].as_str())
-        })
+    let record = records.get("block", block_id)?;
+    record.value["collection_id"]
+        .as_str()
+        .or_else(|| record.value["format"]["collection_pointer"]["id"].as_str())
         .map(str::to_owned)
+        // Linked/inline views may keep the collection only on their view records.
+        .or_else(|| {
+            view_ids(records, block_id).iter().find_map(|view| {
+                records.get("collection_view", view).and_then(|v| {
+                    v.value["format"]["collection_pointer"]["id"].as_str().map(str::to_owned)
+                })
+            })
+        })
 }
 
 /// The view ids of a database block.

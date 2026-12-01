@@ -316,8 +316,6 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
 }
 
 fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
-    let abnormal =
-        s.wq.is_read_only() || s.wq.is_offline() || s.wq.needs_login() || s.wq.pending > 0;
     let mut footer = col().w_full().px(8.0).pb(8.0).gap(4.0);
     if s.wq.is_read_only() {
         footer = footer.child(
@@ -391,21 +389,6 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                             s.start_login();
                             tx.instant();
                         }),
-                ),
-        );
-    } else if !abnormal {
-        footer = footer.child(
-            row()
-                .key("sidebar-sync")
-                .h(28.0)
-                .px(9.0)
-                .gap(7.0)
-                .center_y()
-                .child(row().size(6.0, 6.0).radius(3.0).fill(pal.success))
-                .child(
-                    text("All changes synced")
-                        .font(T::CHROME_SMALL)
-                        .color(pal.text_faint),
                 ),
         );
     }

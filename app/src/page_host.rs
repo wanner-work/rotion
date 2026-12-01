@@ -86,12 +86,16 @@ fn db_title(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
 /// full-page database, with the database title above it, as in Notion.
 fn inline_db(s: &AppState, block_id: &str) -> Option<El> {
     let pal = INLINE_PAL.with(|cell| cell.get())?;
+    let hide_title = s
+        .records
+        .get("block", block_id)
+        .is_some_and(|r| r.value["format"]["hide_inline_collection_name"].as_bool() == Some(true));
     Some(
         col()
             .w_full()
             .gap(6.0)
-            .child(db_title(s, block_id, pal, 20.0))
-            .child(crate::db::view::db_view(s, block_id, pal)),
+            .children((!hide_title).then(|| db_title(s, block_id, pal, 20.0)))
+            .child(crate::db::view::db_view_inline(s, block_id, pal)),
     )
 }
 

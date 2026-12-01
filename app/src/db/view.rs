@@ -9,6 +9,18 @@ use rune::{Color, El, col, row, text};
 
 /// The whole database view for one collection_view block.
 pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
+    db_view_impl(s, block_id, pal, false)
+}
+
+/// The same database view embedded in a page: no page margins, no own scroll area.
+pub fn db_view_inline(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
+    db_view_impl(s, block_id, pal, true)
+}
+
+fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -> El {
+    let side = if inline { 0.0 } else { EditorMetrics::SIDE_PADDING };
+    // Several inline databases can share a page: keep their element keys unique.
+    let kp = if inline { format!("{block_id}:") } else { String::new() };
     let state = s.db.get(block_id).cloned().unwrap_or_default();
     let views = super::view_ids(&s.records, block_id);
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
@@ -47,7 +59,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
         let tabs_block = block_owned.clone();
         tabs = tabs.child(
             row()
-                .key(format!("db-view-{index}"))
+                .key(format!("{kp}db-view-{index}"))
                 .h(24.0)
                 .px(10.0)
                 .center_y()
@@ -81,7 +93,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
     let new_view_id = view_id.clone();
     let collection = super::collection_id(&s.records, block_id).unwrap_or_default();
     let new_button = row()
-        .key("db-new")
+        .key(format!("{kp}db-new"))
         .h(28.0)
         .px(10.0)
         .center_y()
@@ -136,7 +148,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 if sort.descending { &icons::ARROW_DOWN } else { &icons::ARROW_UP }
             });
             row()
-                .key(format!("db-col-{}", column.id))
+                .key(format!("{kp}db-col-{}", column.id))
                 .w(column.width)
                 .h(30.0)
                 .px(8.0)
@@ -166,21 +178,20 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
         })
         .collect();
 
-    let table = col()
-        .key("db-table")
+    let table_base = col()
+        .key(format!("{kp}db-table"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(
             col()
                 .w_full()
-                .px(EditorMetrics::SIDE_PADDING)
-                .pb(64.0)
+                .px(side)
+                .pb(if inline { 8.0 } else { 64.0 })
                 .gap(0.0)
                 .child(
                     row()
-                        .key("db-header")
+                        .key(format!("{kp}db-header"))
                         .w_full()
                         .h(32.0)
                         .py(1.0)
@@ -189,7 +200,7 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 )
                 .child(
                     col()
-                        .key("db-rows")
+                        .key(format!("{kp}db-rows"))
                         .w_full()
                         .grow(1.0)
                         .min_h(0.0)
@@ -219,17 +230,18 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
                 }))
                 .children((row_count == 0 && !loading && !state.loading).then(|| empty_state(pal))),
         );
+    let table = if inline { table_base } else { table_base.scroll(rune::ScrollSpec { stick_bottom: false }) };
 
     col()
-        .key("db-root")
+        .key(format!("{kp}db-root"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .child(
             col()
                 .w_full()
-                .px(EditorMetrics::SIDE_PADDING)
-                .pt(16.0)
+                .px(side)
+                .pt(if inline { 0.0 } else { 16.0 })
                 .pb(12.0)
                 .gap(10.0)
                 .child(
