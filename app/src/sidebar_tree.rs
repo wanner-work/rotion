@@ -74,12 +74,28 @@ pub fn section_rows(map: &RecordMap, kind: SectionKind, view: Option<&SpaceView<
         SectionKind::Teamspaces => return team_rows(map, view, sidebar),
     };
     top.into_iter()
+        .filter(|id| shown_at_top(map, kind, id))
         .filter_map(|id| {
             subtree(map, id, 0, "", sidebar)
                 .or_else(|| placeholder(map, id, 0, "").map(|row| vec![row]))
         })
         .flatten()
         .collect()
+}
+
+/// Notion hides top-level entries whose page no longer exists or is inaccessible (the
+/// server answers with an empty record), archived pages, and — under Private — pages
+/// that moved elsewhere (e.g. into a teamspace). Unloaded ids stay (placeholder + fetch).
+fn shown_at_top(map: &RecordMap, kind: SectionKind, id: &str) -> bool {
+    let Some(record) = map.get("block", id) else { return true };
+    let value = &record.value;
+    if value.get("type").is_none() {
+        return false;
+    }
+    if value["alive"].as_bool() == Some(false) {
+        return false;
+    }
+    !(matches!(kind, SectionKind::Private) && value["parent_table"].as_str().is_some_and(|t| t != "space"))
 }
 
 fn team_rows(map: &RecordMap, view: &SpaceView<'_>, sidebar: &Sidebar) -> Vec<SidebarRow> {
@@ -173,7 +189,7 @@ fn row_of(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, _team: bool
     SidebarRow {
         key: format!("{key_prefix}page-{id}"),
         page_id: id.to_owned(),
-        title: if title.is_empty() { "Untitled".to_owned() } else { title },
+        title: if title.is_empty() { "New page".to_owned() } else { title },
         icon: block.and_then(|b| b.icon()).map(str::to_owned),
         depth,
         is_team: false,

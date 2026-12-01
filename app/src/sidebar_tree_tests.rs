@@ -138,12 +138,12 @@ fn dead_children_are_hidden() {
 }
 
 #[test]
-fn pages_without_title_show_untitled() {
+fn pages_without_title_show_new_page_like_notion() {
     let records = map_json(json!({
         "block": { "p": { "value": { "value": { "id": "p", "type": "page", "alive": true, "version": 1, "properties": {}, "content": [] } } } }
     }));
     let rows = subtree(&records, "p", 0, "", &Sidebar::default()).unwrap();
-    assert_eq!(rows[0].title, "Untitled");
+    assert_eq!(rows[0].title, "New page");
 }
 
 #[test]
