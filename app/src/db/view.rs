@@ -182,9 +182,10 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
     let columns_width: f32 = columns.iter().map(|column| column.width).sum();
     let table_base = col()
         .key(format!("{kp}db-table"))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+        .w_full();
+    // A page-sized database fills the panel; an inline one is as tall as its rows.
+    let table_base = if inline { table_base } else { table_base.grow(1.0).min_h(0.0) };
+    let table_base = table_base
         .child(
             col()
                 .w_full()
@@ -201,7 +202,14 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         .border_sides([0.0, 0.0, 1.0, 0.0], pal.border)
                         .children(header),
                 )
-                .child(
+                .child(if inline {
+                    // Inside a page (and its sideways scroller) the rows render directly:
+                    // a windowed list needs the vertical viewport as its nearest scroller.
+                    col()
+                        .key(format!("{kp}db-rows"))
+                        .w_full()
+                        .children(sorted_rows_of(s, block_id).iter().map(|row_id| db_row(s, row_id, block_id, pal)))
+                } else {
                     col()
                         .key(format!("{kp}db-rows"))
                         .w_full()
@@ -222,8 +230,8 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                                 };
                                 db_row(s, &row_id, &build_block, pal)
                             },
-                        ),
-                )
+                        )
+                })
                 .children(loading.then(|| {
                     row().w_full().py(12.0).center().child(
                         text("Loading database…")
