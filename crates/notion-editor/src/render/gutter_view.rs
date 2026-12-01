@@ -276,6 +276,7 @@ fn block_menu<S: 'static>(
         }
         MenuSection::TurnInto => {
             for command in crate::menus::COMMANDS {
+                if command.kind == "table" { continue; }
                 let id = r.id.clone();
                 let kind = command.kind;
                 let (icon, _) = command.presentation();

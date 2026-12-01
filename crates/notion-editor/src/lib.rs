@@ -7,6 +7,7 @@ mod input;
 mod mention;
 mod menus;
 mod render;
+mod table;
 
 pub struct EditorEnv<'a> {
     pub ctx: &'a EditContext,
@@ -27,9 +28,19 @@ pub struct EditorMut<'a> {
 impl EditorMut<'_> {
     /// Forward a root-level paste event to this editor, when the host receives one.
     pub fn on_paste(self, content: &rune::ClipboardContent, tx: &mut rune::Tx) {
-        if !self.editor.focused || self.env.read_only {
+        if self.env.read_only {
             return;
         }
+        if self.editor.table_cell.is_some() {
+            let handled = table::paste(EditorMut {editor:self.editor, records:self.records, env:self.env.clone()}, content.text(), tx.clock());
+            if !handled {
+                if let Some(cell)=self.editor.table_cell.as_mut() {cell.edit.insert(content.text());}
+                table::commit(EditorMut {editor:self.editor, records:self.records, env:self.env.clone()}, tx.clock());
+            }
+            if let Some(cell)=&self.editor.table_cell {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);}
+            tx.instant(); return;
+        }
+        if !self.editor.focused { return; }
         input::paste(self, content, tx.clock());
         tx.instant();
     }
@@ -120,6 +131,9 @@ pub struct Editor {
     mention_seq: u64,
     mention_labels: rustc_hash::FxHashMap<String, String>,
     paste_plain: bool,
+    table_cell: Option<table::Cell>,
+    table_menu: Option<table::Menu>,
+    table_range: Option<table::RangeSel>,
     document: std::cell::RefCell<Option<render::DocumentCache>>,
     dirty_rows: std::cell::RefCell<rustc_hash::FxHashSet<String>>,
     dirty_structure: std::cell::Cell<bool>,
@@ -155,6 +169,9 @@ impl Editor {
             mention_seq: 0,
             mention_labels: rustc_hash::FxHashMap::default(),
             paste_plain: false,
+            table_cell: None,
+            table_menu: None,
+            table_range: None,
             document: std::cell::RefCell::new(None),
             dirty_rows: std::cell::RefCell::new(rustc_hash::FxHashSet::default()),
             dirty_structure: std::cell::Cell::new(true),

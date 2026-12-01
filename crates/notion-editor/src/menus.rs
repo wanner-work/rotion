@@ -31,11 +31,13 @@ impl Command {
             "callout" => (&i::LIGHTBULB, "Make writing stand out."),
             "divider" => (&i::MINUS, "Visually divide blocks."),
             "page" => (&i::FILE_TEXT, "Create a sub-page."),
+            "table" => (&i::TABLE, "Create a simple table."),
             _ => (&i::TYPE, ""),
         }
     }
 }
 pub(crate) const COMMANDS: &[Command] = &[
+    Command { title: "Table", kind: "table", aliases: "table grid simple" },
     Command {
         title: "Text",
         kind: "text",

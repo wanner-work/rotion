@@ -1,5 +1,8 @@
 //! Input, local action application and per-editor undo history.
 mod clipboard;
+mod bottom;
+mod table_slash;
+pub(crate) use bottom::click_below;
 mod filter;
 pub(crate) use clipboard::{copy_selection, paste};
 mod format;
@@ -7,7 +10,9 @@ pub(crate) use format::{LinkPrompt, annotate, commit_link, open_link};
 mod history;
 pub(crate) use history::apply;
 pub(crate) use history::toggle_todo;
-use history::{history, run};
+pub(crate) use history::history;
+pub(crate) use history::stop_typing;
+use history::run;
 mod selection;
 use crate::{EditorEffect, EditorMut};
 use notion_model::{Action, CaretHint, ClientId, Mark, Operation, Transaction, actions};
@@ -179,6 +184,7 @@ pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
     };
     let body = text(&state, &menu.block);
     state.editor.slash = None;
+    if command.kind == "table" { table_slash::create(state, &menu, &body, now); return; }
     if menu.start == 0 && menu.end == body.len() {
         let action = actions::slash_replace(
             state.records,

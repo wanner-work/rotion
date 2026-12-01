@@ -153,6 +153,8 @@ pub(super) fn editable_text<S: 'static>(
                 let block = id.clone();
                 let key = text_key.clone();
                 if phase == rune::Phase::Down {
+                    lens(s).editor.table_cell = None;
+                    lens(s).editor.table_range = None;
                     tx.focus(root.clone(), false);
                 }
                 tx.text_flow(key, move |s: &mut S, flow, tx| {

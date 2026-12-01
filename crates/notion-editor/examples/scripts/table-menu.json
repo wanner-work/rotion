@@ -1,0 +1,6 @@
+[
+ {"t":0.2,"type":"move","key":"table-cell-row-2-name"},
+ {"t":0.5,"type":"move","key":"table-row-menu-row-2"},
+ {"t":0.8,"type":"tap","key":"table-row-menu-row-2"},
+ {"t":1.1,"type":"mark","name":"menu"}
+]

@@ -493,3 +493,101 @@ fn prev_items_include_only_nonempty_marker_sides() {
     assert_eq!(item["annotationOpsAfter"], json!([{"type":"addAnnotation","textInstanceId":"source","searchLabel":"l",
         "id":["c",3],"start":{"id":["c",2],"anchor":"before"},"end":{"id":"end","anchor":"before"},"annotation":["b"]}]));
 }
+
+#[test]
+fn simple_table_captured_shapes_and_undo() {
+    let mut map = RecordMap::default();
+    root(&mut map, "page", &["slash"]);
+    add_block(&mut map, "slash", "text", "page", &[], &CrdtText::empty());
+    let ctx = context();
+    let create = actions::table_create(&map, &ctx, "slash").unwrap();
+    let sets: Vec<_> = create
+        .transaction
+        .operations
+        .iter()
+        .filter(|o| o.command == "set")
+        .collect();
+    assert_eq!(sets.len(), 4);
+    assert!(
+        sets.iter()
+            .all(|o| o.args.get("crdt_data").is_none()
+                && o.args.get("crdt_format_version").is_none())
+    );
+    assert!(sets.iter().all(|o| {
+        uuid::Uuid::parse_str(&o.pointer.id)
+            .unwrap()
+            .get_version_num()
+            == 4
+    }));
+    let id = sets[0].pointer.id.clone();
+    create.apply(&mut map).unwrap();
+    let table = map.block(&id).unwrap();
+    let rows: Vec<_> = table.content_ids().map(str::to_owned).collect();
+    let cols = table.format()["table_block_column_order"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!((rows.len(), cols.len()), (3, 3));
+    assert!(cols.iter().all(|c| c.as_str().unwrap().len() == 4));
+    let col = cols[0].as_str().unwrap();
+    let edit =
+        actions::table_set_cell(&map, &ctx, &rows[0], col, json!([["bold", [["b"]]]])).unwrap();
+    let op = &edit.transaction.operations[0];
+    assert_eq!(op.command, "updateBlockPropertyValue");
+    assert_eq!(op.path, vec!["properties", col]);
+    assert_eq!(
+        op.args,
+        json!({"primitiveOp":{"command":"set","args":[["bold",[["b"]]]]}})
+    );
+    edit.apply(&mut map).unwrap();
+    assert_eq!(
+        map.block(&rows[0]).unwrap().properties()[col],
+        json!([["bold", [["b"]]]])
+    );
+    map.apply_operations(&edit.inverse).unwrap();
+    assert_eq!(map.block(&rows[0]).unwrap().properties()[col], json!([]));
+    let add = actions::table_add_row(&map, &ctx, &id, Some(&rows[2])).unwrap();
+    assert_eq!(add.transaction.operations[0].args["type"], "table_row");
+    assert!(
+        add.transaction.operations[0]
+            .args
+            .get("parent_id")
+            .is_none()
+    );
+    assert_eq!(add.transaction.operations[1].command, "insertChildrenAfter");
+    add.apply(&mut map).unwrap();
+    assert_eq!(map.block(&id).unwrap().content_ids().count(), 4);
+    map.apply_operations(&add.inverse).unwrap();
+    assert_eq!(map.block(&id).unwrap().content_ids().count(), 3);
+    let add_col = actions::table_add_column(&map, &ctx, &id, 3).unwrap();
+    assert_eq!(add_col.transaction.operations[0].path, vec!["format"]);
+    add_col.apply(&mut map).unwrap();
+    assert_eq!(
+        map.block(&id).unwrap().format()["table_block_column_order"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    map.apply_operations(&add_col.inverse).unwrap();
+    assert_eq!(
+        map.block(&id).unwrap().format()["table_block_column_order"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+#[test]
+fn table_header_and_resize_use_format_keys() {
+    let mut map=RecordMap::default();
+    map.insert(Pointer::block("table",SPACE),Record::new(json!({"id":"table","type":"table","space_id":SPACE,"alive":true,"format":{"table_block_column_order":["aBCD"]}}),None));
+    let ctx=context();
+    let header=actions::table_header(&map,&ctx,"table",false,true).unwrap();
+    assert_eq!(header.transaction.operations[0].args,json!({"table_block_column_header":true}));
+    header.apply(&mut map).unwrap();
+    let resize=actions::table_resize_column(&map,&ctx,"table","aBCD",310.0).unwrap();
+    assert_eq!(resize.transaction.operations[0].args,json!({"table_block_column_format":{"aBCD":{"width":310.0}}}));
+    resize.apply(&mut map).unwrap();map.apply_operations(&resize.inverse).unwrap();
+    assert!(map.block("table").unwrap().format()["table_block_column_format"].is_null());
+}

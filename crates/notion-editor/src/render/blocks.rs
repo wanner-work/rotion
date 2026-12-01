@@ -11,6 +11,10 @@ pub(super) fn block_view<S: 'static>(
     scale: f32,
     document_key: &str,
     slash: &Option<crate::menus::Slash>,
+    table_cell: &Option<crate::table::Cell>,
+    table_menu: &Option<crate::table::Menu>,
+    table_range: &Option<crate::table::RangeSel>,
+    content_width: f32,
 ) -> El {
     let style = match r.kind.as_str() {
         "page_title" => T::TITLE,
@@ -171,24 +175,7 @@ pub(super) fn block_view<S: 'static>(
                     .child(content),
             )
         }
-        "table" => {
-            let mut table = col().w_full().border(1.0, p.border);
-            for cells in &r.cells {
-                let mut table_row = row().w_full();
-                for cell in cells {
-                    table_row = table_row.child(
-                        row()
-                            .grow(1.0)
-                            .min_h(32.0)
-                            .padding(6.0)
-                            .border(0.5, p.border)
-                            .child(text(cell.clone()).font(T::BODY).color(p.text).wrap()),
-                    );
-                }
-                table = table.child(table_row);
-            }
-            line.child(table)
-        }
+        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_cell, table_menu, table_range, (content_width - r.depth as f32 * M::LIST_INDENT).max(0.0))),
         "bookmark" | "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
@@ -224,16 +211,16 @@ pub(super) fn block_view<S: 'static>(
             }
             line.child(card)
         }
-        "page" => {
-            let id = r.id.clone();
-            let mut parts = r.segments.clone();
-            for part in &mut parts {
-                part.marks.push(Mark::Underline);
-            }
+        "page" | "link_to_page" => {
+            let id = r.page_target.clone().or_else(|| (r.kind == "page").then(||r.id.clone()));
             line.child(
                 row()
                     .w_full()
                     .items_center()
+                    .py(2.0)
+                    .radius(4.0)
+                    .hover_fill(p.hover)
+                    .cursor(rune::Cursor::Pointer)
                     .child(
                         match r
                             .icon
@@ -245,17 +232,28 @@ pub(super) fn block_view<S: 'static>(
                             }
                             None => row().w(M::MARKER_WIDTH).child(notion_ui::icons::ic(
                                 &notion_ui::icons::FILE_TEXT,
-                                16.0,
+                                20.0,
                                 p.text_muted,
                             )),
                         },
                     )
-                    .child(rich_text(&parts, "Untitled", T::BODY, p))
-                    .on_press(move |s: &mut S| {
-                        lens(s).editor.effects.push(EditorEffect::OpenPage {
-                            page_id: id.clone(),
-                            new_tab: false,
-                        })
+                    .child(
+                        row()
+                            .border_sides(
+                                [0.0, 0.0, 1.0, 0.0],
+                                p.text.alpha(if p.dark { 0.10 } else { 0.16 }),
+                            )
+                            .child(rich_text(
+                                &r.segments,
+                                "Untitled",
+                                rune::TextStyle::new(16.0, 500.0).lh(24.0),
+                                p,
+                            )),
+                    )
+                    .on_press_tx(move |s: &mut S, tx| {
+                        if let Some(id)=&id { lens(s).editor.effects.push(EditorEffect::OpenPage {
+                            page_id: id.clone(), new_tab: tx.mods().cmd,
+                        }); }
                     }),
             )
         }
@@ -341,6 +339,7 @@ pub(super) fn block_view<S: 'static>(
                     )
                     .on_press_tx(move |s: &mut S, tx| {
                         crate::input::accept_slash(lens(s), index, tx.clock());
+                        if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
                         tx.instant();
                     }),
             );

@@ -1,6 +1,7 @@
 //! Transaction builders. The input RecordMap is never modified.
 
 mod structure;
+mod table;
 mod text;
 mod transform;
 
@@ -13,6 +14,10 @@ use crate::{
 pub use structure::{
     Direction, PageDestination, backspace_at_start, create_page, delete_blocks, delete_forward,
     duplicate, enter, indent, move_blocks, outdent,
+};
+pub use table::{
+    table_add_column, table_add_row, table_create, table_delete_column, table_delete_row,
+    table_header, table_resize_column, table_set_cell,
 };
 pub use text::{
     annotate_selection, delete_range, insert_mention, remove_annotation, replace_text,
@@ -172,7 +177,9 @@ fn editable_text(map: &RecordMap, block: Block<'_>) -> Result<CrdtText> {
     let mut text = block.crdt()?;
     if text.is_nested() {
         for (table, _, record) in map.iter() {
-            if table == "block" { text.observe_property(&record.value["crdt_data"]["title"]); }
+            if table == "block" {
+                text.observe_property(&record.value["crdt_data"]["title"]);
+            }
         }
     }
     text.require_editable()?;
@@ -194,7 +201,6 @@ fn parent<'a>(map: &'a RecordMap, context: &EditContext, child: Block<'a>) -> Re
             .ok_or(ModelError::Unavailable("no parent"))?,
     )
 }
-
 
 fn create_block(
     context: &EditContext,

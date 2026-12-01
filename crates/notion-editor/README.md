@@ -39,9 +39,12 @@ The demo uses local sample CRDT records; it performs no network I/O.
 
 ## Known limitations
 
-This is not yet a complete Notion editor. Exact formatting-toggle removal and
-wire-safe annotation undo need a captured/validated remove-annotation operation
-in the model. Inline filter undo works around duplicate inverse CRDT item IDs by
+Simple-table cells use legacy rich-text property updates, not CRDT text. Row
+and column deletion, header toggles, and resizing use the conservative shapes
+described as inferred in `fixtures/notion-capture/SUMMARY5.md`; they have not
+been validated against a server. Table range selection uses Shift-click.
+
+This is not yet a complete Notion editor. Inline filter undo works around duplicate inverse CRDT item IDs by
 building a replacement with a fresh client ID; cross-block selection replacement
 copies the surviving tail with action builders instead of using the model's
 slice-move inverse, which can reject overlapping identities. These produce
@@ -54,7 +57,6 @@ expose these placements. They derive inverses from `RecordMap` and use captured
 `set`/`update`/`listRemove`/`listBefore`/`listAfter` shapes, but their action
 names and edge cases have not been validated against the server.
 
-Formatting existing selections only adds marks; it does not toggle them off.
 Resolved mentions are represented with non-breaking styled spans and a model-to-
 display offset map, rather than Rune's native pill primitive (which cannot yet
 be shaped through the same public layout API). Paste over block selections,

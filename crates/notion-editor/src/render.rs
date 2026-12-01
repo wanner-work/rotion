@@ -2,6 +2,7 @@
 mod blocks;
 mod gutter_view;
 mod mention_view;
+mod table_view;
 mod text_view;
 mod toolbar_view;
 use crate::input::Selection;
@@ -60,9 +61,10 @@ struct Row {
     segments: Vec<Segment>,
     source_lengths: Vec<usize>,
     url: Option<String>,
-    cells: Vec<Vec<String>>,
+    table: Option<table_view::Table>,
     block_color: String,
     language: String,
+    page_target: Option<String>,
 }
 pub(crate) struct DocumentCache {
     rows: Rc<Vec<Rc<Row>>>,
@@ -170,33 +172,17 @@ fn segments(block: Block<'_>, records: &RecordMap) -> (Vec<Segment>, Vec<usize>)
     (parts, source_lengths)
 }
 fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, open: bool) -> Row {
-    let (segments, source_lengths) = segments(block, records);
+    let target = if block.block_type() == "link_to_page" { [
+        block.value()["link_to_page"]["page_id"].as_str(), block.format()["link_to_page"]["page_id"].as_str(),
+        block.format()["link_to_page_id"].as_str(), block.properties()["page_id"][0][0].as_str(),
+    ].into_iter().flatten().next().map(str::to_owned) } else { None };
+    let display = target.as_deref().and_then(|id|records.block(id)).unwrap_or(block);
+    let (segments, source_lengths) = segments(display, records);
     let url = ["source", "link", "url"]
         .iter()
         .find_map(|name| block.properties()[name][0][0].as_str())
         .map(str::to_owned);
-    let cells = if block.block_type() == "table" {
-        block
-            .content_ids()
-            .filter_map(|id| records.block(id))
-            .filter(|row| row.alive())
-            .map(|row| {
-                row.properties()["cells"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|cell| {
-                        notion_model::parse_segments(cell)
-                            .iter()
-                            .map(|s| s.text.as_str())
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let table = table_view::data(block, records);
     Row {
         id: block.id.to_owned(),
         kind: block.block_type().to_owned(),
@@ -204,12 +190,12 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         number,
         open,
         checked: block.checked(),
-        icon: block.icon().map(str::to_owned),
+        icon: display.icon().map(str::to_owned),
         cover: block.cover().is_some(),
         segments,
         source_lengths,
         url,
-        cells,
+        table,
         block_color: block.format()["block_color"]
             .as_str()
             .unwrap_or("default")
@@ -218,6 +204,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .as_str()
             .unwrap_or("Plain text")
             .to_owned(),
+        page_target: target,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -255,7 +242,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             let open = toggles.contains(id);
             out.push(row_data(block, records, depth, number, open));
             // Nested pages and special container blocks are not part of this page's visible text.
-            if kind != "page"
+            if kind != "page" && kind != "link_to_page"
                 && kind != "table"
                 && kind != "column_list"
                 && kind != "transclusion_container"
@@ -566,8 +553,11 @@ pub(crate) fn view<S: 'static>(
     format!("{:?}{:?}", editor.block_menu, editor.block_drag).hash(&mut hash);
     format!("{:?}{}", editor.link_prompt, editor.toolbar_color).hash(&mut hash);
     format!("{:?}", editor.mention).hash(&mut hash);
+    format!("{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range).hash(&mut hash);
     editor.preedit.hash(&mut hash);
     editor.focused.hash(&mut hash);
+    editor.viewport[3].to_bits().hash(&mut hash);
+    editor.viewport[2].to_bits().hash(&mut hash);
     let version = hash.finish();
     let scale = cx.env().scale;
     let active_id = match &editor.selection {
@@ -636,6 +626,9 @@ pub(crate) fn view<S: 'static>(
     let link_prompt = editor.link_prompt.clone();
     let toolbar_color = editor.toolbar_color;
     let mention = editor.mention.clone();
+    let table_cell = editor.table_cell.clone();
+    let table_menu = editor.table_menu.clone();
+    let table_range = editor.table_range.clone();
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
@@ -648,18 +641,22 @@ pub(crate) fn view<S: 'static>(
     let build = rows.clone();
     let p = Pal::new(pal.dark);
     let read_only = env.read_only;
+    let bottom_height = (editor.viewport[3] * 0.3).max(120.0);
+    let content_width = if editor.viewport[2] > 0.0 { (editor.viewport[2] - M::SIDE_PADDING * 2.0).min(M::CONTENT_MAX_WIDTH).max(0.0) } else { M::CONTENT_MAX_WIDTH };
     col()
         .key(document_key)
         .focusable(true)
         .on_layout_tx(move |s: &mut S, rect, tx| {
-            lens(s).editor.viewport = rect;
+            let editor = lens(s).editor;
+            let height_changed = (editor.viewport[3] - rect[3]).abs() > 0.5 || (editor.viewport[2] - rect[2]).abs() > 0.5;
+            editor.viewport = rect;
             if let Some(y) = pending_scroll.take() {
                 tx.scroll_to_y(layout_key.clone(), y);
             }
             if pending_focus.take() {
                 tx.focus(layout_key.clone(), false);
             }
-            tx.live_only();
+            if height_changed { tx.instant(); } else { tx.live_only(); }
         })
         .on_scroll_offset(move |pos| {
             if pending_for_watch.get().is_none() {
@@ -688,6 +685,7 @@ pub(crate) fn view<S: 'static>(
                 return true;
             }
             let handled = crate::input::key(lens(s), event, tx.clock());
+            if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
             if lens(s).editor.link_prompt.is_some() {
                 tx.focus("editor-link-input", false);
             }
@@ -697,8 +695,7 @@ pub(crate) fn view<S: 'static>(
             handled
         })
         .on_paste_content(move |s: &mut S, content, tx| {
-            crate::input::paste(lens(s), content, tx.clock());
-            tx.instant();
+            lens(s).on_paste(content, tx);
         })
         .w_full()
         .h_full()
@@ -714,10 +711,18 @@ pub(crate) fn view<S: 'static>(
                 .px(M::SIDE_PADDING)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
-                    rows.len(),
+                    rows.len() + 1,
                     30.0,
-                    move |_: &S, i| keys[i].id.clone().into(),
+                    move |_: &S, i| keys.get(i).map(|r| r.id.clone()).unwrap_or_else(|| "editor-bottom-space".into()).into(),
                     move |_: &S, i| {
+                        if i == build.len() {
+                            let root = root_key.clone();
+                            return rune::el().key("editor-bottom-space").w_full().h(bottom_height).on_background_press_tx(move |s: &mut S, tx| {
+                                crate::input::click_below(lens(s), tx.clock());
+                                tx.focus(root.clone(), false);
+                                tx.instant();
+                            });
+                        }
                         let row_selection = selection_for_row(&selection, &build, i);
                         let layout = if active_id.as_ref() == Some(&build[i].id) {
                             active_layout.as_ref()
@@ -743,6 +748,8 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
                             format!("{:?}", row_mention),
+                            format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
+                            format!("{:?}{:?}", table_menu.as_ref().filter(|c| c.table == build[i].id), table_range.as_ref().filter(|c| c.table == build[i].id)),
                             read_only,
                             p.dark,
                             geometry,
@@ -762,6 +769,10 @@ pub(crate) fn view<S: 'static>(
                                     scale,
                                     &root_key,
                                     &slash,
+                                    &table_cell,
+                                    &table_menu,
+                                    &table_range,
+                                    content_width,
                                 );
                                 let content = toolbar_view::wrap(
                                     content,

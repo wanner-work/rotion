@@ -416,3 +416,156 @@ fn copying_selected_parent_includes_child_markdown_and_html() {
     assert_eq!(content.text(), "- parent\n  child");
     assert!(content.html().unwrap().contains("<p>child</p>"));
 }
+
+#[test]
+fn simple_table_renders_legacy_column_properties_in_order() {
+    let mut s = state();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "Title", &["table"]));
+    s.records.insert(Pointer::block("table", "space"), notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["aBcD","wXyZ"],"table_block_column_header":true}}), None));
+    s.records.insert(Pointer::block("r1", "space"), notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"aBcD":[["First",[["b"]]]],"wXyZ":[["Second"]]}}), None));
+    let mut rt = Runtime::new(s, view, (1000.0,800.0), Env::new(false,1.0)); rt.frame(0.0);
+    let els = rt.elements();
+    let a = els.iter().position(|e| e.text.as_deref() == Some("First")).unwrap();
+    let b = els.iter().position(|e| e.text.as_deref() == Some("Second")).unwrap();
+    assert!(a < b);
+}
+#[test]
+fn table_cell_typing_emits_legacy_set() {
+    let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"col1":[["A"]]}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-cell-r1-col1").unwrap(); rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    send(&mut rt,Key::Text("x".into()),Mods::default());
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["Ax"]]));
+    assert!(rt.state.editor.effects.iter().any(|e|matches!(e,EditorEffect::Commit {transactions,..} if transactions.iter().flat_map(|t|&t.operations).any(|o|o.command=="updateBlockPropertyValue" && o.path==["properties","col1"] && o.args["primitiveOp"]["args"]==serde_json::json!([["Ax"]])))));    rt.ime(rune::Ime::Commit("字".into())); rt.frame(0.05);
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["Ax字"]]));
+    send(&mut rt,Key::Command('z'),Mods {cmd:true,..Mods::default()});
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["A"]]));
+    send(&mut rt,Key::Command('z'),Mods {cmd:true,shift:true,..Mods::default()});
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["Ax字"]]));
+}
+#[test]
+fn table_tab_last_cell_creates_row() {
+    let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"col1":[["A"]]}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-cell-r1-col1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    send(&mut rt,Key::Tab,Mods::default());
+    assert_eq!(rt.state.records.block("table").unwrap().content_ids().count(),2);
+    assert_ne!(rt.state.editor.table_cell.as_ref().unwrap().row,"r1");
+    send(&mut rt,Key::Text("B".into()),Mods::default());
+    let row=&rt.state.editor.table_cell.as_ref().unwrap().row;
+    assert_eq!(rt.state.records.block(row).unwrap().properties()["col1"],serde_json::json!([["B"]]));
+}
+#[test]
+fn click_below_last_block_creates_empty_sibling() {
+    let mut rt=setup();rt.frame(0.05);
+    let (x,y)=rt.find("editor-bottom-space").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    let ids:Vec<_>=rt.state.records.block("page").unwrap().content_ids().collect();
+    assert_eq!(ids.len(),2);assert_eq!(rt.state.records.block(ids[1]).unwrap().block_type(),"text");
+    assert!(matches!(&rt.state.editor.selection,Some(input::Selection::Text{block,anchor:0,focus:0}) if block==ids[1]));
+}
+#[test]
+fn table_plus_adds_column() {
+    let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-add-column").unwrap(); rt.pointer_move(x,y);rt.frame(0.05);rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_order"].as_array().unwrap().len(),2);
+    send(&mut rt,Key::Command('z'),Mods{cmd:true,..Mods::default()});
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_order"].as_array().unwrap().len(),1);
+    send(&mut rt,Key::Command('z'),Mods{cmd:true,shift:true,..Mods::default()});
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_order"].as_array().unwrap().len(),2);
+}
+#[test]
+fn table_row_menu_is_clickable() {
+    let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-row-menu-r1").unwrap();rt.pointer_move(x,y);rt.frame(0.05);rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    assert!(rt.state.editor.table_menu.is_some());
+    let (x,y)=rt.find("table-action-below").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    assert_eq!(rt.state.records.block("table").unwrap().content_ids().count(),2);
+}
+#[test]
+fn table_tsv_paste_fills_rectangle() {
+    let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1","r2"],"format":{"table_block_column_order":["c1","c2"]}}),None));
+    for id in ["r1","r2"] {s.records.insert(Pointer::block(id,"space"),notion_model::Record::new(serde_json::json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));}
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-cell-r1-c1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    rt.paste("A\tB\nC\tD");rt.frame(0.05);
+    assert_eq!(rt.state.records.block("r2").unwrap().properties()["c2"],serde_json::json!([["D"]]));
+}
+#[test]
+fn slash_table_creates_grid_and_focuses_first_cell() {
+    let mut rt=setup();
+    rt.update(|s,_|{s.records.insert(Pointer::block("block","space"),editable("block","text","",&[]));s.editor.records_changed(&["block".into()]);s.editor.selection=Some(input::Selection::caret("block".into(),0));});rt.frame(0.0);
+    for c in "/table".chars(){send(&mut rt,Key::Text(c.to_string()),Mods::default());}
+    send(&mut rt,Key::Enter,Mods::default());
+    let cell=rt.state.editor.table_cell.as_ref().expect("table cell focused");
+    let table=rt.state.records.block(&cell.table).unwrap();assert_eq!(table.content_ids().count(),3);
+    assert_eq!(table.format()["table_block_column_order"].as_array().unwrap().len(),3);
+    let row=cell.row.clone();let col=cell.col.clone();
+    send(&mut rt,Key::Text("Q".into()),Mods::default());
+    assert_eq!(rt.state.records.block(&row).unwrap().properties()[&col],serde_json::json!([["Q"]]));
+}
+#[test]
+fn table_range_copies_tsv_and_html() {
+    let board=rune::clipboard::memory();let mut s=state();
+    s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1","r2"],"format":{"table_block_column_order":["c1","c2"]}}),None));
+    for (id,a,b) in [("r1","A","B"),("r2","C","D")] {s.records.insert(Pointer::block(id,"space"),notion_model::Record::new(serde_json::json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"c1":[[a]],"c2":[[b]]}}),None));}
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.use_clipboard(&board);rt.frame(0.0);
+    let (x,y)=rt.find("table-cell-r1-c1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    rt.update(|s,_|{crate::table::select_range(lens(s),"table","r2","c2");});rt.frame(0.05);
+    send(&mut rt,Key::Command('c'),Mods{cmd:true,..Mods::default()});
+    let data=board.content().unwrap();assert_eq!(data.text(),"A\tB\nC\tD");assert!(data.html().unwrap().contains("<td>D</td>"));
+}
+#[test]
+fn table_column_resize_emits_format_update() {
+    let mut s=state();s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1","col2"],"table_block_column_format":{"col1":{"width":240}}}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
+    let (x,y)=rt.find("table-resize-0-col1").unwrap();rt.pointer_move(x,y);rt.frame(0.02);rt.pointer_down(x,y);rt.frame(0.02);rt.pointer_move(x+30.0,y);rt.frame(0.02);rt.pointer_up(x+30.0,y);rt.frame(0.05);
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_format"]["col1"]["width"],serde_json::json!(270.0));
+}
+#[test]
+fn table_cell_bold_selection_emits_legacy_annotation() {
+    let mut s=state();s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"col1":[["Hello"]]}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);let (x,y)=rt.find("table-cell-r1-col1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    send(&mut rt,Key::Command('a'),Mods{cmd:true,..Mods::default()});send(&mut rt,Key::Command('b'),Mods{cmd:true,..Mods::default()});
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["Hello",[["b"]]]]));
+}
+#[test]
+fn table_typing_preserves_existing_color_annotation() {
+    let mut s=state();s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["col1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"col1":[["Hello",[["h","red"]]]]}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);let (x,y)=rt.find("table-cell-r1-col1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    send(&mut rt,Key::Text("!".into()),Mods::default());
+    assert_eq!(rt.state.records.block("r1").unwrap().properties()["col1"],serde_json::json!([["Hello",[["h","red"]]],["!"]]));
+}
+#[test]
+fn table_paste_grows_grid_and_undoes_atomically() {
+    let mut s=state();s.records.insert(Pointer::block("page","space"),editable("page","page","Title",&["table"]));
+    s.records.insert(Pointer::block("table","space"),notion_model::Record::new(serde_json::json!({"id":"table","type":"table","space_id":"space","alive":true,"content":["r1"],"format":{"table_block_column_order":["c1"]}}),None));
+    s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));
+    let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);let (x,y)=rt.find("table-cell-r1-c1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
+    rt.paste("A\tB\nC\tD");rt.frame(0.05);
+    let table=rt.state.records.block("table").unwrap();assert_eq!(table.content_ids().count(),2);assert_eq!(table.format()["table_block_column_order"].as_array().unwrap().len(),2);
+    send(&mut rt,Key::Command('z'),Mods{cmd:true,..Mods::default()});
+    let table=rt.state.records.block("table").unwrap();assert_eq!(table.content_ids().count(),1);assert_eq!(table.format()["table_block_column_order"].as_array().unwrap().len(),1);
+}

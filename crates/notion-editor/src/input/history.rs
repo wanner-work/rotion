@@ -1,5 +1,8 @@
 //! Transaction commits and per-page undo/redo.
 use super::*;
+pub(crate) fn stop_typing(editor: &mut crate::Editor) {
+    if let Some(last) = editor.undo.last_mut() { last.typing = false; }
+}
 
 pub(crate) fn apply(state: &mut EditorMut<'_>, action: Action, structural: bool, now: f64) -> bool {
     let before = state.editor.selection.clone();
@@ -80,7 +83,7 @@ pub(crate) fn toggle_todo(mut state: EditorMut<'_>, id: &str, now: f64) {
     let action = actions::toggle_todo(state.records, &state.env.ctx, id);
     run(&mut state, action, true, now);
 }
-pub(super) fn history(state: &mut EditorMut<'_>, redo: bool, now: f64) {
+pub(crate) fn history(state: &mut EditorMut<'_>, redo: bool, now: f64) {
     let stack = if redo {
         &mut state.editor.redo
     } else {

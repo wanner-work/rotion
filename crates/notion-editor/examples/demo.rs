@@ -85,6 +85,36 @@ fn large_scene(s: &mut State) {
     s.records = records;
     s.editor = Editor::new("page");
 }
+fn table_scene(s: &mut State) {
+    let mut records = RecordMap::new();
+    records.insert(Pointer::block("page", "space"), editable(json!({"id":"page","type":"page","space_id":"space","alive":true,"properties":{"title":[["Project planning"]]},"content":["intro","table"]})));
+    records.insert(Pointer::block("intro", "space"), editable(json!({"id":"intro","type":"text","space_id":"space","parent_id":"page","alive":true,"properties":{"title":[["Simple table preview"]]}})));
+    records.insert(Pointer::block("table", "space"), Record::new(json!({"id":"table","type":"table","space_id":"space","parent_id":"page","alive":true,"content":["row-1","row-2","row-3"],"format":{"table_block_column_order":["name","stat","ownr"],"table_block_column_format":{"name":{"width":230},"stat":{"width":200},"ownr":{"width":220}},"table_block_column_header":true}}), None));
+    for (id, name, status, owner) in [
+        ("row-1", "Project", "Status", "Owner"),
+        ("row-2", "Website refresh", "In progress", "Alex"),
+        ("row-3", "Launch plan", "Ready", "Sam"),
+    ] {
+        records.insert(Pointer::block(id, "space"), Record::new(json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"name":[[name]],"stat":[[status]],"ownr":[[owner]]}}), None));
+    }
+    s.records = records;
+    s.editor = Editor::new("page");
+}
+fn page_links_scene(s: &mut State) {
+    let mut records = RecordMap::new();
+    records.insert(Pointer::block("page", "space"), editable(json!({"id":"page","type":"page","space_id":"space","alive":true,"properties":{"title":[["Linked pages"]]},"content":["child-page","link-block"]})));
+    records.insert(Pointer::block("child-page", "space"), editable(json!({"id":"child-page","type":"page","space_id":"space","parent_id":"page","parent_table":"block","alive":true,"properties":{"title":[["Project Roadmap"]]}})));
+    records.insert(Pointer::block("link-block", "space"), editable(json!({"id":"link-block","type":"link_to_page","space_id":"space","parent_id":"page","parent_table":"block","alive":true,"link_to_page":{"page_id":"target-page"}})));
+    records.insert(Pointer::block("target-page", "space"), editable(json!({"id":"target-page","type":"page","space_id":"space","alive":true,"properties":{"title":[["Team Handbook"]]}})));
+    s.records = records; s.editor = Editor::new("page");
+}
+fn table_no_header_scene(s: &mut State) {
+    table_scene(s);
+    if let Some(mut record) = s.records.record(&Pointer::block("table", "space")).cloned() {
+        record.value["format"]["table_block_column_header"] = json!(false);
+        s.records.insert(Pointer::block("table", "space"), record);
+    }
+}
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = Pal::from_cx(cx);
     let env = EditorEnv {
@@ -121,7 +151,7 @@ fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
 fn main() {
     let spec = AppSpec {
         poll: Some(poll),
-        scenes: &[("large", large_scene)],
+        scenes: &[("large", large_scene), ("table", table_scene), ("table-no-header", table_no_header_scene), ("page-links", page_links_scene)],
         ..AppSpec::new("Notion Rune", (1000.0, 800.0), init, view)
     };
     rune::App::new(spec)

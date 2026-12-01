@@ -1,0 +1,7 @@
+[
+ {"t":0.2,"type":"move","key":"table-cell-row-2-name"},
+ {"t":0.5,"type":"mark","name":"hover"},
+ {"t":0.7,"type":"tap","key":"table-cell-row-2-name"},
+ {"t":0.9,"type":"type","text":"!"},
+ {"t":1.2,"type":"mark","name":"edit"}
+]
