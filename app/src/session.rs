@@ -594,12 +594,80 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     )
 }
 
-/// A tiny splash for the launch phase.
+/// The launch phase shows the app's empty shell (titlebar, sidebar, page panel) with
+/// placeholder bars, so the window has its final layout from the first frame.
 pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
+    use crate::loading::skeleton;
     let p = notion_ui::Pal::from_cx(cx);
-    col().w_full().h_full().center().fill(p.sidebar_bg).child(
-        text("Notion (Rune)")
-            .font(notion_ui::TextStyles::CHROME_LARGE)
-            .color(p.text_faint),
-    )
+    let gutter = notion_ui::style::SHELL_GUTTER;
+    let bar = p.hover;
+    let mut sidebar = col()
+        .w(crate::sidebar::SIDEBAR_W)
+        .h_full()
+        .px(8.0)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .h(30.0)
+                .radius(7.0)
+                .fill(p.bg)
+                .border(1.0, p.border),
+        )
+        .child(row().h(6.0))
+        .child(skeleton(70.0, 10.0, bar, "launch-section"));
+    for (index, width) in [150.0, 120.0, 170.0, 100.0, 140.0].into_iter().enumerate() {
+        sidebar = sidebar.child(
+            row()
+                .h(18.0)
+                .gap(8.0)
+                .center_y()
+                .child(skeleton(16.0, 16.0, bar, format!("launch-icon-{index}")))
+                .child(skeleton(width, 10.0, bar, format!("launch-row-{index}"))),
+        );
+    }
+    let panel = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(p.bg)
+        .radius(notion_ui::style::PANEL_RADIUS)
+        .border(1.0, p.border)
+        .child(row().w_full().h(48.0).px(14.0).center_y().child(skeleton(180.0, 12.0, bar, "launch-crumbs")))
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .pt(80.0)
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(600.0)
+                        .gap(14.0)
+                        .child(skeleton(260.0, 28.0, bar, "launch-title"))
+                        .child(row().h(12.0))
+                        .child(skeleton(520.0, 12.0, bar, "launch-line-1"))
+                        .child(skeleton(470.0, 12.0, bar, "launch-line-2"))
+                        .child(skeleton(500.0, 12.0, bar, "launch-line-3"))
+                        .child(skeleton(350.0, 12.0, bar, "launch-line-4")),
+                ),
+        );
+    col()
+        .key("launching")
+        .w_full()
+        .h_full()
+        .fill(p.sidebar_bg)
+        .child(row().w_full().h(crate::titlebar::TITLEBAR_H).window_drag())
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(gutter)
+                .pt(gutter)
+                .pb(gutter)
+                .gap(gutter)
+                .child(sidebar)
+                .child(panel),
+        )
 }

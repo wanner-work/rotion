@@ -16,6 +16,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("sync-info", sync_info),
         ("slash", slash),
         ("no-tabs", no_tabs),
+        ("launching", launching),
         ("loading", loading),
         ("refreshing", refreshing),
         ("quick-find", quick_find),
@@ -107,6 +108,10 @@ fn workspaces(s: &mut AppState) {
         SpaceInfo { id: "space-4".into(), name: "Built-in icon".into(), icon: Some("/icons/music_gray.svg".into()), space_view_id: None },
     ]);
     s.workspace_menu = true;
+}
+
+fn launching(s: &mut AppState) {
+    s.phase = crate::state::Phase::Launching;
 }
 
 fn no_tabs(s: &mut AppState) {
