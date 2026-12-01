@@ -721,3 +721,12 @@ fn typing_immediately_after_midpoint_split_uses_source_slice() {
     assert_eq!(args["searchLabel"], "");
     assert_eq!(args["prevItems"][0]["type"], "split");
 }
+
+#[test]
+fn caret_is_shorter_than_the_line_and_keeps_an_ime_anchor() {
+    let mut rt = setup();
+    send(&mut rt, Key::End, Mods::default());
+    let caret = rt.presented("caret-block").expect("caret");
+    assert_eq!(caret.0[3], 18.0);
+    assert!(rt.find("ime-anchor-block").is_some());
+}

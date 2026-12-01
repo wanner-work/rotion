@@ -79,6 +79,12 @@ pub(crate) fn pick_drag<S: 'static>(
     });
 }
 
+thread_local! {
+    /// The caret's place in its block and which block it is in (one caret per window).
+    static CARET: (rune::Live<[f32; 2]>, std::cell::RefCell<Option<String>>) =
+        (rune::Live::new([0.0, 0.0]), std::cell::RefCell::new(None));
+}
+
 pub(super) fn editable_text<S: 'static>(
     r: &Row,
     placeholder: &str,
@@ -237,12 +243,36 @@ pub(super) fn editable_text<S: 'static>(
             rune::text::parley::Affinity::Downstream,
             scale,
         );
+        // Smooth caret (like VS Code's "smooth caret animation"): the caret glides to its
+        // new place on a short eased tween through a live offset, independent of the
+        // commit's own (instant) motion. Moving to another block lands at once.
+        // Its height is about three quarters of the line, centred like Notion's.
+        let line = ((rect.y1 - rect.y0) as f32 / scale).max(1.0);
+        let height = (line * 0.76).round().max(1.0);
+        let target = [rect.x0 as f32 / scale, rect.y0 as f32 / scale + (line - height) / 2.0];
+        let binding = CARET.with(|(live, block)| {
+            let mut block = block.borrow_mut();
+            if block.as_deref() == Some(r.id.as_str()) {
+                live.set(target);
+            } else {
+                live.snap(target);
+                *block = Some(r.id.clone());
+            }
+            live.smooth_with(rune::Curve::tween(0.09, rune::Easing::EASE_OUT))
+        });
         wrapper = wrapper.child(
             el().key(format!("caret-{}", r.id))
-                .absolute(rect.x0 as f32 / scale, rect.y0 as f32 / scale)
-                .size(1.5, ((rect.y1 - rect.y0) as f32 / scale).max(1.0))
+                .absolute(0.0, 0.0)
+                .live_offset(binding)
+                .size(1.5, height)
                 .fill(p.caret)
-                .looping(rune::LoopSpec::opacity(1.06, 0.0, 0.0, 1.0))
+                .looping(rune::LoopSpec::opacity(1.06, 0.0, 0.0, 1.0)),
+        );
+        // The IME anchor stays at the caret's true place (composition window, accents).
+        wrapper = wrapper.child(
+            el().key(format!("ime-anchor-{}", r.id))
+                .absolute(target[0], target[1])
+                .size(1.0, height)
                 .ime_cursor(),
         );
     }
