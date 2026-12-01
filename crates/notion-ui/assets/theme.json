@@ -46,8 +46,8 @@
     "red_background": "#f9e5e5"
   },
   "dark": {
-    "bg": "#1a1a1a",
-    "sidebar_bg": "#111111",
+    "bg": "#161616",
+    "sidebar_bg": "#080808",
     "surface": "#242424",
     "hover": "#ffffff0f",
     "active": "#ffffff1a",
