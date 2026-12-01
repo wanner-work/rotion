@@ -48,7 +48,10 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .children(s.sidebar_hidden.then_some(search))
         .child(toggle);
 
-    let count = s.tabs.tabs.len();
+    // With every tab closed, the remaining blank tab is not shown; the strip only
+    // keeps its "+" button.
+    let all_closed = s.tabs.tabs.len() == 1 && s.tabs.tabs[0].current().is_none();
+    let count = if all_closed { 0 } else { s.tabs.tabs.len() };
     let available = cx
         .layout_size("tab-strip")
         .map(|[w, _]| (w - NEW_TAB_GAP - NEW_TAB_W).max(0.0))

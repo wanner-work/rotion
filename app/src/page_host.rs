@@ -113,17 +113,23 @@ fn empty(pal: &'static Pal) -> El {
     col().w_full().h_full().fill(pal.bg)
 }
 
+/// Nothing open: a large arrow toward the sidebar and what to do next.
 fn empty_tab(pal: &'static Pal) -> El {
-    col().w_full().h_full().fill(pal.bg).center().child(
-        col().gap(10.0).center().child(
-            text("New tab")
-                .font(TextStyles::CHROME_LARGE)
-                .color(pal.text_muted),
-        ).child(
-            text("Press Cmd-P to find a page")
-                .font(TextStyles::CHROME)
-                .color(pal.text_faint),
-        ),
+    col().key("empty-tab").w_full().h_full().center().child(
+        col()
+            .gap(14.0)
+            .center()
+            .child(notion_ui::icons::ic(&notion_ui::icons::ARROW_LEFT, 56.0, pal.text_faint))
+            .child(
+                text("Open a page from the sidebar or create a new one")
+                    .font(TextStyles::CHROME_LARGE)
+                    .color(pal.text_muted),
+            )
+            .child(
+                text("Press ⌘K to search")
+                    .font(TextStyles::CHROME)
+                    .color(pal.text_faint),
+            ),
     )
 }
 

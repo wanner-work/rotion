@@ -107,7 +107,11 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
         .center_y()
         .window_drag()
         .child(breadcrumbs(s, pal).grow(1.0).shrink().min_w(0.0));
-    header = header.child(sync_button(s, pal));
+    // A blank tab (e.g. after closing every tab) shows no sync state or title.
+    let blank = s.tabs.active_tab().and_then(|tab| tab.current()).is_none();
+    if !blank {
+        header = header.child(sync_button(s, pal));
+    }
     if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
         let page_id = entry.location.page_id().to_owned();
         header = header.child(
@@ -130,9 +134,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
 
 fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current().cloned()) else {
-        return row().key("breadcrumbs").h(28.0).center_y().child(
-            text("New tab").font(T::CHROME_MEDIUM).color(pal.text_muted),
-        );
+        return row().key("breadcrumbs").h(28.0).center_y();
     };
     let location = entry.location.clone();
     let id = location.page_id().to_owned();
