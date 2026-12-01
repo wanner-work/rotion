@@ -182,6 +182,32 @@ pub fn needs_fetch(map: &RecordMap, id: &str) -> bool {
     map.block(id).is_none_or(|b| b.value().get("content").is_none())
 }
 
+/// True when any block the page renders (its content tree, not nested child
+/// pages) is missing from the record map, e.g. table rows that a cached page
+/// chunk never contained. Bounded walk.
+pub fn page_tree_incomplete(map: &RecordMap, page_id: &str) -> bool {
+    let mut stack: Vec<String> = vec![page_id.to_owned()];
+    let mut seen = 0usize;
+    while let Some(id) = stack.pop() {
+        seen += 1;
+        if seen > 5000 {
+            return false;
+        }
+        let Some(record) = map.get("block", &id) else {
+            return true;
+        };
+        let value = &record.value;
+        let kind = value["type"].as_str().unwrap_or_default();
+        if id != page_id && matches!(kind, "page" | "collection_view_page" | "collection_view") {
+            continue;
+        }
+        if let Some(children) = value["content"].as_array() {
+            stack.extend(children.iter().filter_map(|c| c.as_str().map(str::to_owned)));
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 #[path = "sidebar_tree_tests.rs"]
 mod tests;

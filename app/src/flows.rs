@@ -555,7 +555,9 @@ impl AppState {
         };
         match &entry.location {
             Location::Page(page_id) => {
-                if crate::sidebar_tree::needs_fetch(&self.records, page_id) {
+                if crate::sidebar_tree::needs_fetch(&self.records, page_id)
+                    || crate::sidebar_tree::page_tree_incomplete(&self.records, page_id)
+                {
                     self.sync.submit_load_page(page_id);
                 }
             }
