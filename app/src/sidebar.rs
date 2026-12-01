@@ -49,8 +49,6 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
             col()
                 .w_full()
                 .px(8.0)
-                .gap(8.0)
-                .child(workspace_switcher(s, pal))
                 .child(quick_find_row(pal)),
         )
         .child(
@@ -67,7 +65,9 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 })
                 .child(list),
         )
-        .child(sidebar_footer(s, pal));
+        .child(sidebar_footer(s, pal))
+        // Workspace switcher at the bottom of the sidebar; search is the first row.
+        .child(col().w_full().px(8.0).pb(8.0).child(workspace_switcher(s, pal)));
 
     col()
         .key("sidebar")

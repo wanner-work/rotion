@@ -47,7 +47,7 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     if s.workspace_menu {
         root = root.child(
             sidebar::workspace_menu(s, pal)
-                .anchored("workspace-switcher", rune::Side::Bottom, rune::Align::Start, 6.0)
+                .anchored("workspace-switcher", rune::Side::Top, rune::Align::Start, 6.0)
                 .modal_tx(true, |s: &mut AppState, tx| {
                     s.workspace_menu = false;
                     tx.instant();
