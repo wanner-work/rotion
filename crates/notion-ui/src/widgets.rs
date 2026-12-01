@@ -192,7 +192,18 @@ pub fn sidebar_row<S: 'static>(
         })
         .hover_fill(if item.selected { p.active } else { p.hover })
         .hover_motion(HOVER_FADE, HOVER_FADE)
-        .child(item.chevron.unwrap_or_else(|| row().w(18.0)))
+        // Notion style: no separate chevron column. The disclosure arrow replaces the
+        // page icon while the row is hovered (only when the row has children), so icons
+        // line up with the section labels.
+        .child({
+            let slot = row().size(22.0, 24.0).center();
+            match item.chevron {
+                Some(chevron) => slot
+                    .child(row().size(22.0, 24.0).center().group_opacity(1.0, 0.0).child(item.icon))
+                    .child(row().absolute(0.0, 0.0).size(22.0, 24.0).center().group_opacity(0.0, 1.0).child(chevron)),
+                None => slot.child(item.icon),
+            }
+        })
         .child(
             row()
                 .grow(1.0)
@@ -206,7 +217,6 @@ pub fn sidebar_row<S: 'static>(
                 .press_on_return()
                 .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
                 .on_press_tx(open)
-                .child(item.icon)
                 .child(
                     if item.title_loading {
                         rune::el().key("title-skeleton").size(90.0, 9.0).radius(4.0).fill(p.active)

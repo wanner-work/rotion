@@ -194,7 +194,7 @@ fn row_of(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, _team: bool
         depth,
         is_team: false,
         children_known: content.is_some(),
-        has_children: has_content(content),
+        has_children: has_content(content) && !sidebar_children(map, id).is_empty(),
     }
 }
 
