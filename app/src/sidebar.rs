@@ -12,8 +12,14 @@ const SECTION_H: f32 = 24.0;
 pub const SIDEBAR_W: f32 = 240.0;
 
 pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
-    let view = s.active_space_view_id().and_then(|id| s.records.space_view(id));
-    let sections = [SectionKind::Favorites, SectionKind::Teamspaces, SectionKind::Private];
+    let view = s
+        .active_space_view_id()
+        .and_then(|id| s.records.space_view(id));
+    let sections = [
+        SectionKind::Favorites,
+        SectionKind::Teamspaces,
+        SectionKind::Private,
+    ];
     let mut list = col().w_full().gap(8.0);
     for kind in sections {
         let rows = sidebar_tree::section_rows(&s.records, kind, view.as_ref(), &s.sidebar);
@@ -22,7 +28,10 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         }
         let mut section = col().w_full().child(section_header(pal, kind));
         for (index, item) in rows.iter().enumerate() {
-            let selected = s.tabs.active_tab().and_then(|tab| tab.current())
+            let selected = s
+                .tabs
+                .active_tab()
+                .and_then(|tab| tab.current())
                 .is_some_and(|entry| entry.location.page_id() == item.page_id);
             let mut item = item.clone();
             item.key = format!("sb-{}-{index}-{}", kind.label(), item.key);
@@ -36,7 +45,13 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .h_full()
         .opacity(if s.sidebar_hidden { 0.0 } else { 1.0 })
         .opacity_motion(HOVER_FADE)
-        .child(col().w_full().px(8.0).child(workspace_switcher(s, pal)).child(quick_find_row(pal)))
+        .child(
+            col()
+                .w_full()
+                .px(8.0)
+                .child(workspace_switcher(s, pal))
+                .child(quick_find_row(pal)),
+        )
         .child(
             col()
                 .key("sidebar-scroll")
@@ -46,7 +61,9 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 .pt(7.0)
                 .pb(6.0)
                 .px(8.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(list),
         )
         .child(sidebar_footer(s, pal));
@@ -61,8 +78,13 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
 }
 
 fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
-    let space = s.spaces.iter().find(|space| Some(&space.id) == s.active_space.as_ref());
-    let name = space.map(|space| space.name.clone()).unwrap_or_else(|| "Notion".to_owned());
+    let space = s
+        .spaces
+        .iter()
+        .find(|space| Some(&space.id) == s.active_space.as_ref());
+    let name = space
+        .map(|space| space.name.clone())
+        .unwrap_or_else(|| "Notion".to_owned());
     let icon = space.and_then(|space| space.icon.clone());
     row()
         .key("workspace-switcher")
@@ -71,7 +93,11 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
         .px(7.0)
         .gap(8.0)
         .center_y()
-        .fill(if s.workspace_menu { pal.active } else { Color::TRANSPARENT })
+        .fill(if s.workspace_menu {
+            pal.active
+        } else {
+            Color::TRANSPARENT
+        })
         .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .radius(7.0)
@@ -85,8 +111,23 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
             s.row_menu = None;
             tx.instant();
         })
-        .child(crate::icon_view::workspace(s, icon.as_deref(), &name, space.map(|v| v.id.as_str()).unwrap_or_default(), pal, 20.0))
-        .child(text(name).font(T::CHROME_MEDIUM).color(pal.text).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(crate::icon_view::workspace(
+            s,
+            icon.as_deref(),
+            &name,
+            space.map(|v| v.id.as_str()).unwrap_or_default(),
+            pal,
+            20.0,
+        ))
+        .child(
+            text(name)
+                .font(T::CHROME_MEDIUM)
+                .color(pal.text)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
         .child(icons::ic(&icons::CHEVRONS_UP_DOWN, 14.0, pal.text_faint))
 }
 
@@ -110,7 +151,12 @@ fn quick_find_row(pal: &'static Pal) -> El {
             crate::menu_quick_find(s, tx);
         })
         .child(icons::ic(&icons::SEARCH, 15.0, pal.text_faint))
-        .child(text("Search").font(T::CHROME).color(pal.text_muted).grow(1.0))
+        .child(
+            text("Search")
+                .font(T::CHROME)
+                .color(pal.text_muted)
+                .grow(1.0),
+        )
         .child(widgets::kbd(pal, "⌘P"))
 }
 
@@ -121,14 +167,25 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
         .h(SECTION_H)
         .px(8.0)
         .center_y()
-        .child(text(kind.label()).font(T::CHROME_SMALL).color(pal.text_faint).truncate().grow(1.0));
+        .child(
+            text(kind.label())
+                .font(T::CHROME_SMALL)
+                .color(pal.text_faint)
+                .truncate()
+                .grow(1.0),
+        );
     if kind == SectionKind::Private {
         header = header.child(
-            widgets::icon_button(pal, "New private page", icons::ic(&icons::PLUS, 14.0, pal.text_muted), |s: &mut AppState, tx| {
-                if let Some(id) = s.create_private_page(tx) {
-                    s.open_location(Location::Page(id), false, tx);
-                }
-            })
+            widgets::icon_button(
+                pal,
+                "New private page",
+                icons::ic(&icons::PLUS, 14.0, pal.text_muted),
+                |s: &mut AppState, tx| {
+                    if let Some(id) = s.create_private_page(tx) {
+                        s.open_location(Location::Page(id), false, tx);
+                    }
+                },
+            )
             .key("sidebar-private-new")
             .size(22.0, 22.0)
             .group_opacity(0.0, 1.0)
@@ -149,14 +206,34 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
     let expandable = item.is_team || item.has_children || !item.children_known;
     let expanded = s.sidebar.is_expanded(&item.page_id);
     let icon = match &item.icon {
-        Some(icon) => crate::icon_view::record(s, Some(icon), if is_team { "team" } else { "block" }, &item.page_id, pal, 18.0),
-        None => icons::ic(if item.is_team { &icons::USERS } else { &icons::FILE_TEXT }, 15.0, pal.text_muted),
+        Some(icon) => crate::icon_view::record(
+            s,
+            Some(icon),
+            if is_team { "team" } else { "block" },
+            &item.page_id,
+            pal,
+            18.0,
+        ),
+        None => icons::ic(
+            if item.is_team {
+                &icons::USERS
+            } else {
+                &icons::FILE_TEXT
+            },
+            15.0,
+            pal.text_muted,
+        ),
     };
     let chevron = expandable.then(|| {
         if expanded && s.sync.loading_page(&item.page_id) {
-            row().size(18.0, 22.0).center().child(crate::loading::spinner(12.0, pal.text_faint).key("sidebar-loading"))
+            row()
+                .size(18.0, 22.0)
+                .center()
+                .child(crate::loading::spinner(12.0, pal.text_faint).key("sidebar-loading"))
         } else {
-            widgets::disclosure(pal, expanded, move |s: &mut AppState, tx| s.toggle_sidebar_row(&expand_id, tx))
+            widgets::disclosure(pal, expanded, move |s: &mut AppState, tx| {
+                s.toggle_sidebar_row(&expand_id, tx)
+            })
         }
     });
     let table = if is_team { "team" } else { "block" };
@@ -168,20 +245,47 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
         let menu_key = menu_key.clone();
         row()
             .gap(1.0)
-            .child(widgets::icon_button(pal, "New subpage", icons::ic(&icons::PLUS, 13.0, pal.text_muted), move |s: &mut AppState, tx| {
-                if let Some(new_id) = s.create_subpage(&plus_id, tx) {
-                    s.open_location(Location::Page(new_id), false, tx);
-                }
-            }).size(20.0, 22.0))
-            .child(widgets::icon_button(pal, "More", icons::ic(&icons::MORE_HORIZONTAL, 14.0, pal.text_muted), move |s: &mut AppState, tx| {
-                s.row_menu = Some(RowMenu { page_id: menu_id.clone(), row_key: menu_key.clone() });
-                s.workspace_menu = false;
-                tx.instant();
-            }).size(20.0, 22.0))
+            .child(
+                widgets::icon_button(
+                    pal,
+                    "New subpage",
+                    icons::ic(&icons::PLUS, 13.0, pal.text_muted),
+                    move |s: &mut AppState, tx| {
+                        if let Some(new_id) = s.create_subpage(&plus_id, tx) {
+                            s.open_location(Location::Page(new_id), false, tx);
+                        }
+                    },
+                )
+                .size(20.0, 22.0),
+            )
+            .child(
+                widgets::icon_button(
+                    pal,
+                    "More",
+                    icons::ic(&icons::MORE_HORIZONTAL, 14.0, pal.text_muted),
+                    move |s: &mut AppState, tx| {
+                        s.row_menu = Some(RowMenu {
+                            page_id: menu_id.clone(),
+                            row_key: menu_key.clone(),
+                        });
+                        s.workspace_menu = false;
+                        tx.instant();
+                    },
+                )
+                .size(20.0, 22.0),
+            )
     });
     widgets::sidebar_row(
         pal,
-        widgets::SidebarRow { title: &item.title, title_loading, depth: item.depth, selected, icon, chevron, actions },
+        widgets::SidebarRow {
+            title: &item.title,
+            title_loading,
+            depth: item.depth,
+            selected,
+            icon,
+            chevron,
+            actions,
+        },
         move |s: &mut AppState, tx| {
             if is_team {
                 s.toggle_sidebar_row(&page_id, tx);
@@ -193,11 +297,16 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
     )
     .key(item.key.clone())
     .on_hover_change(move |s: &mut AppState, hovered, _tx| {
-        if hovered && !is_team { s.prefetch_page(&prefetch); }
+        if hovered && !is_team {
+            s.prefetch_page(&prefetch);
+        }
     })
     .on_secondary_press(move |s: &mut AppState, _press: rune::PointerPress, tx| {
         if !is_team {
-            s.row_menu = Some(RowMenu { page_id: menu_id.clone(), row_key: menu_key.clone() });
+            s.row_menu = Some(RowMenu {
+                page_id: menu_id.clone(),
+                row_key: menu_key.clone(),
+            });
             s.workspace_menu = false;
             tx.instant();
         }
@@ -205,8 +314,54 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
 }
 
 fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
-    let abnormal = s.wq.is_read_only() || s.wq.is_offline() || s.wq.needs_login() || s.wq.pending > 0;
+    let abnormal =
+        s.wq.is_read_only() || s.wq.is_offline() || s.wq.needs_login() || s.wq.pending > 0;
     let mut footer = col().w_full().px(8.0).pb(8.0).gap(4.0);
+    if s.wq.is_read_only() {
+        footer = footer.child(
+            col()
+                .key("write-paused-banner")
+                .w_full()
+                .px(8.0)
+                .gap(6.0)
+                .child(
+                    text("Writes paused")
+                        .font(T::CHROME_SMALL)
+                        .color(pal.text_muted),
+                )
+                .child(
+                    row()
+                        .gap(12.0)
+                        .child(
+                            text("Retry")
+                                .font(T::CHROME_SMALL)
+                                .color(pal.text)
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    if let Some(client) = &s.sync.client {
+                                        client.set_read_only(false);
+                                    }
+                                    s.wq.state = crate::sync::WqState::Online;
+                                    s.wq.unknown_streak = 0;
+                                    if let Some(pump) = s.sync.pump() {
+                                        pump.resend_pending();
+                                    }
+                                    tx.instant();
+                                }),
+                        )
+                        .child(
+                            text("Discard changes")
+                                .font(T::CHROME_SMALL)
+                                .color(pal.text)
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    if let Some(pump) = s.sync.pump() {
+                                        pump.discard_pending();
+                                    }
+                                    tx.instant();
+                                }),
+                        ),
+                ),
+        );
+    }
     if s.session_expiring() {
         footer = footer.child(
             row()
@@ -219,11 +374,22 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                 .radius(6.0)
                 .fill(pal.hover)
                 .child(icons::ic(&icons::LOCK, 13.0, pal.text_muted))
-                .child(text("Session expires soon").font(T::CHROME_SMALL).color(pal.text_muted).truncate().grow(1.0))
-                .child(text("Log in").font(T::CHROME_SMALL).color(pal.text).on_press_tx(|s: &mut AppState, tx| {
-                    s.start_login();
-                    tx.instant();
-                })),
+                .child(
+                    text("Session expires soon")
+                        .font(T::CHROME_SMALL)
+                        .color(pal.text_muted)
+                        .truncate()
+                        .grow(1.0),
+                )
+                .child(
+                    text("Log in")
+                        .font(T::CHROME_SMALL)
+                        .color(pal.text)
+                        .on_press_tx(|s: &mut AppState, tx| {
+                            s.start_login();
+                            tx.instant();
+                        }),
+                ),
         );
     } else if !abnormal {
         footer = footer.child(
@@ -234,7 +400,11 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                 .gap(7.0)
                 .center_y()
                 .child(row().size(6.0, 6.0).radius(3.0).fill(pal.success))
-                .child(text("All changes synced").font(T::CHROME_SMALL).color(pal.text_faint)),
+                .child(
+                    text("All changes synced")
+                        .font(T::CHROME_SMALL)
+                        .color(pal.text_faint),
+                ),
         );
     }
     footer
@@ -243,30 +413,64 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
 pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
     let mut menu = widgets::popover(pal).key("workspace-menu").w(236.0);
     menu = menu.child(
-        row().h(24.0).px(8.0).center_y().child(text("Workspaces").font(T::CHROME_SMALL).color(pal.text_faint)),
+        row().h(24.0).px(8.0).center_y().child(
+            text("Workspaces")
+                .font(T::CHROME_SMALL)
+                .color(pal.text_faint),
+        ),
     );
     for space in &s.spaces {
         let space_id = space.id.clone();
         let active = Some(&space.id) == s.active_space.as_ref();
         menu = menu.child(
-            menu_row(pal, "menuitem", crate::icon_view::workspace(s, space.icon.as_deref(), &space.name, &space.id, pal, 18.0), &space.name, active, false).key(format!("space-{}", space.id)).on_press_tx(move |s: &mut AppState, tx| {
+            menu_row(
+                pal,
+                "menuitem",
+                crate::icon_view::workspace(
+                    s,
+                    space.icon.as_deref(),
+                    &space.name,
+                    &space.id,
+                    pal,
+                    18.0,
+                ),
+                &space.name,
+                active,
+                false,
+            )
+            .key(format!("space-{}", space.id))
+            .on_press_tx(move |s: &mut AppState, tx| {
                 crate::flows::switch_space(s, &space_id, tx);
             }),
         );
     }
     menu = menu.child(menu_separator(pal));
     menu = menu.child(
-        menu_row(pal, "menuitem", icons::ic(&icons::SETTINGS, 15.0, pal.text_muted), "Workspace settings", false, false)
-            .key("menu-settings")
-            .on_press_tx(|s: &mut AppState, tx| {
-                s.workspace_menu = false;
-                let _ = tx.open_url("https://www.notion.so/profile");
-            }),
+        menu_row(
+            pal,
+            "menuitem",
+            icons::ic(&icons::SETTINGS, 15.0, pal.text_muted),
+            "Workspace settings",
+            false,
+            false,
+        )
+        .key("menu-settings")
+        .on_press_tx(|s: &mut AppState, tx| {
+            s.workspace_menu = false;
+            let _ = tx.open_url("https://www.notion.so/profile");
+        }),
     );
     menu.child(menu_separator(pal)).child(
-        menu_row(pal, "menuitem", icons::ic(&icons::LOG_OUT, 15.0, pal.danger), "Log out", false, true)
-            .key("menu-logout")
-            .on_press_tx(|s: &mut AppState, tx| s.logout(tx)),
+        menu_row(
+            pal,
+            "menuitem",
+            icons::ic(&icons::LOG_OUT, 15.0, pal.danger),
+            "Log out",
+            false,
+            true,
+        )
+        .key("menu-logout")
+        .on_press_tx(|s: &mut AppState, tx| s.logout(tx)),
     )
 }
 
@@ -277,23 +481,44 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
         .key("row-menu")
         .w(208.0)
         .child(
-            menu_row(pal, "menuitem", icons::ic(&icons::ARROW_UP_RIGHT, 15.0, pal.text_muted), "Open in new tab", false, false)
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    s.row_menu = None;
-                    s.open_location(Location::Page(new_tab_id.clone()), true, tx);
-                }),
+            menu_row(
+                pal,
+                "menuitem",
+                icons::ic(&icons::ARROW_UP_RIGHT, 15.0, pal.text_muted),
+                "Open in new tab",
+                false,
+                false,
+            )
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.row_menu = None;
+                s.open_location(Location::Page(new_tab_id.clone()), true, tx);
+            }),
         )
         .child(menu_separator(pal))
         .child(
-            menu_row(pal, "menuitem", icons::ic(&icons::ARCHIVE, 15.0, pal.danger), "Archive", false, true)
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    s.row_menu = None;
-                    s.archive_page(&page_id, tx);
-                }),
+            menu_row(
+                pal,
+                "menuitem",
+                icons::ic(&icons::ARCHIVE, 15.0, pal.danger),
+                "Archive",
+                false,
+                true,
+            )
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.row_menu = None;
+                s.archive_page(&page_id, tx);
+            }),
         )
 }
 
-fn menu_row(pal: &'static Pal, role: &'static str, icon: El, label: &str, active: bool, danger: bool) -> El {
+fn menu_row(
+    pal: &'static Pal,
+    role: &'static str,
+    icon: El,
+    label: &str,
+    active: bool,
+    danger: bool,
+) -> El {
     row()
         .role(role)
         .label(label)
@@ -303,11 +528,29 @@ fn menu_row(pal: &'static Pal, role: &'static str, icon: El, label: &str, active
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .fill(if active { pal.active } else { Color::TRANSPARENT })
+        .fill(if active {
+            pal.active
+        } else {
+            Color::TRANSPARENT
+        })
         .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .child(icon)
-        .child(text(label).font(T::CHROME).color(if danger { pal.danger } else if active { pal.text } else { pal.text_muted }).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(
+            text(label)
+                .font(T::CHROME)
+                .color(if danger {
+                    pal.danger
+                } else if active {
+                    pal.text
+                } else {
+                    pal.text_muted
+                })
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
         .children(active.then(|| icons::ic(&icons::CHECK, 14.0, pal.text_muted)))
 }
 

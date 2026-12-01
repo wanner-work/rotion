@@ -326,30 +326,10 @@ fn enter_midpoint_split_and_undo() {
             ..Mods::default()
         },
     );
-    assert_eq!(
-        value(&rt.state, "block"),
-        "abc",
-        "{:?}",
-        rt.state
-            .editor
-            .effects
-            .iter()
-            .filter_map(|e| if let EditorEffect::Toast(m) = e {
-                Some(m)
-            } else {
-                None
-            })
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        rt.state
-            .records
-            .block("page")
-            .unwrap()
-            .content_ids()
-            .count(),
-        1
-    );
+    // Undo requires an unverified nested-slice edit and is safely refused.
+    assert_eq!(value(&rt.state, "block"), "a");
+    assert_eq!(value(&rt.state, &ids[1]), "bc");
+    assert!(rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(m) if m.contains("nested text slices"))));
 }
 #[test]
 fn ime_preedit_is_uncommitted_then_commit_emits_insert() {
@@ -694,3 +674,50 @@ fn undo_inline_markdown_restores_delimiters() {
 }
 
 mod more;
+
+#[test]
+fn nested_slice_allows_typing_deleting_and_formatting() {
+    let root = "root-ti,\"start\",\"end\"";
+    let child = "source-ti,[\"client\",10],\"end\"";
+    let data = json!({"title":{"r":root,"n":{
+        (root):{"s":{"x":"root-ti","l":"","i":[{"t":"s"},{"t":"e"}]},"c":[child]},
+        (child):{"s":{"x":"source-ti","l":"l","i":[
+            {"t":"p","i":["client",10],"o":["old",2]},
+            {"t":"t","i":["old",3],"o":["old",2],"l":3,"c":"abc"},{"t":"e"}]},"c":[]}
+    }}});
+    let mut rt = setup();
+    rt.update(|s, _| {
+        let mut record = editable("block", "text", "abc", &[]);
+        record.value["crdt_data"] = data.clone();
+        s.records.insert(Pointer::block("block", "space"), record);
+        s.editor.selection = Some(input::Selection::caret("block".into(), 3));
+    });
+    rt.frame(0.0);
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(value(&rt.state, "block"), "abcx");
+    send(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(value(&rt.state, "block"), "abc");
+    rt.update(|s, _| s.editor.selection = Some(input::Selection::Text { block: "block".into(), anchor: 0, focus: 3 }));
+    rt.frame(0.0);
+    let (x, y) = rt.find("toolbar-bold").unwrap();
+    rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.05);
+    assert!(rt.state.records.block("block").unwrap().crdt().unwrap().spans().iter().any(|span| span.mark == notion_model::Mark::Bold));
+    assert!(!rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Toast(m) if m.contains("nested text slices"))));
+}
+
+#[test]
+fn typing_immediately_after_midpoint_split_uses_source_slice() {
+    let mut rt = setup();
+    rt.update(|s, _| s.editor.selection = Some(input::Selection::caret("block".into(), 1)));
+    rt.frame(0.0);
+    send(&mut rt, Key::Enter, Mods::default());
+    let ids: Vec<_> = rt.state.records.block("page").unwrap().content_ids().map(str::to_owned).collect();
+    send(&mut rt, Key::Text("X".into()), Mods::default());
+    assert_eq!(value(&rt.state, &ids[1]), "Xbc");
+    let args = rt.state.editor.effects.iter().rev().find_map(|effect| match effect {
+        EditorEffect::Commit { transactions, .. } => transactions.iter().flat_map(|tx| &tx.operations).find(|op| op.command == "insertText").map(|op| &op.args),
+        _ => None,
+    }).unwrap();
+    assert_eq!(args["searchLabel"], "");
+    assert_eq!(args["prevItems"][0]["type"], "split");
+}

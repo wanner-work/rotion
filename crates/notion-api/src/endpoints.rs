@@ -4,12 +4,12 @@
 //! doubly-nested 'value.value' records) lives in notion-model, which this
 //! crate must not depend on. All methods block; run them on ApiWorker.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::bodies::*;
 use crate::client::Client;
 use crate::error::Error;
-use crate::transport::{encode_multipart_form_data, Method};
+use crate::transport::{Method, encode_multipart_form_data};
 
 /// Hard cap on chunk iterations in load_all_page_chunks (defensive loop).
 const MAX_PAGE_CHUNKS: u32 = 200;
@@ -78,17 +78,25 @@ impl Client {
     /// with its 'x-notion-cell' header, and the fanout recordMaps are
     /// merged into the returned recordMap (capture A-page-load.json and
     /// SUMMARY2 section A).
-    pub fn sync_record_values_space_initial(&self, requests: &[SyncRecordRequest]) -> Result<Value, Error> {
+    pub fn sync_record_values_space_initial(
+        &self,
+        requests: &[SyncRecordRequest],
+    ) -> Result<Value, Error> {
         let space_id = self.space_id_or_err()?;
-        let body = sync_record_values_body(requests, &space_id);
-        let mut response = self.post_json("syncRecordValuesSpaceInitial", &body, &[])?;
-        response = self.follow_fanout(response, &[])?;
-        Ok(response)
+        self.sync_record_values_for_space(&space_id, requests)
     }
 
     /// Fetch records for a specific workspace without changing the shared active space.
-    pub fn sync_record_values_for_space(&self, space_id: &str, requests: &[SyncRecordRequest]) -> Result<Value, Error> {
-        let headers = [("x-notion-space-id", space_id.to_owned()), ("x-notion-cell-hint", space_id.to_owned()), ("x-notion-cell-hint-source", "space-id-mapping".to_owned())];
+    pub fn sync_record_values_for_space(
+        &self,
+        space_id: &str,
+        requests: &[SyncRecordRequest],
+    ) -> Result<Value, Error> {
+        let headers = [
+            ("x-notion-space-id", space_id.to_owned()),
+            ("x-notion-cell-hint", space_id.to_owned()),
+            ("x-notion-cell-hint-source", "space-id-mapping".to_owned()),
+        ];
         let body = sync_record_values_body(requests, space_id);
         let response = self.post_json("syncRecordValuesSpaceInitial", &body, &headers)?;
         self.follow_fanout(response, &headers)
@@ -97,7 +105,11 @@ impl Client {
     /// Follows the 'fanoutData' array of an empty syncRecordValues response.
     /// Each entry carries the next request body and extra headers (at least
     /// 'x-notion-cell'); responses merge into one recordMap.
-    fn follow_fanout(&self, mut response: Value, base_headers: &[(&str, String)]) -> Result<Value, Error> {
+    fn follow_fanout(
+        &self,
+        mut response: Value,
+        base_headers: &[(&str, String)],
+    ) -> Result<Value, Error> {
         let fanouts = response
             .get("fanoutData")
             .and_then(|f| f.as_array())
@@ -111,6 +123,17 @@ impl Client {
             .cloned()
             .unwrap_or_else(|| json!({}));
         for fanout in &fanouts {
+            if let Some(space) = base_headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("x-notion-space-id"))
+                .map(|(_, value)| value)
+                && let Some(cell) = fanout["headers"]["x-notion-cell"].as_str()
+            {
+                self.space_cells
+                    .lock()
+                    .unwrap()
+                    .insert(space.clone(), cell.to_owned());
+            }
             let request_body = fanout
                 .get("request")
                 .cloned()
@@ -120,10 +143,7 @@ impl Client {
                 for (name, value) in headers {
                     if let Some(value) = value.as_str() {
                         // Borrow into 'static-ish lifetime via the tuple.
-                        extra_headers.push((
-                            name.as_str(),
-                            value.to_string(),
-                        ));
+                        extra_headers.push((name.as_str(), value.to_string()));
                     }
                 }
             }
@@ -257,8 +277,14 @@ impl Client {
     ) -> Result<Value, Error> {
         let session_id = uuid::Uuid::new_v4().to_string();
         let flow = self.next_search_flow_number();
-        let body =
-            search_quick_find_body(query, space_id, excluded_block_ids, recent_pages, &session_id, flow);
+        let body = search_quick_find_body(
+            query,
+            space_id,
+            excluded_block_ids,
+            recent_pages,
+            &session_id,
+            flow,
+        );
         self.post_json("search", &body, &[])
     }
 
@@ -334,13 +360,21 @@ impl Client {
     }
 
     /// Sign files in a specified space without changing the shared active space.
-    pub fn get_signed_file_urls_for_space(&self, space_id: &str, urls: &[Value]) -> Result<Value, Error> {
+    pub fn get_signed_file_urls_for_space(
+        &self,
+        space_id: &str,
+        urls: &[Value],
+    ) -> Result<Value, Error> {
         let headers = [
             ("x-notion-space-id", space_id.to_owned()),
             ("x-notion-cell-hint", space_id.to_owned()),
             ("x-notion-cell-hint-source", "space-id-mapping".to_owned()),
         ];
-        self.post_json("getSignedFileUrls", &get_signed_file_urls_body(urls), &headers)
+        self.post_json(
+            "getSignedFileUrls",
+            &get_signed_file_urls_body(urls),
+            &headers,
+        )
     }
 
     /// POST getUploadSpaceFileUrl: S3 presigned POST data for an upload.
@@ -371,11 +405,18 @@ impl Client {
     ///
     /// Sends only the multipart content-type header to S3 -- no session
     /// cookies.
-    pub fn upload_file(&self, signed_upload: &Value, file_name: &str, data: Vec<u8>) -> Result<(), Error> {
+    pub fn upload_file(
+        &self,
+        signed_upload: &Value,
+        file_name: &str,
+        data: Vec<u8>,
+    ) -> Result<(), Error> {
         let url = signed_upload
             .get("signedUploadPostUrl")
             .and_then(|u| u.as_str())
-            .ok_or_else(|| Error::BadResponse("upload response missing signedUploadPostUrl".into()))?;
+            .ok_or_else(|| {
+                Error::BadResponse("upload response missing signedUploadPostUrl".into())
+            })?;
         let fields = signed_upload
             .get("fields")
             .and_then(|f| f.as_object())
@@ -408,7 +449,12 @@ impl Client {
     /// POST setBookmarkMetadata: the server fetches title/description/icon
     /// for the URL and writes them into the block. Write endpoint: blocked by
     /// the read-only kill switch.
-    pub fn set_bookmark_metadata(&self, block_id: &str, space_id: &str, url: &str) -> Result<Value, Error> {
+    pub fn set_bookmark_metadata(
+        &self,
+        block_id: &str,
+        space_id: &str,
+        url: &str,
+    ) -> Result<Value, Error> {
         let body = set_bookmark_metadata_body(block_id, space_id, url);
         self.post_json("setBookmarkMetadata", &body, &[])
     }
@@ -417,6 +463,28 @@ impl Client {
     // Transactions (capture 02-type-hello.json, C-inline-database.json)
     // ------------------------------------------------------------------
 
+    fn post_transactions(&self, endpoint: &str, body: &Value) -> Result<Value, Error> {
+        let transactions = body["transactions"]
+            .as_array()
+            .ok_or_else(|| Error::BadResponse("missing transactions".into()))?;
+        let Some(first) = transactions.first() else {
+            return self.post_json(endpoint, body, &[]);
+        };
+        let space = first["spaceId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::BadResponse("transaction missing spaceId".into()))?;
+        if transactions
+            .iter()
+            .any(|tx| tx["spaceId"].as_str() != Some(space))
+        {
+            return Err(Error::BadResponse(
+                "transactions span multiple spaces".into(),
+            ));
+        }
+        self.post_json(endpoint, body, &[("x-notion-space-id", space.to_owned())])
+    }
+
     /// POST saveTransactionsFanout: the primary write endpoint for space
     /// records. Response is {} -- there is no version echo; the caller
     /// refreshes via syncRecordValues afterwards.
@@ -424,12 +492,12 @@ impl Client {
     /// 'body' must already be a full envelope
     /// {"requestId", "transactions"} -- see bodies::transactions_envelope.
     pub fn save_transactions_fanout(&self, body: Value) -> Result<Value, Error> {
-        self.post_json("saveTransactionsFanout", &body, &[])
+        self.post_transactions("saveTransactionsFanout", &body)
     }
 
     /// POST saveTransactionsMain: the second write endpoint for user-scoped
     /// records (e.g. user_settings, collection ops with setParent).
     pub fn save_transactions_main(&self, body: Value) -> Result<Value, Error> {
-        self.post_json("saveTransactionsMain", &body, &[])
+        self.post_transactions("saveTransactionsMain", &body)
     }
 }

@@ -26,6 +26,7 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(notion_ui::style::SHELL_GUTTER)
+        .pt(notion_ui::style::SHELL_GUTTER)
         .pb(notion_ui::style::SHELL_GUTTER)
         .gap(if s.sidebar_hidden { 0.0 } else { notion_ui::style::SHELL_GUTTER })
         .child(sidebar::sidebar_view(s, cx, pal))

@@ -65,7 +65,7 @@ non-touches 0-13.5 s).
 
 ## Limitations
 
-Nested CRDT slice trees are rejected instead of silently flattened. Some
+The captured single-child nested slice supports typing, deletion and inline formatting using the child node's text-instance ID and search label. Multi-slice layouts remain read-only; splitting or merging a nested slice and undoing such structural edits are still locked because their wire shapes have not been captured. Immediately after an optimistic split, edits use the source search label until a refreshed record provides the server label. Child positioning beyond the captured shape remains unverified. Some
 cross-instance ID collisions require a reinsertion fallback; unusual concurrent
 slice moves and complex formatting have not been validated against a server.
 Annotation undo now emits the captured `removeAnnotation`/`addAnnotation` shapes

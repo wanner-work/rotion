@@ -2,14 +2,21 @@ mod golden;
 
 use serde_json::{Value, json};
 
-use crate::{actions, CaretHint, ClientId, CrdtText, EditContext, Mark, Operation, Pointer, Record, RecordMap};
+use crate::{
+    CaretHint, ClientId, CrdtText, EditContext, Mark, Operation, Pointer, Record, RecordMap,
+    actions,
+};
 
 const SPACE: &str = "<SPACE_ID>";
 const CLIENT: &str = "Jffkq4r1q6iD";
 
-fn context() -> EditContext { EditContext::new(SPACE, "test-user", ClientId::from(CLIENT), 42) }
+fn context() -> EditContext {
+    context_at(42)
+}
 
-fn context_at(time_ms: u64) -> EditContext { EditContext::new(SPACE, "test-user", ClientId::from(CLIENT), time_ms) }
+fn context_at(time_ms: u64) -> EditContext {
+    EditContext::new(SPACE, "test-user", ClientId::from(CLIENT), time_ms)
+}
 
 fn root(map: &mut RecordMap, id: &str, children: &[&str]) {
     map.insert(Pointer::block(id, SPACE), Record::new(json!({
@@ -17,14 +24,29 @@ fn root(map: &mut RecordMap, id: &str, children: &[&str]) {
     }), None));
 }
 
-fn add_block(map: &mut RecordMap, id: &str, kind: &str, parent: &str, children: &[&str], text: &CrdtText) {
-    map.insert(Pointer::block(id, SPACE), Record::new(json!({
-        "id": id, "type": kind, "parent_id": parent, "parent_table": "block",
-        "content": children, "crdt_data": text.to_data(), "version": 31, "alive": true,
-    }), Some("editor".into())));
+fn add_block(
+    map: &mut RecordMap,
+    id: &str,
+    kind: &str,
+    parent: &str,
+    children: &[&str],
+    text: &CrdtText,
+) {
+    map.insert(
+        Pointer::block(id, SPACE),
+        Record::new(
+            json!({
+                "id": id, "type": kind, "parent_id": parent, "parent_table": "block",
+                "content": children, "crdt_data": text.to_data(), "version": 31, "alive": true,
+            }),
+            Some("editor".into()),
+        ),
+    );
 }
 
-fn text_of(map: &RecordMap, id: &str) -> String { map.block(id).unwrap().crdt().unwrap().visible_text() }
+fn text_of(map: &RecordMap, id: &str) -> String {
+    map.block(id).unwrap().crdt().unwrap().visible_text()
+}
 
 #[test]
 fn merge_versions_and_legacy_shape() {
@@ -32,7 +54,12 @@ fn merge_versions_and_legacy_shape() {
         "page":{"spaceId":"space","value":{"role":"editor","value":{"id":"page","type":"page","version":12,
             "properties":{"title":[["Notion ",[["b"]]],["Rune"]]},"format":{"page_icon":"☀"},"content":["child"]}}}
     }}}));
-    assert_eq!(map.merge_response(json!({"block":{"page":{"value":{"id":"page","version":11},"role":"reader"}}})), 0);
+    assert_eq!(
+        map.merge_response(
+            json!({"block":{"page":{"value":{"id":"page","version":11},"role":"reader"}}})
+        ),
+        0
+    );
     let page = map.block("page").unwrap();
     assert_eq!(page.version(), 12);
     assert_eq!(page.record.role.as_deref(), Some("editor"));
@@ -40,8 +67,16 @@ fn merge_versions_and_legacy_shape() {
     assert_eq!(page.title(), "Notion Rune");
     assert_eq!(page.icon(), Some("☀"));
     assert_eq!(page.content_ids().collect::<Vec<_>>(), ["child"]);
-    assert_eq!(map.merge_response(json!({"block":{"page":{"value":{"id":"page","version":13},"role":"reader"}}})), 1);
-    assert_eq!(map.block("page").unwrap().record.role.as_deref(), Some("reader"));
+    assert_eq!(
+        map.merge_response(
+            json!({"block":{"page":{"value":{"id":"page","version":13},"role":"reader"}}})
+        ),
+        1
+    );
+    assert_eq!(
+        map.block("page").unwrap().record.role.as_deref(),
+        Some("reader")
+    );
 }
 
 #[test]
@@ -61,7 +96,10 @@ fn utf16_ids_rust_byte_ranges_and_tombstones() {
     assert_eq!(text.visible_text(), "ae\u{301}");
     assert!(text.spans().is_empty());
     assert_eq!(text.next_counter(&client), 7);
-    assert_eq!(CrdtText::from_data(&text.to_data()).unwrap().visible_text(), "ae\u{301}");
+    assert_eq!(
+        CrdtText::from_data(&text.to_data()).unwrap().visible_text(),
+        "ae\u{301}"
+    );
 }
 
 #[test]
@@ -88,19 +126,31 @@ fn remove_annotation_keys_toggles_and_append_only_markers() {
 
     // Colour removal uses the layer-specific key `hf` and anchors at the start
     // sentinel; the remove marker is stored on the sentinel (J3).
-    text.add_annotation(&client, 0..6, &Mark::Color("red".into())).unwrap();
-    let colour_off = text.remove_annotation(&client, 0..6, &Mark::Color("red".into())).unwrap();
+    text.add_annotation(&client, 0..6, &Mark::Color("red".into()))
+        .unwrap();
+    let colour_off = text
+        .remove_annotation(&client, 0..6, &Mark::Color("red".into()))
+        .unwrap();
     assert_eq!(colour_off["annotationKey"], json!("hf"));
     assert_eq!(colour_off["start"]["id"], json!("start"));
     assert_eq!(colour_off["start"]["anchor"], json!("after"));
     assert_eq!(colour_off["end"]["id"], json!([CLIENT, 7]));
     let data = text.to_data();
-    let start = &data["title"]["n"].as_object().unwrap().values().next().unwrap()["s"]["i"][0];
+    let start = &data["title"]["n"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["s"]["i"][0];
     assert_eq!(start["a"][0]["k"], json!("hf"));
     assert!(text.spans().is_empty());
-    let underlined = text.remove_annotation(&client, 0..6, &Mark::Underline).unwrap();
+    let underlined = text
+        .remove_annotation(&client, 0..6, &Mark::Underline)
+        .unwrap();
     assert_eq!(underlined["annotationKey"], json!("_"));
-    let background = text.remove_annotation(&client, 0..6, &Mark::Color("red_background".into())).unwrap();
+    let background = text
+        .remove_annotation(&client, 0..6, &Mark::Color("red_background".into()))
+        .unwrap();
     assert_eq!(background["annotationKey"], json!("hb"));
 }
 
@@ -112,7 +162,11 @@ fn markdown_filter_accepts_non_ascii_at_end() {
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "café😺").unwrap();
     add_block(&mut map, "a", "text", "root", &[], &text);
-    assert!(actions::markdown_shortcut(&map, &ctx, "a").unwrap().is_none());
+    assert!(
+        actions::markdown_shortcut(&map, &ctx, "a")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -122,46 +176,65 @@ fn apply_is_atomic_and_delete_is_undoable_with_marks() {
     let ctx = context();
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "😺abc").unwrap();
-    text.add_annotation(&ctx.client_id, 4..6, &Mark::Italic).unwrap();
+    text.add_annotation(&ctx.client_id, 4..6, &Mark::Italic)
+        .unwrap();
     add_block(&mut map, "a", "text", "root", &[], &text);
     let delete = actions::delete_range(&map, &ctx, "a", 0..6).unwrap();
     let mut broken = delete.transaction.operations.clone();
-    broken.push(Operation::update(Pointer::block("not-loaded", SPACE), json!({"alive":false})));
+    broken.push(Operation::update(
+        Pointer::block("not-loaded", SPACE),
+        json!({"alive":false}),
+    ));
     assert!(map.apply_operations(&broken).is_err());
     assert_eq!(text_of(&map, "a"), "😺abc");
     delete.apply(&mut map).unwrap();
     assert_eq!(text_of(&map, "a"), "c");
-    let redo = map.apply_with_inverse(&delete.inverse, &ClientId::new()).unwrap();
+    let redo = map
+        .apply_with_inverse(&delete.inverse, &ClientId::new())
+        .unwrap();
     assert_eq!(text_of(&map, "a"), "😺abc");
-    assert_eq!(map.block("a").unwrap().crdt().unwrap().spans()[0].range, 4..6);
+    assert_eq!(
+        map.block("a").unwrap().crdt().unwrap().spans()[0].range,
+        4..6
+    );
     map.apply_operations(&redo).unwrap();
     assert_eq!(text_of(&map, "a"), "c");
     assert_eq!(map.block("a").unwrap().version(), 31);
 }
 
 #[test]
-fn split_and_merge_keep_annotated_text_and_can_be_undone() {
+fn split_renders_moved_annotated_text_and_allows_typing() {
     let mut map = RecordMap::new();
     root(&mut map, "root", &["a"]);
     let ctx = context();
     let mut text = CrdtText::empty();
     text.insert_text(&ctx.client_id, 0, "ab😺cd").unwrap();
-    text.add_annotation(&ctx.client_id, 1..7, &Mark::Bold).unwrap();
+    text.add_annotation(&ctx.client_id, 1..7, &Mark::Bold)
+        .unwrap();
     add_block(&mut map, "a", "text", "root", &[], &text);
     let split = actions::enter(&map, &ctx, "a", 2, false).unwrap();
-    let CaretHint::Text { block_id: new, .. } = &split.caret else { panic!("text caret required") };
+    let CaretHint::Text { block_id: new, .. } = &split.caret else {
+        panic!("text caret required")
+    };
     split.apply(&mut map).unwrap();
     assert_eq!(text_of(&map, "a"), "ab");
     assert_eq!(text_of(&map, new), "😺cd");
-    assert_eq!(map.block(new).unwrap().crdt().unwrap().spans()[0].range, 0..5);
-    let merge = actions::backspace_at_start(&map, &ctx, new, Some("a")).unwrap();
-    merge.apply(&mut map).unwrap();
-    assert_eq!(text_of(&map, "a"), "ab😺cd");
-    assert!(!map.block(new).unwrap().alive());
-    map.apply_operations(&merge.inverse).unwrap();
-    assert_eq!(text_of(&map, "a"), "ab");
-    assert_eq!(text_of(&map, new), "😺cd");
-    assert!(map.block(new).unwrap().alive());
+    assert_eq!(
+        map.block(new).unwrap().crdt().unwrap().spans()[0].range,
+        0..5
+    );
+    assert!(map.block(new).unwrap().crdt().unwrap().is_nested());
+    let typing = actions::type_text(&map, &ctx, new, 0, "x").unwrap();
+    assert_eq!(typing.transaction.operations[0].args["searchLabel"], "");
+    assert_eq!(typing.transaction.operations[0].args["textInstanceId"], text.text_instance_id);
+    let previous = &typing.transaction.operations[0].args["prevItems"][0];
+    assert_eq!(previous["type"], "split");
+    assert_eq!(previous["annotationOpsBefore"][0]["type"], "addAnnotation");
+    assert_eq!(previous["annotationOpsBefore"][0]["textInstanceId"], text.text_instance_id);
+    assert_eq!(previous["annotationOpsBefore"][0]["searchLabel"], "");
+    typing.apply(&mut map).unwrap();
+    assert_eq!(text_of(&map, new), "x😺cd");
+    assert!(actions::backspace_at_start(&map, &ctx, new, Some("a")).is_err());
 }
 
 #[test]
@@ -176,18 +249,32 @@ fn multi_block_indent_outdent_and_duplicate() {
     let ids = ["c", "b"];
     let indent = actions::indent(&map, &ctx, &ids).unwrap();
     indent.apply(&mut map).unwrap();
-    assert_eq!(map.block("a").unwrap().content_ids().collect::<Vec<_>>(), ["b", "c"]);
+    assert_eq!(
+        map.block("a").unwrap().content_ids().collect::<Vec<_>>(),
+        ["b", "c"]
+    );
     let outdent = actions::outdent(&map, &ctx, &ids).unwrap();
     outdent.apply(&mut map).unwrap();
-    assert_eq!(map.block("root").unwrap().content_ids().collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    assert_eq!(
+        map.block("root").unwrap().content_ids().collect::<Vec<_>>(),
+        ["a", "b", "c", "d"]
+    );
     map.apply_operations(&outdent.inverse).unwrap();
-    assert_eq!(map.block("a").unwrap().content_ids().collect::<Vec<_>>(), ["b", "c"]);
+    assert_eq!(
+        map.block("a").unwrap().content_ids().collect::<Vec<_>>(),
+        ["b", "c"]
+    );
     let duplicate = actions::duplicate(&map, &ctx, &["a", "b"]).unwrap();
-    let CaretHint::Blocks(copies) = &duplicate.caret else { panic!("block selection required") };
+    let CaretHint::Blocks(copies) = &duplicate.caret else {
+        panic!("block selection required")
+    };
     duplicate.apply(&mut map).unwrap();
     assert_eq!(map.block(&copies[0]).unwrap().content_ids().count(), 2);
     map.apply_operations(&duplicate.inverse).unwrap();
-    assert_eq!(map.block("root").unwrap().content_ids().collect::<Vec<_>>(), ["a", "d"]);
+    assert_eq!(
+        map.block("root").unwrap().content_ids().collect::<Vec<_>>(),
+        ["a", "d"]
+    );
 }
 
 #[test]
@@ -196,13 +283,213 @@ fn private_page_updates_sidebar_and_undo_restores_it() {
     let ctx = context();
     let view = Pointer::new("space_view", "view", Some(SPACE.into()));
     map.insert(view, Record::new(json!({"private_pages":["other"]}), None));
-    let action = actions::create_page(&map, &ctx, actions::PageDestination::Private { space_view_id: "view" }, "New").unwrap();
-    let CaretHint::Page(page) = &action.caret else { panic!("page navigation required") };
+    let action = actions::create_page(
+        &map,
+        &ctx,
+        actions::PageDestination::Private {
+            space_view_id: "view",
+        },
+        "New",
+    )
+    .unwrap();
+    let CaretHint::Page(page) = &action.caret else {
+        panic!("page navigation required")
+    };
     action.apply(&mut map).unwrap();
-    assert_eq!(map.space_view("view").unwrap().private_pages().collect::<Vec<_>>(), ["other", page]);
+    assert_eq!(
+        map.space_view("view")
+            .unwrap()
+            .private_pages()
+            .collect::<Vec<_>>(),
+        ["other", page]
+    );
     assert_eq!(text_of(&map, page), "New");
     map.apply_operations(&action.inverse).unwrap();
-    assert_eq!(map.space_view("view").unwrap().private_pages().collect::<Vec<_>>(), ["other"]);
+    assert_eq!(
+        map.space_view("view")
+            .unwrap()
+            .private_pages()
+            .collect::<Vec<_>>(),
+        ["other"]
+    );
 }
 
-fn parse(json: &str) -> Value { serde_json::from_str(json).unwrap() }
+fn parse(json: &str) -> Value {
+    serde_json::from_str(json).unwrap()
+}
+
+#[test]
+fn block_identity_and_text_instance_follow_captured_schema() {
+    let id = EditContext::new("s", "u", ClientId::new(), 0).new_block_id().unwrap();
+    assert_eq!(uuid::Uuid::parse_str(&id).unwrap().get_version_num(), 4);
+    assert_eq!(
+        CrdtText::for_block_property("429bcd69-1b7f-80cc-b6e1-f496ed5587a3", "title")
+            .text_instance_id,
+        "oiVceqHHFn5CsvGyHKeGag"
+    );
+    assert_eq!(
+        CrdtText::for_block_property("429bcd69-1b7f-80b7-9f41-c7260b806f72", "title")
+            .text_instance_id,
+        "Cl6bW7arse38Z3pPrPI9Kw"
+    );
+    // Notion's alphabet puts '_' at 62 and '-' at 63 (verified live).
+    assert_eq!(
+        CrdtText::for_block_property("428fd86d-e1ea-8007-b4a7-f9b4ce75681d", "title")
+            .text_instance_id,
+        "OIP-nX4t0fbK-WtNpLBq0g"
+    );
+    assert_eq!(
+        CrdtText::for_block_property("55550c08-54b7-438d-a7d3-46738d2367f8", "title")
+            .text_instance_id,
+        "8QiCC2cd_3w898y7ZYl6Xw"
+    );
+}
+
+#[test]
+fn lamport_counter_includes_foreign_items_and_markers() {
+    let mut text = CrdtText::empty();
+    let first = ClientId::from("first");
+    let other = ClientId::from("other");
+    text.insert_text(&first, 0, "hello").unwrap();
+    text.add_annotation(&first, 0..5, &Mark::Bold).unwrap();
+    let op = text.insert_text(&other, 5, "!").unwrap();
+    assert_eq!(op["id"], json!(["other", 7]));
+    text.delete_text(0..5).unwrap();
+    assert_eq!(text.next_counter(&first), 8);
+}
+
+#[test]
+fn prev_items_follow_only_the_origin_chain() {
+    let mut text = CrdtText::empty();
+    let c = ClientId::from("c");
+    let foreign = ClientId::from("foreign");
+    text.insert_text(&c, 0, "Hello").unwrap();
+    text.insert_text(&foreign, 0, ">>").unwrap();
+    text.insert_text(&c, 7, "!?").unwrap();
+    let op = text.insert_text(&c, 9, "x").unwrap();
+    let prev = op["prevItems"].as_array().unwrap();
+    assert_eq!(prev.len(), 3);
+    assert_eq!(prev[0]["content"], "!?");
+    assert_eq!(prev[1]["content"], "Hello");
+    assert_eq!(prev[2], json!({"type":"start"}));
+}
+
+#[test]
+fn nested_slice_tree_renders_and_refuses_unverified_edits() {
+    let root = "new-instance,\"start\",\"end\"";
+    let child = "old-instance,[\"client\",9],\"end\"";
+    let property = json!({"r":root,"n":{
+        (root): {"s":{"x":"new-instance","l":"","i":[{"t":"s"},{"t":"e"}]},"c":[child]},
+        (child): {"s":{"x":"old-instance","l":"","i":[{"t":"s"},{"t":"t","i":["client",3],"o":"start","l":5,"c":"world"},{"t":"e"}]},"c":[]}
+    }});
+    let mut text = CrdtText::from_property(&property).unwrap();
+    assert_eq!(text.visible_text(), "world");
+    assert_eq!(text.to_property(), property);
+    assert!(text.is_nested());
+    assert!(text.insert_text(&ClientId::new(), 5, "!").is_err());
+    assert!(text.delete_text(0..1).is_err());
+}
+
+#[test]
+fn captured_slice_typing_end_and_start_uses_slice_identity() {
+    let root_key = "ZRh6…,\"start\",\"end\"";
+    let child = "6qwF…,[\"Rk2pWq8Lm3Zc\",10],\"end\"";
+    let property = json!({"r":root_key,"n":{
+        (root_key): {"s":{"x":"ZRh6…","i":[{"t":"s"},{"t":"e"}],"l":""},"c":[child]},
+        (child): {"s":{"x":"6qwF…","l":"l","i":[
+            {"t":"p","i":["Rk2pWq8Lm3Zc",10],"o":["crj39eAW6wqr",6]},
+            {"t":"t","i":["crj39eAW6wqr",7],"o":["crj39eAW6wqr",6],"l":3,"c":" v4"},
+            {"t":"e"}]},"c":[]}
+    }});
+    let mut text = CrdtText::from_property(&property).unwrap();
+    assert_eq!(text.visible_text(), " v4");
+    let client = ClientId::from("gIOeor3yNx2L");
+    let end = text.insert_text(&client, 3, "X").unwrap();
+    assert_eq!(end, json!({"type":"insertText","textInstanceId":"6qwF…","searchLabel":"l",
+        "id":["gIOeor3yNx2L",11],"originId":["crj39eAW6wqr",9],"content":"X",
+        "prevItems":[{"type":"text","originId":["crj39eAW6wqr",6],"id":["crj39eAW6wqr",7],"length":3,"deleted":false,"content":" v4"}]}));
+    let start = text.insert_text(&client, 0, "Y").unwrap();
+    assert_eq!(start, json!({"type":"insertText","textInstanceId":"6qwF…","searchLabel":"l",
+        "id":["gIOeor3yNx2L",12],"originId":["Rk2pWq8Lm3Zc",10],"content":"Y",
+        "prevItems":[{"type":"split","originId":["crj39eAW6wqr",6],"id":["Rk2pWq8Lm3Zc",10]}]}));
+    assert_eq!(text.visible_text(), "Y v4X");
+    let stored = text.to_property();
+    let restored = CrdtText::from_property(&stored).unwrap();
+    assert_eq!(restored.visible_text(), "Y v4X");
+    let mut map = RecordMap::new();
+    root(&mut map, "root", &["slice"]);
+    map.insert(Pointer::block("slice", SPACE), Record::new(json!({"id":"slice","type":"text","parent_id":"root","parent_table":"block","crdt_data":{"title":stored}}), None));
+    let ctx = context();
+    let action = actions::type_text(&map, &ctx, "slice", 5, "!").unwrap();
+    assert_eq!(action.transaction.operations[0].args["textInstanceId"], "6qwF…");
+    action.apply(&mut map).unwrap();
+    let action = actions::annotate_selection(&map, &ctx, "slice", 0..1, &Mark::Bold).unwrap();
+    action.apply(&mut map).unwrap();
+    let action = actions::remove_annotation(&map, &ctx, "slice", 0..1, &Mark::Bold).unwrap();
+    action.apply(&mut map).unwrap();
+    let action = actions::delete_range(&map, &ctx, "slice", 0..1).unwrap();
+    action.apply(&mut map).unwrap();
+    assert_eq!(text_of(&map, "slice"), " v4X!");
+}
+
+#[test]
+fn nested_slice_lamport_includes_other_loaded_records() {
+    let root_key = "root,\"start\",\"end\"";
+    let child = "source,[\"split\",10],\"end\"";
+    let property = json!({"r":root_key,"n":{
+        (root_key):{"s":{"x":"root","l":"","i":[{"t":"s"},{"t":"e"}]},"c":[child]},
+        (child):{"s":{"x":"source","l":"l","i":[{"t":"p","i":["split",10],"o":"start"},
+            {"t":"t","i":["a",1],"o":["split",10],"l":1,"c":"a"},{"t":"e"}]},"c":[]}
+    }});
+    let mut source = CrdtText::with_identity("source", "");
+    source.insert_text(&ClientId::from("foreign"), 0, &"a".repeat(300)).unwrap();
+    let mut map = RecordMap::new(); root(&mut map, "root", &["slice", "source"]);
+    add_block(&mut map, "source", "text", "root", &[], &source);
+    map.insert(Pointer::block("slice", SPACE), Record::new(json!({"id":"slice","type":"text","parent_id":"root","parent_table":"block","crdt_data":{"title":property}}), None));
+    let action = actions::type_text(&map, &context(), "slice", 1, "!").unwrap();
+    assert_eq!(action.transaction.operations[0].args["id"][1], 301);
+}
+
+#[test]
+fn captured_typing_after_split_includes_annotation_marker_ops() {
+    let root = "new-ti,\"start\",\"end\"";
+    let child = "ecZk…,[\"gIOeor3yNx2L\",14],\"end\"";
+    let before = json!({"id":["qd715okwvGAE",1],"anchor":"before"});
+    let end = json!({"id":["qd715okwvGAE",7],"anchor":"before"});
+    let property = json!({"r":root,"n":{
+        (root):{"s":{"x":"new-ti","l":"","i":[{"t":"s"},{"t":"e"}]},"c":[child]},
+        (child):{"s":{"x":"ecZk…","l":"","i":[
+            {"t":"p","i":["gIOeor3yNx2L",14],"o":["qd715okwvGAE",6],"b":[
+                {"t":"a","i":["qd715okwvGAE",12],"s":{"i":["qd715okwvGAE",1],"a":"b"},"e":{"i":["qd715okwvGAE",7],"a":"b"},"a":["b"]},
+                {"t":"r","i":["qd715okwvGAE",13],"s":{"i":["qd715okwvGAE",1],"a":"b"},"e":{"i":["qd715okwvGAE",7],"a":"b"},"k":"b"}]},
+            {"t":"t","i":["qd715okwvGAE",7],"o":["qd715okwvGAE",6],"l":2,"c":"hi"},{"t":"e"}]},"c":[]}
+    }});
+    let mut text = CrdtText::from_property(&property).unwrap();
+    let args = text.insert_text(&ClientId::from("gIOeor3yNx2L"), 0, "X").unwrap();
+    assert_eq!(args, json!({"type":"insertText","textInstanceId":"ecZk…","searchLabel":"",
+        "id":["gIOeor3yNx2L",15],"originId":["gIOeor3yNx2L",14],"content":"X",
+        "prevItems":[{"type":"split","originId":["qd715okwvGAE",6],"id":["gIOeor3yNx2L",14],
+            "annotationOpsBefore":[
+                {"type":"addAnnotation","textInstanceId":"ecZk…","searchLabel":"","id":["qd715okwvGAE",12],"start":before,"end":end,"annotation":["b"]},
+                {"type":"removeAnnotation","textInstanceId":"ecZk…","searchLabel":"","id":["qd715okwvGAE",13],"start":before,"end":end,"annotationKey":"b"}]}]}));
+    let stored = text.to_property();
+    assert_eq!(stored["n"][child]["s"]["i"][0]["b"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn prev_items_include_only_nonempty_marker_sides() {
+    let root = "root,\"start\",\"end\"";
+    let child = "source,[\"c\",1],\"end\"";
+    let property = json!({"r":root,"n":{
+        (root):{"s":{"x":"root","l":"","i":[{"t":"s"},{"t":"e"}]},"c":[child]},
+        (child):{"s":{"x":"source","l":"l","i":[{"t":"p","i":["c",1],"o":"start"},
+            {"t":"t","i":["c",2],"o":["c",1],"l":1,"c":"a","a":[{"t":"a","i":["c",3],
+                "s":{"i":["c",2],"a":"b"},"e":{"i":"end","a":"b"},"a":["b"]}]},{"t":"e"}]},"c":[]}
+    }});
+    let mut text = CrdtText::from_property(&property).unwrap();
+    let args = text.insert_text(&ClientId::from("n"), 1, "!").unwrap();
+    let item = &args["prevItems"][0];
+    assert!(item.get("annotationOpsBefore").is_none());
+    assert_eq!(item["annotationOpsAfter"], json!([{"type":"addAnnotation","textInstanceId":"source","searchLabel":"l",
+        "id":["c",3],"start":{"id":["c",2],"anchor":"before"},"end":{"id":"end","anchor":"before"},"annotation":["b"]}]));
+}

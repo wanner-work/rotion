@@ -2,7 +2,7 @@
 //! The model has no insert-after-empty or arbitrary drop-placement builder.
 use crate::{EditorEffect, EditorMut};
 use notion_model::{
-    Action, CaretHint, ClientId, CrdtText, Operation, Pointer, RecordMap, Transaction, actions,
+    Action, CaretHint, ClientId, Operation, Pointer, RecordMap, Transaction, actions,
 };
 use serde_json::json;
 
@@ -85,11 +85,11 @@ pub(crate) fn insert_after_action(
         .parent_id()
         .filter(|_| block.parent_table() == Some("block"))
         .ok_or(notion_model::ModelError::Unavailable("block has no parent"))?;
-    let new_id = uuid::Uuid::new_v4().to_string();
+    let new_id = ctx.new_block_id()?;
     let pointer = Pointer::block(&new_id, &ctx.space_id);
     let value = json!({"id":new_id,"type":"text","space_id":ctx.space_id,
         "created_time":ctx.time_ms,"created_by_table":"notion_user","created_by_id":ctx.user_id,
-        "last_edited_time":ctx.time_ms,"crdt_data":CrdtText::empty().to_data(),"crdt_format_version":1});
+        "last_edited_time":ctx.time_ms});
     let operations = vec![
         Operation::new(pointer.clone(), &[], "set", value),
         Operation::update(

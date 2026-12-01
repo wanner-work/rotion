@@ -1,16 +1,16 @@
 //! WriteSender batching tests (tiny interval + fake transport).
 
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::AckFn;
 use crate::client::Client;
 use crate::error::Error;
 use crate::session::Session;
-use crate::transport::{fake, HttpRequest, HttpResponse, Transport};
+use crate::transport::{HttpRequest, HttpResponse, Transport, fake};
 
 struct Shim(Arc<fake::FakeTransport>);
 impl Transport for Shim {
@@ -35,7 +35,14 @@ impl crate::write_sender::WriteAck for AckCollector {
 /// (transactions, error description) as reported by the AckCollector.
 type AckRx = mpsc::Receiver<(Vec<Value>, Option<String>)>;
 
-fn setup(interval: Duration) -> (Arc<fake::FakeTransport>, Arc<Client>, super::WriteSender, AckRx) {
+fn setup(
+    interval: Duration,
+) -> (
+    Arc<fake::FakeTransport>,
+    Arc<Client>,
+    super::WriteSender,
+    AckRx,
+) {
     let t = Arc::new(fake::FakeTransport::new());
     let client = Client::with_transport(
         Session::new("tok", "user-1"),
@@ -45,11 +52,8 @@ fn setup(interval: Duration) -> (Arc<fake::FakeTransport>, Arc<Client>, super::W
     client.set_space_id(Some("space-1".into()));
     let (ack_tx, ack_rx) = mpsc::channel();
     let client = Arc::new(client);
-    let sender = super::WriteSender::with_interval(
-        client.clone(),
-        Box::new(AckCollector(ack_tx)),
-        interval,
-    );
+    let sender =
+        super::WriteSender::with_interval(client.clone(), Box::new(AckCollector(ack_tx)), interval);
     (t, client, sender, ack_rx)
 }
 
@@ -59,9 +63,9 @@ fn typing_transactions_batch_within_the_interval() {
     t.push_json(200, json!({}));
 
     // Three keystroke transactions land inside one window...
-    sender.queue(json!({"id": "t-1"}));
-    sender.queue(json!({"id": "t-2"}));
-    sender.queue(json!({"id": "t-3"}));
+    sender.queue(json!({"id": "t-1", "spaceId": "space-1"}));
+    sender.queue(json!({"id": "t-2", "spaceId": "space-1"}));
+    sender.queue(json!({"id": "t-3", "spaceId": "space-1"}));
 
     let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(err.is_none());
@@ -73,7 +77,7 @@ fn typing_transactions_batch_within_the_interval() {
     let body = fake::body_of(&seen[0]);
     assert_eq!(
         body["transactions"],
-        json!([{"id": "t-1"}, {"id": "t-2"}, {"id": "t-3"}])
+        json!([{"id": "t-1", "spaceId": "space-1"}, {"id": "t-2", "spaceId": "space-1"}, {"id": "t-3", "spaceId": "space-1"}])
     );
     assert!(body["requestId"].as_str().unwrap().len() == 36);
     assert_eq!(fake::url_of("saveTransactionsFanout"), seen[0].url);
@@ -84,9 +88,9 @@ fn structural_transaction_flushes_immediately() {
     let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
 
-    sender.queue(json!({"id": "typing-1"}));
+    sender.queue(json!({"id": "typing-1", "spaceId": "space-1"}));
     // Enter is structural: the batch goes out without waiting 60 seconds.
-    sender.queue_structural(json!({"id": "enter-1"}));
+    sender.queue_structural(json!({"id": "enter-1", "spaceId": "space-1"}));
 
     let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(err.is_none());
@@ -98,7 +102,7 @@ fn structural_transaction_flushes_immediately() {
 fn explicit_flush_sends_now() {
     let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
-    sender.queue(json!({"id": "t-1"}));
+    sender.queue(json!({"id": "t-1", "spaceId": "space-1"}));
     sender.flush();
     let (acked, _) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(acked.len(), 1);
@@ -110,20 +114,18 @@ fn failures_are_reported_with_the_batch() {
     let (t, _client, sender, ack_rx) = setup(Duration::from_millis(80));
     t.push(401, Vec::new(), "{}");
 
-    sender.queue(json!({"id": "t-1"}));
+    sender.queue(json!({"id": "t-1", "spaceId": "space-1"}));
     let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(acked.len(), 1);
     assert!(err.unwrap_or_default().contains("unauthorized"));
 }
 
 #[test]
-fn read_only_kill_switch_reports_batches_as_failed() {
+fn read_only_kill_switch_pauses_batches() {
     let (t, client, sender, ack_rx) = setup(Duration::from_millis(80));
     client.set_read_only(true);
-    sender.queue(json!({"id": "t-1"}));
-    let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(acked.len(), 1);
-    assert!(err.unwrap_or_default().contains("read-only"));
+    sender.queue(json!({"id": "t-1", "spaceId": "space-1"}));
+    assert!(ack_rx.recv_timeout(Duration::from_millis(200)).is_err());
     // Nothing left the client.
     assert!(t.seen().is_empty());
 }
@@ -139,7 +141,7 @@ fn ack_fn_adapter_works_for_closures() {
         })),
         Duration::from_millis(10),
     );
-    sender.queue(json!({"id": "1"}));
+    sender.queue(json!({"id": "1", "spaceId": "space-1"}));
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
     drop(sender);
 }
@@ -148,10 +150,42 @@ fn ack_fn_adapter_works_for_closures() {
 fn dropping_the_sender_flushes_the_last_batch() {
     let (t, _client, sender, ack_rx) = setup(Duration::from_millis(60_000));
     t.push_json(200, json!({}));
-    sender.queue(json!({"id": "final"}));
+    sender.queue(json!({"id": "final", "spaceId": "space-1"}));
     drop(sender);
     let (acked, err) = ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(err.is_none());
     assert_eq!(acked.len(), 1);
     assert_eq!(t.seen().len(), 1);
+}
+
+#[test]
+fn batches_are_routed_by_transaction_space() {
+    let (t, _client, sender, rx) = setup(Duration::from_millis(60_000));
+    t.push_json(200, json!({}));
+    t.push_json(200, json!({}));
+    sender.queue(json!({"id":"a", "spaceId":"space-a"}));
+    sender.queue_structural(json!({"id":"b", "spaceId":"space-b"}));
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let requests = t.seen();
+    assert_eq!(
+        fake::header_of(&requests[0], "x-notion-space-id").as_deref(),
+        Some("space-a")
+    );
+    assert_eq!(
+        fake::header_of(&requests[1], "x-notion-space-id").as_deref(),
+        Some("space-b")
+    );
+    assert_eq!(fake::header_of(&requests[0], "x-notion-cell-hint"), None);
+}
+
+#[test]
+fn permanent_server_error_is_classified() {
+    let e = Error::Http { status: 500, body: json!({"name":"CrdtAssertionError", "retryable":false, "debugMessage":"bad id", "errorId":"err-1"}).to_string() };
+    assert_eq!(e.rejection_message().as_deref(), Some("bad id"));
+    let e = Error::Http {
+        status: 500,
+        body: "{}".into(),
+    };
+    assert_eq!(e.rejection_message(), None);
 }

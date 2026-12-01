@@ -3,6 +3,7 @@ use super::*;
 impl CrdtText {
     /// Mark a suffix with an address usable by a subsequent slice move.
     pub fn split_text(&mut self, client: &ClientId, offset: usize) -> Result<Value> {
+        self.require_structural_editable()?;
         let id = self.allocate(client, 1)?;
         let args = json!({
             "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
@@ -68,7 +69,7 @@ impl CrdtText {
             };
         }
         let index = self.index_after_for_split(&origin)?;
-        self.items.insert(index, Item::Split { i: id, o: origin });
+        self.items.insert(index, Item::Split { i: id, o: origin, b: Vec::new(), a: Vec::new() });
         Ok(())
     }
 
@@ -86,6 +87,8 @@ impl CrdtText {
     }
 
     pub(crate) fn apply_move(&mut self, start: &ItemId, target: &mut Self, end: &ItemRef) -> Result<()> {
+        self.require_structural_editable()?;
+        target.require_structural_editable()?;
         let start_ref = ItemRef::Item(start.clone());
         let (start_index, _) = self.find(&start_ref)?;
         let (target_index, _) = target.find(end)?;
@@ -139,7 +142,7 @@ impl CrdtText {
         for item in &mut moved {
             let (id, len, origin) = match item {
                 Item::Text(run) => (run.i.clone(), run.units(), &mut run.o),
-                Item::Split { i, o } => (i.clone(), 1, o),
+                Item::Split { i, o, .. } => (i.clone(), 1, o),
                 _ => continue,
             };
             let origin_is_available = match origin {
@@ -193,11 +196,10 @@ impl CrdtText {
                     run.b.retain(|marker| &marker.i != id);
                     run.a.retain(|marker| &marker.i != id);
                 }
-                Item::Start { b, a } | Item::End { b, a } => {
+                Item::Start { b, a } | Item::End { b, a } | Item::Split { b, a, .. } => {
                     b.retain(|marker| &marker.i != id);
                     a.retain(|marker| &marker.i != id);
                 }
-                _ => (),
             }
         }
     }

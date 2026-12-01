@@ -18,7 +18,9 @@ impl AppState {
     /// Worker-to-UI events: login results, startup data.
     pub fn drain_events(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
-        let Some(events) = self.events.clone() else { return false };
+        let Some(events) = self.events.clone() else {
+            return false;
+        };
         while let Ok(event) = events.try_recv() {
             changed = true;
             match event {
@@ -58,7 +60,9 @@ impl AppState {
     pub fn drain_pump(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         let events: Vec<crate::sync::PumpEvent> = {
-            let Some(pump) = self.sync.pump() else { return false };
+            let Some(pump) = self.sync.pump() else {
+                return false;
+            };
             let mut batch = Vec::new();
             while let Ok(event) = pump.events().try_recv() {
                 batch.push(event);
@@ -76,9 +80,20 @@ impl AppState {
                     let effects = self.wq.step(crate::sync::WqEvent::Acked { count });
                     changed |= apply_wq_effects(self, effects);
                 }
-                crate::sync::PumpEvent::Failed { count, retryable, unauthorized, affected } => {
+                crate::sync::PumpEvent::Failed {
+                    count,
+                    retryable,
+                    unauthorized,
+                    rejection,
+                    affected,
+                } => {
                     // Rollback: resync everything the failed batch touched.
                     self.resync_records(&affected, tx);
+                    if let Some(message) = rejection {
+                        self.wq.pending = self.wq.pending.saturating_sub(count);
+                        self.toasts.show(message, None, now, TOAST_SECS);
+                        continue;
+                    }
                     let effects = self.wq.step(crate::sync::WqEvent::Failed {
                         count,
                         retryable,
@@ -96,7 +111,9 @@ impl AppState {
     pub fn drain_worker(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         let batch: Vec<notion_api::WorkerResult> = {
-            let Some(results) = self.sync.results() else { return false };
+            let Some(results) = self.sync.results() else {
+                return false;
+            };
             let mut batch = Vec::new();
             while let Ok(result) = results.try_recv() {
                 batch.push(result);
@@ -104,7 +121,9 @@ impl AppState {
             batch
         };
         for result in batch {
-            let Some(kind) = self.sync.take_kind(result.id) else { continue };
+            let Some(kind) = self.sync.take_kind(result.id) else {
+                continue;
+            };
             changed = true;
             self.apply_job(kind, result.result, tx);
         }
@@ -113,9 +132,15 @@ impl AppState {
 
     /// Remote quick-find results (debounced via rune Latest).
     pub fn drain_quick_find(&mut self, _tx: &mut Tx) -> bool {
-        let Some((query, response)) = self.quick_find.remote.take() else { return false };
-        if !self.quick_find.open { return false; }
-        if response.is_null() { return true; }
+        let Some((query, response)) = self.quick_find.remote.take() else {
+            return false;
+        };
+        if !self.quick_find.open {
+            return false;
+        }
+        if response.is_null() {
+            return true;
+        }
         self.merge_records(&response);
         let remote = crate::quick_find::parse_remote(&response);
         let local = crate::quick_find::local_hits(self, &query);
@@ -134,7 +159,10 @@ impl AppState {
             changed = true;
             use notion_editor::EditorEffect::*;
             match effect {
-                Commit { transactions, flush_now } => {
+                Commit {
+                    transactions,
+                    flush_now,
+                } => {
                     self.commit_transactions(&transactions, flush_now);
                     if flush_now {
                         tx.instant();
@@ -191,7 +219,9 @@ impl AppState {
         if let Some((attempt, due)) = self.wq.scheduled()
             && now >= due
         {
-            let effects = self.wq.step(crate::sync::WqEvent::RetryDue { attempt, now });
+            let effects = self
+                .wq
+                .step(crate::sync::WqEvent::RetryDue { attempt, now });
             changed |= apply_wq_effects(self, effects);
         }
         if let Some((_, due)) = self.wq.scheduled() {
@@ -222,21 +252,33 @@ impl AppState {
     // Job results.
     // ==================================================================
 
-    fn apply_job(&mut self, kind: crate::sync::JobKind, result: Result<Value, notion_api::Error>, tx: &mut Tx) -> bool {
+    fn apply_job(
+        &mut self,
+        kind: crate::sync::JobKind,
+        result: Result<Value, notion_api::Error>,
+        tx: &mut Tx,
+    ) -> bool {
         let value = match result {
             Ok(value) => value,
             Err(err) => {
                 if let crate::sync::JobKind::LoadPage(id) = &kind {
-                    self.page_errors.insert(id.clone(), format!("Could not load page: {err}"));
+                    self.page_errors
+                        .insert(id.clone(), format!("Could not load page: {err}"));
                 }
                 if let crate::sync::JobKind::SidebarRecords(ids) = &kind {
                     if let Some(space_id) = self.active_space.as_deref() {
-                        for (table, id) in ids { self.sidebar_requested.remove(&format!("{space_id}:{table}:{id}")); }
+                        for (table, id) in ids {
+                            self.sidebar_requested
+                                .remove(&format!("{space_id}:{table}:{id}"));
+                        }
                     }
                 }
                 if let crate::sync::JobKind::QueryDb { block_id } = &kind {
-                    self.page_errors.insert(block_id.clone(), format!("Could not load database: {err}"));
-                    if let Some(state) = self.db.get_mut(block_id) { state.loading = false; }
+                    self.page_errors
+                        .insert(block_id.clone(), format!("Could not load database: {err}"));
+                    if let Some(state) = self.db.get_mut(block_id) {
+                        state.loading = false;
+                    }
                 }
                 // Never let a failed poll block the next one.
                 self.sync.page_poll_busy = false;
@@ -268,7 +310,10 @@ impl AppState {
                 let merged = self.merge_records(&value);
                 self.refresh_spaces();
                 self.fetch_missing_sidebar_records();
-                for (space, view) in crate::session::missing_spaces(&self.records, self.user_id().unwrap_or_default()) {
+                for (space, view) in crate::session::missing_spaces(
+                    &self.records,
+                    self.user_id().unwrap_or_default(),
+                ) {
                     self.sync.submit_missing_space(space, view);
                 }
                 if let Some(space_id) = self.active_space.clone() {
@@ -288,12 +333,13 @@ impl AppState {
                 let merged = self.merge_records(&value);
                 self.fetch_missing_sidebar_records();
                 merged > 0
-            },
+            }
             crate::sync::JobKind::LoadPage(page_id) => {
                 self.page_errors.remove(&page_id);
                 let merged = self.merge_records(&value);
                 if self.records.get("block", &page_id).is_none() {
-                    self.page_errors.insert(page_id.clone(), "Page not found or unavailable".into());
+                    self.page_errors
+                        .insert(page_id.clone(), "Page not found or unavailable".into());
                 }
                 if merged > 0 && self.current_page() == Some(page_id.as_str()) {
                     self.notify_editor_records_changed();
@@ -340,12 +386,13 @@ impl AppState {
             crate::sync::JobKind::QueryDb { block_id, .. } => {
                 self.page_errors.remove(&block_id);
                 let merged = self.merge_records(&value);
-                let rows = value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect::<Vec<_>>();
+                let rows =
+                    value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| id.as_str().map(str::to_owned))
+                        .collect::<Vec<_>>();
                 let has_rows = !rows.is_empty();
                 if let Some(state) = self.db.get_mut(&block_id) {
                     state.rows = rows;
@@ -365,7 +412,8 @@ impl AppState {
         self.phase = Phase::Onboarding;
         self.onboarding.busy = false;
         self.onboarding.error = None;
-        self.onboarding_note = Some("Session expired - log in again. Pending changes are kept.".to_owned());
+        self.onboarding_note =
+            Some("Session expired - log in again. Pending changes are kept.".to_owned());
         self.wq.state = crate::sync::WqState::NeedsLogin;
         self.sync.disconnect();
         tx.instant();
@@ -378,22 +426,54 @@ impl AppState {
 
     /// Fetch missing records that are actually visible in the active sidebar.
     fn fetch_missing_sidebar_records(&mut self) {
-        let Some(space_id) = self.active_space.clone() else { return };
-        let Some(view) = self.active_space_view_id().and_then(|id| self.records.space_view(id)) else { return };
+        let Some(space_id) = self.active_space.clone() else {
+            return;
+        };
+        let Some(view) = self
+            .active_space_view_id()
+            .and_then(|id| self.records.space_view(id))
+        else {
+            return;
+        };
         let mut missing = Vec::new();
         for team in view.joined_teams() {
-            if self.records.team(team).is_none() { missing.push(("team", team.to_owned())); }
-        }
-        for kind in [crate::sidebar_tree::SectionKind::Favorites, crate::sidebar_tree::SectionKind::Private, crate::sidebar_tree::SectionKind::Teamspaces] {
-            for row in crate::sidebar_tree::section_rows(&self.records, kind, Some(&view), &self.sidebar) {
-                if !row.is_team && self.records.block(&row.page_id).is_none() { missing.push(("block", row.page_id)); }
+            if self.records.team(team).is_none() {
+                missing.push(("team", team.to_owned()));
             }
         }
-        let requests: Vec<_> = missing.into_iter().filter_map(|(table, id)| {
-            if !self.sidebar_requested.insert(format!("{space_id}:{table}:{id}")) { return None; }
-            Some(SyncRecordRequest::new(table, id, Some(space_id.clone()), -1))
-        }).collect();
-        if !requests.is_empty() { self.sync.submit_sidebar_records(space_id, requests); }
+        for kind in [
+            crate::sidebar_tree::SectionKind::Favorites,
+            crate::sidebar_tree::SectionKind::Private,
+            crate::sidebar_tree::SectionKind::Teamspaces,
+        ] {
+            for row in
+                crate::sidebar_tree::section_rows(&self.records, kind, Some(&view), &self.sidebar)
+            {
+                if !row.is_team && self.records.block(&row.page_id).is_none() {
+                    missing.push(("block", row.page_id));
+                }
+            }
+        }
+        let requests: Vec<_> = missing
+            .into_iter()
+            .filter_map(|(table, id)| {
+                if !self
+                    .sidebar_requested
+                    .insert(format!("{space_id}:{table}:{id}"))
+                {
+                    return None;
+                }
+                Some(SyncRecordRequest::new(
+                    table,
+                    id,
+                    Some(space_id.clone()),
+                    -1,
+                ))
+            })
+            .collect();
+        if !requests.is_empty() {
+            self.sync.submit_sidebar_records(space_id, requests);
+        }
     }
 
     /// Opens a location: in the active tab, or a new one. Loads what the
@@ -422,7 +502,11 @@ impl AppState {
                         Some("collection_view_page" | "collection_view")
                     )
                 });
-                if is_db { Location::Db(id.clone()) } else { location }
+                if is_db {
+                    Location::Db(id.clone())
+                } else {
+                    location
+                }
             }
             Location::Db(_) => location,
         }
@@ -445,8 +529,12 @@ impl AppState {
     /// Makes sure the active tab's location is loaded (stale-while-
     /// revalidate) and the db state exists.
     pub fn open_current_page(&mut self, tx: &mut Tx) {
-        let Some(tab) = self.tabs.active_tab() else { return };
-        let Some(entry) = tab.current().cloned() else { return };
+        let Some(tab) = self.tabs.active_tab() else {
+            return;
+        };
+        let Some(entry) = tab.current().cloned() else {
+            return;
+        };
         match &entry.location {
             Location::Page(page_id) => {
                 if crate::sidebar_tree::needs_fetch(&self.records, page_id) {
@@ -485,7 +573,11 @@ impl AppState {
 
     /// After login/launch: put something on screen when the tab is empty.
     fn ensure_first_page(&mut self, tx: &mut Tx) {
-        if self.tabs.active_tab().is_some_and(|tab| tab.current().is_some()) {
+        if self
+            .tabs
+            .active_tab()
+            .is_some_and(|tab| tab.current().is_some())
+        {
             return;
         }
         let first = self
@@ -503,8 +595,12 @@ impl AppState {
     /// Top-level pages of the active space view: favorites first, then
     /// teamspaces, then private.
     pub fn space_view_pages(&self) -> Vec<String> {
-        let Some(view_id) = self.active_space_view_id() else { return Vec::new() };
-        let Some(view) = self.records.space_view(view_id) else { return Vec::new() };
+        let Some(view_id) = self.active_space_view_id() else {
+            return Vec::new();
+        };
+        let Some(view) = self.records.space_view(view_id) else {
+            return Vec::new();
+        };
         let mut pages: Vec<String> = Vec::new();
         let mut push = |ids: Vec<&str>| {
             for id in ids {
@@ -525,7 +621,9 @@ impl AppState {
 
     /// The active tab's current location.
     pub fn active_location(&self) -> Option<Location> {
-        self.tabs.active_tab().and_then(|tab| tab.current().map(|entry| entry.location.clone()))
+        self.tabs
+            .active_tab()
+            .and_then(|tab| tab.current().map(|entry| entry.location.clone()))
     }
 
     /// The active tab's page id (databases excluded).
@@ -546,16 +644,28 @@ impl AppState {
             .get("block", &page_id)
             .map(|record| record.version as i64)
             .unwrap_or(-1);
-        let mut requests = vec![SyncRecordRequest::new("block", &page_id, Some(space_id.clone()), page_version)];
+        let mut requests = vec![SyncRecordRequest::new(
+            "block",
+            &page_id,
+            Some(space_id.clone()),
+            page_version,
+        )];
         if let Some(block) = self.records.get("block", &page_id) {
             for child in block.value["content"].as_array().into_iter().flatten() {
-                let Some(child_id) = child.as_str() else { continue };
+                let Some(child_id) = child.as_str() else {
+                    continue;
+                };
                 let version = self
                     .records
                     .get("block", child_id)
                     .map(|record| record.version as i64)
                     .unwrap_or(-1);
-                requests.push(SyncRecordRequest::new("block", child_id, Some(space_id.clone()), version));
+                requests.push(SyncRecordRequest::new(
+                    "block",
+                    child_id,
+                    Some(space_id.clone()),
+                    version,
+                ));
             }
         }
         Some(requests)
@@ -575,11 +685,17 @@ impl AppState {
 
     /// Resyncs records after a failed batch (rollback).
     pub fn resync_records(&mut self, ids: &[(String, String)], _tx: &mut Tx) {
-        let Some(space_id) = self.active_space.clone() else { return };
+        let Some(space_id) = self.active_space.clone() else {
+            return;
+        };
         let requests: Vec<SyncRecordRequest> = ids
             .iter()
             .map(|(table, id)| {
-                let space = if table == "block" { Some(space_id.clone()) } else { None };
+                let space = if table == "block" {
+                    Some(space_id.clone())
+                } else {
+                    None
+                };
                 SyncRecordRequest::new(table.clone(), id.clone(), space, -1)
             })
             .collect();
@@ -616,7 +732,9 @@ impl AppState {
     /// A sidebar row was expanded/collapsed.
     pub fn toggle_sidebar_row(&mut self, id: &str, tx: &mut Tx) {
         if self.sidebar.toggle(id) {
-            if self.records.team(id).is_none() && crate::sidebar_tree::needs_fetch(&self.records, id) {
+            if self.records.team(id).is_none()
+                && crate::sidebar_tree::needs_fetch(&self.records, id)
+            {
                 self.sync.submit_load_page(id);
             }
             self.fetch_missing_sidebar_records();
@@ -660,19 +778,24 @@ impl AppState {
             return;
         }
         let space_id = self.active_space.clone().unwrap_or_default();
-        self.quick_find.remote.request((client, space_id, query), |(client, space_id, query)| {
-            let response = client
-                .search_quick_find(&query, &space_id, &[], &[])
-                .unwrap_or(serde_json::Value::Null);
-            (query, response)
-        });
+        self.quick_find
+            .remote
+            .request((client, space_id, query), |(client, space_id, query)| {
+                let response = client
+                    .search_quick_find(&query, &space_id, &[], &[])
+                    .unwrap_or(serde_json::Value::Null);
+                (query, response)
+            });
     }
 
     // The write path lives in writes.rs.
 }
 
 /// Applies the write machine's effects (toasts, kill switch, resends).
-fn apply_wq_effects(s: &mut AppState, effects: rune::machine::Effects<crate::sync::WqEffect>) -> bool {
+fn apply_wq_effects(
+    s: &mut AppState,
+    effects: rune::machine::Effects<crate::sync::WqEffect>,
+) -> bool {
     let mut changed = false;
     for effect in effects {
         changed = true;
@@ -716,7 +839,12 @@ fn parse_mention_results(value: &Value) -> Vec<notion_editor::MentionResult> {
                         .collect::<String>()
                 })
                 .unwrap_or_else(|| "Untitled".to_owned());
-            Some(MentionResult { kind: MentionKind::Page, id, title, icon: None })
+            Some(MentionResult {
+                kind: MentionKind::Page,
+                id,
+                title,
+                icon: None,
+            })
         })
         .collect()
 }
@@ -728,7 +856,10 @@ pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
         client.set_space_id(Some(space_id.to_owned()));
     }
     if let Some(store) = s.store.as_ref().map(|store| store.handle().clone()) {
-        store.kv_set("active_space", &serde_json::to_string(space_id).unwrap_or_default());
+        store.kv_set(
+            "active_space",
+            &serde_json::to_string(space_id).unwrap_or_default(),
+        );
     }
     s.workspace_menu = false;
     s.sidebar.expanded.clear();
@@ -743,7 +874,10 @@ pub fn set_tab_location(s: &mut AppState, location: Location) {
     let location = s.resolved_location(location);
     s.tabs.open(location.clone());
     if let Some(tab) = s.tabs.active_tab_mut() {
-        tab.entries = vec![Entry { location, scroll_y: 0.0 }];
+        tab.entries = vec![Entry {
+            location,
+            scroll_y: 0.0,
+        }];
         tab.cursor = 0;
     }
 }

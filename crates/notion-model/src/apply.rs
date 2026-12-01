@@ -135,6 +135,12 @@ impl<'a> Staged<'a> {
             let key = (op.pointer.table.clone(), op.pointer.id.clone());
             let previous = self.changed.get(&key).or_else(|| self.base.record(&op.pointer));
             let mut record = Record::new(args.clone(), previous.and_then(|r| r.role.clone()));
+            // Legacy block sets are upgraded server-side; mirror that locally.
+            if op.pointer.table == "block" && record.value.get("crdt_data").is_none()
+                && args.get("id").is_some() && args.get("type").is_some() {
+                record.value["crdt_data"] = CrdtText::for_block_property(&op.pointer.id, "title").to_data();
+                record.value["crdt_format_version"] = json!(1);
+            }
             record.version = record.version.max(previous.map_or(0, |r| r.version));
             // Space is metadata, even on a primitive set without space_id.
             if record.space_id().is_none() && let Some(space_id) = &op.pointer.space_id {
@@ -255,8 +261,23 @@ impl<'a> Staged<'a> {
 
     fn text(&mut self, op: &Operation) -> Result<Vec<Operation>> {
         let client = self.client;
+        // Undo marker/reinsertion allocation shares the same Lamport clock
+        // as every loaded slice of this text instance.
+        let nested = self.changed.get(&(op.pointer.table.clone(), op.pointer.id.clone()))
+            .or_else(|| self.base.record(&op.pointer))
+            .and_then(|r| CrdtText::from_data(&r.value["crdt_data"]).ok())
+            .is_some_and(|text| text.is_nested());
+        if nested && op.command == "splitText" {
+            return Err(ModelError::Unavailable("nested text slices cannot yet be split or merged"));
+        }
+        let properties: Vec<Value> = if nested && client.is_some() {
+            self.base.iter().filter(|(table, _, _)| *table == "block")
+                .map(|(_, _, record)| record.value["crdt_data"]["title"].clone())
+                .chain(self.changed.values().map(|r| r.value["crdt_data"]["title"].clone())).collect()
+        } else { Vec::new() };
         let record = self.edit(&op.pointer)?;
         let mut text = load_text(record, &op.args)?;
+        for property in &properties { text.observe_property(property); }
         let inverse = match op.command.as_str() {
             "insertText" => {
                 text.apply_insert(&op.args)?;
@@ -322,8 +343,13 @@ impl<'a> Staged<'a> {
         let byte = target.slice_offset(&end)?;
         let undo_source_end = source.slice_offset(&ItemRef::Item(start.clone()))?;
         let moved_len = source.len() - undo_source_end;
+        let source_before = source.clone();
         source.apply_move(&start, &mut target, &end)?;
-        store_text(target_record, &target);
+        if op.command == "moveTextSliceIntoBlock" && moved_len > 0 {
+            target_record.value["crdt_data"]["title"] = target.nested_move_property(&source_before, &start);
+        } else {
+            store_text(target_record, &target);
+        }
         store_text(self.edit(&op.pointer)?, &source);
 
         if let Some(client) = self.client && moved_len > 0 {
@@ -435,6 +461,7 @@ fn patch_object(value: &mut Value, args: &Value) -> Option<()> {
 
 fn load_text(record: &Record, args: &Value) -> Result<CrdtText> {
     let text = CrdtText::from_data(&record.value["crdt_data"])?;
+    text.require_editable()?;
     if args["textInstanceId"].as_str().is_some_and(|id| id != text.text_instance_id)
         || args["searchLabel"].as_str().is_some_and(|label| label != text.search_label)
     {

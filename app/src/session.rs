@@ -34,7 +34,9 @@ impl AppState {
     pub fn start_login(&mut self) {
         self.onboarding.busy = true;
         self.onboarding.error = None;
-        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else { return };
+        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else {
+            return;
+        };
         notion_api::auth::login::open_login_window(Box::new(move |result| {
             let _ = tx.send(AppEvent::LoginDone(result));
             waker();
@@ -58,7 +60,9 @@ impl AppState {
     /// App start (on_ready): read the keychain on a worker; a session
     /// continues the normal startup, none shows onboarding.
     pub fn start_from_keychain(&mut self, _tx: &mut Tx) {
-        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else { return };
+        let Some((tx, waker)) = self.events_tx.clone().zip(self.waker.clone()) else {
+            return;
+        };
         std::thread::Builder::new()
             .name("notion-keychain".into())
             .spawn(move || {
@@ -129,7 +133,9 @@ impl AppState {
 
         // Records from cache.
         for record in &data.records {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.value_json) else { continue };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.value_json) else {
+                continue;
+            };
             self.records.merge_response(&serde_json::json!({
                 record.table_name.clone(): {
                     record.id.clone(): { "value": { "value": value }, "version": record.version }
@@ -154,7 +160,11 @@ impl AppState {
 
         // Client + worker pool + write pump.
         let client = Arc::new(notion_api::Client::new(data.session, data.version));
-        let store = self.store.as_ref().map(|store| store.handle().clone()).expect("store open");
+        let store = self
+            .store
+            .as_ref()
+            .map(|store| store.handle().clone())
+            .expect("store open");
         let waker = self.waker.clone().expect("waker attached in setup");
         self.sync.connect(client, store, waker);
         if data.pending > 0 {
@@ -183,7 +193,12 @@ impl AppState {
         // Stale-while-revalidate: show the cache, refresh from the server.
         self.refresh_spaces();
         self.sync.submit_spaces_initial();
-        crate::session::refresh_client_version(self.store.as_ref().map(|s| s.handle().clone()).expect("store"));
+        crate::session::refresh_client_version(
+            self.store
+                .as_ref()
+                .map(|s| s.handle().clone())
+                .expect("store"),
+        );
         self.open_current_page(tx);
         tx.instant();
     }
@@ -195,15 +210,23 @@ impl AppState {
         let mut spaces = Vec::new();
         // user_root.space_view_pointers lists every workspace's view.
         if let Some(root) = self.records.get("user_root", &user_id) {
-            for pointer in root.value["space_view_pointers"].as_array().into_iter().flatten() {
-                let Some(view_id) = pointer["id"].as_str() else { continue };
+            for pointer in root.value["space_view_pointers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let Some(view_id) = pointer["id"].as_str() else {
+                    continue;
+                };
                 let space_id = pointer["spaceId"].as_str().map(str::to_owned).or_else(|| {
                     self.records
                         .get("space_view", view_id)
                         .and_then(|view| view.space_id().map(str::to_owned))
                 });
                 let Some(space_id) = space_id else { continue };
-                if left_space(&root.value, &space_id) { continue; }
+                if left_space(&root.value, &space_id) {
+                    continue;
+                }
                 let space = self.records.space(&space_id);
                 spaces.push(crate::state::SpaceInfo {
                     name: space
@@ -222,7 +245,11 @@ impl AppState {
             let views: Vec<(String, String)> = self
                 .records
                 .table("space_view")
-                .filter_map(|(id, record)| record.space_id().map(|space| (id.to_owned(), space.to_owned())))
+                .filter_map(|(id, record)| {
+                    record
+                        .space_id()
+                        .map(|space| (id.to_owned(), space.to_owned()))
+                })
                 .collect();
             for (view_id, space_id) in views {
                 if spaces.iter().any(|s| s.id == space_id) {
@@ -242,7 +269,12 @@ impl AppState {
             }
         }
         self.spaces = spaces;
-        if self.active_space.is_none() || !self.spaces.iter().any(|s| Some(&s.id) == self.active_space.as_ref()) {
+        if self.active_space.is_none()
+            || !self
+                .spaces
+                .iter()
+                .any(|s| Some(&s.id) == self.active_space.as_ref())
+        {
             self.active_space = self.spaces.first().map(|s| s.id.clone());
         }
         if let Some(client) = self.sync.client.clone() {
@@ -251,23 +283,39 @@ impl AppState {
     }
 }
 
-
 fn short_space_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
 fn left_space(root: &serde_json::Value, space_id: &str) -> bool {
-    root["left_spaces"].as_array().into_iter().flatten().any(|v| v.as_str() == Some(space_id))
+    root["left_spaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|v| v.as_str() == Some(space_id))
 }
 
 pub fn missing_spaces(records: &notion_model::RecordMap, user_id: &str) -> Vec<(String, String)> {
-    let Some(root) = records.get("user_root", user_id) else { return Vec::new() };
-    root.value["space_view_pointers"].as_array().into_iter().flatten().filter_map(|p| {
-        let view = p["id"].as_str()?;
-        let space = p["spaceId"].as_str().or_else(|| records.get("space_view", view).and_then(|v| v.space_id()))?;
-        if left_space(&root.value, space) || (records.get("space", space).is_some() && records.get("space_view", view).is_some()) { return None; }
-        Some((space.to_owned(), view.to_owned()))
-    }).collect()
+    let Some(root) = records.get("user_root", user_id) else {
+        return Vec::new();
+    };
+    root.value["space_view_pointers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let view = p["id"].as_str()?;
+            let space = p["spaceId"]
+                .as_str()
+                .or_else(|| records.get("space_view", view).and_then(|v| v.space_id()))?;
+            if left_space(&root.value, space)
+                || (records.get("space", space).is_some() && records.get("space_view", view).is_some())
+            {
+                return None;
+            }
+            Some((space.to_owned(), view.to_owned()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -276,15 +324,24 @@ mod workspace_tests {
     #[test]
     fn finds_missing_spaces_and_excludes_left() {
         let mut records = notion_model::RecordMap::new();
-        records.merge_response(&serde_json::json!({"user_root":{"u":{"value":{"value":{"id":"u", "version":1, "left_spaces":["left"], "space_view_pointers":[{"id":"v1","spaceId":"s1"},{"id":"v2","spaceId":"s2"},{"id":"v3","spaceId":"left"}]}}}},"space":{"s1":{"value":{"value":{"id":"s1","version":1}}}},"space_view":{"v1":{"value":{"value":{"id":"v1","version":1}}}}}));
-        assert_eq!(missing_spaces(&records, "u"), vec![("s2".into(), "v2".into())]);
+        records.merge_response(&serde_json::json!({"user_root":{"u":{"value":{"value":{"id":"u", "version":1, "left_spaces":["left"], "space_view_pointers":[{"id":"v1","spaceId":"s1"},{"id":"v2","spaceId":"s2"},{"id":"v3","spaceId":"left"}]}}}},"space":{"s1":{"value":{"value":{"id":"s1","version":1,"short_id":1}}}},"space_view":{"v1":{"value":{"value":{"id":"v1","version":1}}}}}));
+        assert_eq!(
+            missing_spaces(&records, "u"),
+            vec![("s2".into(), "v2".into())]
+        );
     }
 }
 
 /// The startup worker: everything blocking (keychain, store, records, kv)
 /// off the UI thread, one message back through the event channel.
-fn spawn_startup(session: Session, events: Option<crossbeam_channel::Sender<AppEvent>>, waker: Option<rune::Waker>) {
-    let (Some(tx), Some(waker)) = (events, waker) else { return };
+fn spawn_startup(
+    session: Session,
+    events: Option<crossbeam_channel::Sender<AppEvent>>,
+    waker: Option<rune::Waker>,
+) {
+    let (Some(tx), Some(waker)) = (events, waker) else {
+        return;
+    };
     std::thread::Builder::new()
         .name("notion-startup".into())
         .spawn(move || {
@@ -294,7 +351,9 @@ fn spawn_startup(session: Session, events: Option<crossbeam_channel::Sender<AppE
                 .as_deref()
                 .and_then(|dir| Store::open(dir).ok());
             let Some(store) = store else {
-                let _ = tx.send(AppEvent::StartupFailed("Could not open local storage".into()));
+                let _ = tx.send(AppEvent::StartupFailed(
+                    "Could not open local storage".into(),
+                ));
                 waker();
                 return;
             };
@@ -306,7 +365,8 @@ fn spawn_startup(session: Session, events: Option<crossbeam_channel::Sender<AppE
             let cached_version = handle.kv_get("client_version").ok().flatten();
             // Start from the cached version or the pinned fallback; the real
             // one is refreshed in the background once the app is ready.
-            let version = cached_version.unwrap_or_else(|| notion_api::FALLBACK_CLIENT_VERSION.to_owned());
+            let version =
+                cached_version.unwrap_or_else(|| notion_api::FALLBACK_CLIENT_VERSION.to_owned());
             let _ = tx.send(AppEvent::StartupLoaded(Box::new(StartupData {
                 session,
                 version,
@@ -327,7 +387,10 @@ pub fn refresh_client_version(store: StoreHandle) {
         .name("notion-version".into())
         .spawn(move || {
             let version = notion_api::fetch_version::fetch_client_version();
-            store.kv_set("client_version", &serde_json::to_string(&version).unwrap_or_default());
+            store.kv_set(
+                "client_version",
+                &serde_json::to_string(&version).unwrap_or_default(),
+            );
         })
         .ok();
 }
@@ -341,7 +404,11 @@ pub fn refresh_client_version(store: StoreHandle) {
 pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
     let busy = s.onboarding.busy;
-    let button_label = if busy { "Opening login…" } else { "Log in with Notion" };
+    let button_label = if busy {
+        "Opening login…"
+    } else {
+        "Log in with Notion"
+    };
     let login = row()
         .key("login-button")
         .w_full()
@@ -349,7 +416,10 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .center()
         .radius(8.0)
         .fill(p.button)
-        .hover(p.button.mix(if p.dark { Color::BLACK } else { Color::WHITE }, 0.08))
+        .hover(
+            p.button
+                .mix(if p.dark { Color::BLACK } else { Color::WHITE }, 0.08),
+        )
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .role("button")
         .label("Log in with Notion")
@@ -364,9 +434,17 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         })
         .gap(8.0)
         .child(icons::ic(&icons::LOG_IN, 16.0, p.button_text))
-        .child(text(button_label).font(notion_ui::TextStyles::CHROME_LARGE).color(p.button_text));
+        .child(
+            text(button_label)
+                .font(notion_ui::TextStyles::CHROME_LARGE)
+                .color(p.button_text),
+        );
 
-    let toggle_label = if s.onboarding.show_token { "Hide token sign-in" } else { "Use a token instead" };
+    let toggle_label = if s.onboarding.show_token {
+        "Hide token sign-in"
+    } else {
+        "Use a token instead"
+    };
     let token_toggle = row()
         .key("token-toggle")
         .h(32.0)
@@ -386,8 +464,20 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             s.onboarding.show_token = !s.onboarding.show_token;
             tx.motion(rune::Spring::new(0.22, 0.0));
         })
-        .child(icons::ic(if s.onboarding.show_token { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0, p.text_faint))
-        .child(text(toggle_label).font(notion_ui::TextStyles::CHROME).color(p.text_muted));
+        .child(icons::ic(
+            if s.onboarding.show_token {
+                &icons::CHEVRON_DOWN
+            } else {
+                &icons::CHEVRON_RIGHT
+            },
+            13.0,
+            p.text_faint,
+        ))
+        .child(
+            text(toggle_label)
+                .font(notion_ui::TextStyles::CHROME)
+                .color(p.text_muted),
+        );
 
     let token_form = s.onboarding.show_token.then(|| {
         let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
@@ -409,7 +499,11 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .press_on_return()
             .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
             .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
-            .child(text("Continue with token").font(notion_ui::TextStyles::CHROME_MEDIUM).color(p.text));
+            .child(
+                text("Continue with token")
+                    .font(notion_ui::TextStyles::CHROME_MEDIUM)
+                    .color(p.text),
+            );
         col()
             .key("token-form")
             .w_full()
@@ -427,70 +521,83 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(paste)
     });
 
-    let error = s.onboarding.error.clone().or_else(|| s.onboarding_note.clone()).map(|message| {
-        row()
-            .w_full()
-            .h_fit()
-            .px(10.0)
-            .py(8.0)
-            .gap(7.0)
-            .radius(8.0)
-            .fill(p.danger.alpha(0.06))
-            .border(1.0, p.danger.alpha(0.22))
-            .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
-            .child(text(message).font(notion_ui::TextStyles::CHROME_SMALL).color(p.danger).wrap().grow(1.0))
-    });
-
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .fill(p.sidebar_bg)
-        .child(
-            col()
-                .key("onboarding-card")
-                .w(420.0)
-                .padding(32.0)
-                .gap(18.0)
-                .fill(p.surface)
-                .radius(14.0)
-                .border(1.0, p.border)
-                .shadow(12.0, 32.0, p.shadow)
+    let error = s
+        .onboarding
+        .error
+        .clone()
+        .or_else(|| s.onboarding_note.clone())
+        .map(|message| {
+            row()
+                .w_full()
+                .h_fit()
+                .px(10.0)
+                .py(8.0)
+                .gap(7.0)
+                .radius(8.0)
+                .fill(p.danger.alpha(0.06))
+                .border(1.0, p.danger.alpha(0.22))
+                .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
                 .child(
-                    col()
-                        .w_full()
-                        .gap(10.0)
-                        .center()
-                        .child(
-                            row()
-                                .size(44.0, 44.0)
-                                .center()
-                                .fill(p.button)
-                                .radius(12.0)
-                                .child(text("N").font(notion_ui::TextStyles::CHROME_TITLE).color(p.button_text)),
-                        )
-                        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_TITLE).color(p.text))
-                        .child(
-                            text("A fast, native home for your Notion workspace.")
-                                .font(notion_ui::TextStyles::CHROME)
-                                .color(p.text_muted),
-                        ),
+                    text(message)
+                        .font(notion_ui::TextStyles::CHROME_SMALL)
+                        .color(p.danger)
+                        .wrap()
+                        .grow(1.0),
                 )
-                .child(row().h(4.0))
-                .child(login)
-                .child(token_toggle)
-                .children(token_form)
-                .children(error),
-        )
+        });
+
+    col().w_full().h_full().center().fill(p.sidebar_bg).child(
+        col()
+            .key("onboarding-card")
+            .w(420.0)
+            .padding(32.0)
+            .gap(18.0)
+            .fill(p.surface)
+            .radius(14.0)
+            .border(1.0, p.border)
+            .shadow(12.0, 32.0, p.shadow)
+            .child(
+                col()
+                    .w_full()
+                    .gap(10.0)
+                    .center()
+                    .child(
+                        row()
+                            .size(44.0, 44.0)
+                            .center()
+                            .fill(p.button)
+                            .radius(12.0)
+                            .child(
+                                text("N")
+                                    .font(notion_ui::TextStyles::CHROME_TITLE)
+                                    .color(p.button_text),
+                            ),
+                    )
+                    .child(
+                        text("Notion Rune")
+                            .font(notion_ui::TextStyles::CHROME_TITLE)
+                            .color(p.text),
+                    )
+                    .child(
+                        text("A fast, native home for your Notion workspace.")
+                            .font(notion_ui::TextStyles::CHROME)
+                            .color(p.text_muted),
+                    ),
+            )
+            .child(row().h(4.0))
+            .child(login)
+            .child(token_toggle)
+            .children(token_form)
+            .children(error),
+    )
 }
 
 /// A tiny splash for the launch phase.
 pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .fill(p.sidebar_bg)
-        .child(text("Notion Rune").font(notion_ui::TextStyles::CHROME_LARGE).color(p.text_faint))
+    col().w_full().h_full().center().fill(p.sidebar_bg).child(
+        text("Notion Rune")
+            .font(notion_ui::TextStyles::CHROME_LARGE)
+            .color(p.text_faint),
+    )
 }

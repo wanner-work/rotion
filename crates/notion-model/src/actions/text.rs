@@ -19,8 +19,9 @@ pub fn replace_text(
     map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, content: &str,
 ) -> Result<Action> {
     let block = block(map, context, id)?;
-    let mut text = editable_text(block)?;
+    let mut text = editable_text(map, block)?;
     let start = range.start;
+    let nested = text.is_nested();
     let mut ops = Vec::new();
     if !range.is_empty() {
         ops.push(Operation::text(context.block(id), "deleteText", text.delete_text(range)?));
@@ -35,13 +36,20 @@ pub fn replace_text(
         return Err(ModelError::Unavailable("empty edit"));
     }
     let action = if block.block_type() == "code" { "CodeBlockValue.handleMutation" } else { "Text.handleMutation" };
-    build(map, context, action, ops, &[id], CaretHint::text(id, start + content.len()))
+    let mut edited = vec![id];
+    if nested {
+        if let Some(parent) = block.parent_id().filter(|parent| *parent != id)
+            .filter(|_| block.parent_table().is_none_or(|table| table == "block")) {
+            if map.block(parent).is_some() { edited.push(parent); }
+        }
+    }
+    build(map, context, action, ops, &edited, CaretHint::text(id, start + content.len()))
 }
 
 pub fn annotate_selection(
     map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, mark: &Mark,
 ) -> Result<Action> {
-    let mut text = editable_text(block(map, context, id)?)?;
+    let mut text = editable_text(map, block(map, context, id)?)?;
     let args = text.add_annotation(&context.client_id, range, mark)?;
     annotate_action(map, context, id, Operation::text(context.block(id), "addAnnotation", args))
 }
@@ -52,7 +60,7 @@ pub fn annotate_selection(
 pub fn remove_annotation(
     map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, mark: &Mark,
 ) -> Result<Action> {
-    let mut text = editable_text(block(map, context, id)?)?;
+    let mut text = editable_text(map, block(map, context, id)?)?;
     let args = text.remove_annotation(&context.client_id, range, mark)?;
     annotate_action(map, context, id, Operation::text(context.block(id), "removeAnnotation", args))
 }
@@ -63,7 +71,7 @@ pub fn remove_annotation(
 pub fn toggle_annotation(
     map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, mark: &Mark,
 ) -> Result<Action> {
-    let text = editable_text(block(map, context, id)?)?;
+    let text = editable_text(map, block(map, context, id)?)?;
     if text.range_has_mark(&range, mark)? {
         remove_annotation(map, context, id, range, mark)
     } else {
@@ -94,7 +102,7 @@ pub fn insert_mention(
     if !mark.is_mention() {
         return Err(ModelError::Unavailable("invalid mention mark"));
     }
-    let mut text = editable_text(block(map, context, id)?)?;
+    let mut text = editable_text(map, block(map, context, id)?)?;
     let start = query.start;
     let mut ops = Vec::new();
     if query.start != query.end {

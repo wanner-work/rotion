@@ -11,6 +11,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
     &[
         ("onboarding", onboarding),
         ("shell", shell),
+        ("many-tabs", many_tabs),
         ("workspaces", workspaces),
         ("loading", loading),
         ("refreshing", refreshing),
@@ -62,6 +63,22 @@ fn onboarding(s: &mut AppState) {
 
 fn shell(s: &mut AppState) {
     install_world(s);
+}
+
+fn many_tabs(s: &mut AppState) {
+    install_world(s);
+    for location in [
+        Location::Page("page-projects".into()),
+        Location::Page("page-roadmap".into()),
+        Location::Page("page-lab".into()),
+        Location::Page("page-notes".into()),
+        Location::Page("page-child".into()),
+        Location::Page("page-team".into()),
+    ] {
+        s.tabs.open_new(location);
+    }
+    s.tabs.active = 2;
+    s.flattened = crate::page_host::flattened_blocks(s);
 }
 
 fn loading(s: &mut AppState) {

@@ -125,12 +125,18 @@ pub struct AppState {
 
 /// Milliseconds since the epoch, for transactions and edited-time touches.
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Seconds since the epoch, for cookie expiry checks.
 pub fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 impl AppState {
@@ -140,7 +146,9 @@ impl AppState {
 
     /// The session's user id, if signed in.
     pub fn user_id(&self) -> Option<&str> {
-        self.session.as_ref().map(|session| session.user_id.as_str())
+        self.session
+            .as_ref()
+            .map(|session| session.user_id.as_str())
     }
 
     /// Everything the editor needs to build actions in handlers.
@@ -186,14 +194,20 @@ impl AppState {
             Some(tab) => &mut tab.editor,
             None => unreachable!("tabs always hold a placeholder editor"),
         };
-        EditorMut { editor, records, env }
+        EditorMut {
+            editor,
+            records,
+            env,
+        }
     }
 
     /// Persists the tab strip (history + cursor, with the active entry's
     /// scroll) into the store's kv.
     pub fn persist_tabs(&mut self) {
         self.tabs.save_active_scroll();
-        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else { return };
+        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else {
+            return;
+        };
         let snapshot = serde_json::to_string(&self.tabs.snapshot()).unwrap_or_default();
         store.kv_set("tabs", &snapshot);
     }
@@ -212,5 +226,4 @@ impl AppState {
         }
         count
     }
-
 }

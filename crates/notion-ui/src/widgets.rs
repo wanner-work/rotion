@@ -15,6 +15,7 @@ pub fn icon_button<S: 'static>(
         .size(28.0, 28.0)
         .center()
         .radius(6.0)
+        .fill(Color::TRANSPARENT)
         .hover_fill(p.hover)
         .press_fill(p.active)
         .hover_motion(HOVER_FADE, HOVER_FADE)
@@ -112,9 +113,13 @@ pub fn tab_item<S: 'static>(
     open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     row()
-        .h(28.0)
+        .w_fit()
+        .min_w(120.0)
+        .max_w(220.0)
+        .shrink()
+        .h(30.0)
         .px(10.0)
-        .gap(7.0)
+        .gap(6.0)
         .center_y()
         .radius(8.0)
         .fill(if selected { p.active } else { Color::TRANSPARENT })
@@ -132,7 +137,10 @@ pub fn tab_item<S: 'static>(
             text(title)
                 .font(T::CHROME_MEDIUM)
                 .color(if selected { p.text } else { p.text_muted })
-                .truncate(),
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
         )
 }
 

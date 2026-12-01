@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use serde_json::Value;
 
 use crate::bodies::transactions_envelope;
@@ -170,9 +170,35 @@ fn send_batch(client: &Arc<Client>, ack: &mut Box<dyn WriteAck>, batch: &mut Vec
         return;
     }
     let transactions = std::mem::take(batch);
-    match client.save_transactions_fanout(transactions_envelope(transactions.clone())) {
-        Ok(_) => ack.on_acked(&transactions),
-        Err(e) => ack.on_failed(&transactions, &e),
+    // A paused queue remains durable in the caller's store. Never turn the
+    // kill switch itself into another failure/retry loop.
+    if client.is_read_only() {
+        return;
+    }
+    // Preserve order, including when the user switches between workspaces.
+    let mut start = 0;
+    while start < transactions.len() {
+        let space = transactions[start]["spaceId"].as_str();
+        let mut end = start + 1;
+        while end < transactions.len() && transactions[end]["spaceId"].as_str() == space {
+            end += 1;
+        }
+        let group = &transactions[start..end];
+        match client.save_transactions_fanout(transactions_envelope(group.to_vec())) {
+            Ok(_) => ack.on_acked(group),
+            Err(e) if group.len() > 1 && e.rejection_message().is_some() => {
+                // Isolate the offending transaction so unrelated edits survive.
+                for tx in group {
+                    let one = std::slice::from_ref(tx);
+                    match client.save_transactions_fanout(transactions_envelope(one.to_vec())) {
+                        Ok(_) => ack.on_acked(one),
+                        Err(error) => ack.on_failed(one, &error),
+                    }
+                }
+            }
+            Err(e) => ack.on_failed(group, &e),
+        }
+        start = end;
     }
 }
 

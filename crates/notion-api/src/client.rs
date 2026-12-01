@@ -88,6 +88,7 @@ pub struct Client {
     session: Mutex<Session>,
     client_version: String,
     active_space_id: Mutex<Option<String>>,
+    pub(crate) space_cells: Mutex<std::collections::HashMap<String, String>>,
     /// Kill switch: when true, every write endpoint returns Error::ReadOnly.
     read_only: Arc<AtomicBool>,
     /// token_v2 renewed via a Set-Cookie response header, for persistence.
@@ -112,6 +113,7 @@ impl Client {
             session: Mutex::new(session),
             client_version: client_version.into(),
             active_space_id: Mutex::new(None),
+            space_cells: Mutex::new(std::collections::HashMap::new()),
             read_only: Arc::new(AtomicBool::new(false)),
             renewed_token_v2: Mutex::new(None),
             search_flow_counter: AtomicU64::new(0),
@@ -178,10 +180,7 @@ impl Client {
         let mut headers: Vec<(String, String)> = vec![
             ("content-type".into(), "application/json".into()),
             ("cookie".into(), session.cookie_header()),
-            (
-                "notion-client-version".into(),
-                self.client_version.clone(),
-            ),
+            ("notion-client-version".into(), self.client_version.clone()),
             ("notion-audit-log-platform".into(), "web".into()),
             (
                 "x-notion-active-user-header".into(),
@@ -222,15 +221,24 @@ impl Client {
         if write && self.is_read_only() {
             return Err(Error::ReadOnly);
         }
-        let payload =
-            serde_json::to_vec(body).map_err(|e| Error::BadResponse(e.to_string()))?;
+        let payload = serde_json::to_vec(body).map_err(|e| Error::BadResponse(e.to_string()))?;
         let url = format!("{BASE_URL}{endpoint}");
-        self.request_with_retries(
-            url,
-            Method::Post,
-            self.api_headers(extra_headers),
-            Some(payload),
-        )
+        let mut headers = self.api_headers(extra_headers);
+        if matches!(endpoint, "saveTransactionsFanout" | "saveTransactionsMain") {
+            headers.retain(|(name, _)| {
+                !name.eq_ignore_ascii_case("x-notion-cell-hint")
+                    && !name.eq_ignore_ascii_case("x-notion-cell-hint-source")
+            });
+            if let Some(space) = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("x-notion-space-id"))
+                .map(|(_, value)| value)
+                && let Some(cell) = self.space_cells.lock().unwrap().get(space)
+            {
+                headers.push(("x-notion-cell-hint".into(), cell.clone()));
+            }
+        }
+        self.request_with_retries(url, Method::Post, headers, Some(payload))
     }
 
     /// One request through the transport with 429/Retry-After handling.
@@ -255,7 +263,17 @@ impl Client {
                     self.capture_renewed_token(&response);
                     return response.json();
                 }
-                401 | 403 => return Err(Error::Unauthorized),
+                401 => return Err(Error::Unauthorized),
+                403 => {
+                    let error = Error::Http {
+                        status: 403,
+                        body: response.text(),
+                    };
+                    if error.rejection_message().is_some() {
+                        return Err(error);
+                    }
+                    return Err(Error::Unauthorized);
+                }
                 429 => {
                     attempt += 1;
                     if attempt > MAX_429_RETRIES {
@@ -266,16 +284,15 @@ impl Client {
                         .and_then(parse_retry_after)
                         .unwrap_or_else(|| {
                             // Exponential backoff when the header is absent.
-                            BASE_BACKOFF
-                                .saturating_mul(1u32 << (attempt - 1).min(4))
+                            BASE_BACKOFF.saturating_mul(1u32 << (attempt - 1).min(4))
                         });
                     std::thread::sleep(wait.min(MAX_RETRY_SLEEP));
                 }
                 status => {
                     return Err(Error::Http {
                         status,
-                        body: response.text().chars().take(512).collect(),
-                    })
+                        body: response.text(),
+                    });
                 }
             }
         }

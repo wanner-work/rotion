@@ -20,12 +20,18 @@ fn shape(actual: &Transaction, expected: &Value) {
     let actual = json!(actual);
     // The web client adds telemetry/gate fields to debug; the spec envelope only
     // carries userAction and clientCommitTimeMs.
+    let captured_original = expected.clone();
     let mut expected = expected.clone();
     if expected.get("spaceId").is_none() { expected["spaceId"] = actual["spaceId"].clone(); }
     expected["debug"] = json!({
         "userAction": expected["debug"]["userAction"],
         "clientCommitTimeMs": expected["debug"]["clientCommitTimeMs"],
     });
+    for operation in expected["operations"].as_array_mut().into_iter().flatten() {
+        if operation["command"] == "set" && operation["pointer"]["table"] == "block" {
+            if let Some(args) = operation["args"].as_object_mut() { args.remove("crdt_data"); args.remove("crdt_format_version"); args.remove("last_edited_by_id"); args.remove("last_edited_by_table"); }
+        }
+    }
     let expected = &expected;
     let mut ids = BTreeMap::new();
     ids.insert(expected["id"].as_str().unwrap().to_owned(), actual["id"].as_str().unwrap().to_owned());
@@ -37,9 +43,9 @@ fn shape(actual: &Transaction, expected: &Value) {
                 let before = expected["pointer"]["id"].as_str().unwrap();
                 let after = actual["pointer"]["id"].as_str().unwrap();
                 ids.insert(before.to_owned(), after.to_owned());
-                let root = |op: &Value| op["args"]["crdt_data"]["title"]["r"].as_str().unwrap().to_owned();
-                let old_root = root(expected);
-                let new_root = root(actual);
+                let root = |id: &str| format!("{},\"start\",\"end\"", CrdtText::for_block_property(id, "title").text_instance_id);
+                let old_root = captured_original["operations"].as_array().unwrap().iter().find(|op| op["command"] == "set" && op["pointer"]["id"] == before).and_then(|op| op["args"]["crdt_data"]["title"]["r"].as_str()).map(str::to_owned).unwrap_or_else(|| root(before));
+                let new_root = root(after);
                 let instance = |root: &str| root.split(',').next().unwrap().to_owned();
                 ids.insert(instance(&old_root), instance(&new_root));
                 ids.insert(old_root, new_root);

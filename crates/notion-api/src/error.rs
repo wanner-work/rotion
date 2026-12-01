@@ -52,6 +52,31 @@ pub enum Error {
 }
 
 impl Error {
+    /// A structured, permanent server rejection; unlike unknown failures it
+    /// must not trip the global kill switch.
+    pub fn rejection_message(&self) -> Option<String> {
+        let Error::Http { status, body } = self else {
+            return None;
+        };
+        let value: serde_json::Value = serde_json::from_str(body).ok()?;
+        fn find<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            match value {
+                serde_json::Value::Object(map) => map
+                    .get(key)
+                    .or_else(|| map.values().find_map(|v| find(v, key))),
+                serde_json::Value::Array(values) => values.iter().find_map(|v| find(v, key)),
+                _ => None,
+            }
+        }
+        let name = find(&value, "name").and_then(|v| v.as_str()).unwrap_or("");
+        let message = find(&value, "debugMessage").and_then(|v| v.as_str());
+        let permanent = name == "ValidationError"
+            || (name == "CrdtAssertionError"
+                && find(&value, "retryable").and_then(|v| v.as_bool()) == Some(false))
+            || ((400..500).contains(status) && *status != 429 && message.is_some());
+        permanent.then(|| message.unwrap_or(name).to_owned())
+    }
+
     /// True when the app should keep the pending queue and retry later
     /// (offline / flaky network), as opposed to a hard failure.
     pub fn is_retryable_transport(&self) -> bool {

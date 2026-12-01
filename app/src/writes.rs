@@ -8,10 +8,10 @@ use crate::flows::TOAST_SECS;
 use crate::state::AppState;
 use crate::tabs::Location;
 use crate::toasts::ToastAction;
-use notion_model::actions::{self, Action, PageDestination};
 use notion_model::Transaction;
-use rustc_hash::FxHashSet;
+use notion_model::actions::{self, Action, PageDestination};
 use rune::Tx;
+use rustc_hash::FxHashSet;
 
 impl AppState {
     /// Ops already applied locally by the editor (Commit effect) or by an
@@ -26,14 +26,20 @@ impl AppState {
                     touched.insert(op.pointer.id.clone());
                 }
             }
-            let Ok(value) = serde_json::to_value(transaction) else { continue };
+            let Ok(value) = serde_json::to_value(transaction) else {
+                continue;
+            };
             pump.queue(value, flush_now);
         }
         self.persist_blocks(&touched);
     }
 
     /// Applies an app-owned action locally, persists, and queues it.
-    fn apply_action(&mut self, action: &Action, tx: &mut Tx) -> Result<(), notion_model::ModelError> {
+    fn apply_action(
+        &mut self,
+        action: &Action,
+        tx: &mut Tx,
+    ) -> Result<(), notion_model::ModelError> {
         action.apply(&mut self.records)?;
         let transactions: Vec<Transaction> = action.clone().into_transactions().collect();
         self.commit_transactions(&transactions, true);
@@ -50,12 +56,23 @@ impl AppState {
     /// Writes the current state of the given blocks to the store
     /// (fire-and-forget; version-guarded upsert).
     fn persist_blocks(&mut self, ids: &FxHashSet<String>) {
-        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else { return };
+        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else {
+            return;
+        };
         let mut inputs = Vec::with_capacity(ids.len());
         for id in ids {
-            let Some(record) = self.records.get("block", id) else { continue };
-            let Ok(json) = serde_json::to_string(&record.value) else { continue };
-            inputs.push(notion_store::RecordInput::new("block", id, record.version as i64, json));
+            let Some(record) = self.records.get("block", id) else {
+                continue;
+            };
+            let Ok(json) = serde_json::to_string(&record.value) else {
+                continue;
+            };
+            inputs.push(notion_store::RecordInput::new(
+                "block",
+                id,
+                record.version as i64,
+                json,
+            ));
         }
         store.put_records(inputs);
     }
@@ -63,10 +80,25 @@ impl AppState {
     /// Cmd-N / hover plus: a subpage of the parent. Returns the new page id.
     pub fn create_subpage(&mut self, parent_id: &str, tx: &mut Tx) -> Option<String> {
         let ctx = self.edit_context();
-        let action = actions::create_page(&self.records, &ctx, PageDestination::Child { parent_id }, "")
-            .ok()?;
+        let action = match actions::create_page(
+            &self.records,
+            &ctx,
+            PageDestination::Child { parent_id },
+            "",
+        ) {
+            Ok(action) => action,
+            Err(err) => {
+                self.toast(format!("Could not create page: {err}"), tx);
+                return None;
+            }
+        };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(format!("Could not create page: {err}"), None, tx.clock(), TOAST_SECS);
+            self.toasts.show(
+                format!("Could not create page: {err}"),
+                None,
+                tx.clock(),
+                TOAST_SECS,
+            );
             return None;
         }
         Some(new_page_id(&action))
@@ -76,32 +108,62 @@ impl AppState {
     pub fn create_private_page(&mut self, tx: &mut Tx) -> Option<String> {
         let view_id = self.active_space_view_id()?.to_owned();
         let ctx = self.edit_context();
-        let action = actions::create_page(
+        let action = match actions::create_page(
             &self.records,
             &ctx,
-            PageDestination::Private { space_view_id: &view_id },
+            PageDestination::Private {
+                space_view_id: &view_id,
+            },
             "",
-        )
-        .ok()?;
+        ) {
+            Ok(action) => action,
+            Err(err) => {
+                self.toast(format!("Could not create page: {err}"), tx);
+                return None;
+            }
+        };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(format!("Could not create page: {err}"), None, tx.clock(), TOAST_SECS);
+            self.toasts.show(
+                format!("Could not create page: {err}"),
+                None,
+                tx.clock(),
+                TOAST_SECS,
+            );
             return None;
         }
         Some(new_page_id(&action))
     }
 
     /// New entry in a database: a row via setParent + page_sort.
-    pub fn create_db_row(&mut self, collection_id: &str, view_id: &str, tx: &mut Tx) -> Option<String> {
+    pub fn create_db_row(
+        &mut self,
+        collection_id: &str,
+        view_id: &str,
+        tx: &mut Tx,
+    ) -> Option<String> {
         let ctx = self.edit_context();
-        let action = actions::create_page(
+        let action = match actions::create_page(
             &self.records,
             &ctx,
-            PageDestination::Collection { collection_id, view_id },
+            PageDestination::Collection {
+                collection_id,
+                view_id,
+            },
             "",
-        )
-        .ok()?;
+        ) {
+            Ok(action) => action,
+            Err(err) => {
+                self.toast(format!("Could not create page: {err}"), tx);
+                return None;
+            }
+        };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(format!("Could not add row: {err}"), None, tx.clock(), TOAST_SECS);
+            self.toasts.show(
+                format!("Could not add row: {err}"),
+                None,
+                tx.clock(),
+                TOAST_SECS,
+            );
             return None;
         }
         Some(new_page_id(&action))
@@ -115,7 +177,12 @@ impl AppState {
             return;
         };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(format!("Could not archive: {err}"), None, tx.clock(), TOAST_SECS);
+            self.toasts.show(
+                format!("Could not archive: {err}"),
+                None,
+                tx.clock(),
+                TOAST_SECS,
+            );
             return;
         }
         let inverse = action.inverse.clone();
@@ -131,7 +198,12 @@ impl AppState {
     /// The undo toast's action: restore locally and send one undo txn.
     pub fn undo_archive(&mut self, ops: Vec<notion_model::Operation>, tx: &mut Tx) {
         if let Err(err) = self.records.apply_operations(&ops) {
-            self.toasts.show(format!("Could not restore: {err}"), None, tx.clock(), TOAST_SECS);
+            self.toasts.show(
+                format!("Could not restore: {err}"),
+                None,
+                tx.clock(),
+                TOAST_SECS,
+            );
             return;
         }
         let touched: FxHashSet<String> = ops
