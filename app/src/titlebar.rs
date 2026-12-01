@@ -115,7 +115,8 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .gap(NEW_TAB_GAP)
         .center_y()
         .child(viewport)
-        .child(new_tab);
+        // With every tab closed the strip is empty, without the "+" either.
+        .children((!all_closed).then_some(new_tab));
 
     // With the sidebar shown, the left zone (traffic lights + toggle + search) is as
     // wide as the sidebar column, so the first tab starts exactly at the page panel's
