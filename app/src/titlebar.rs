@@ -48,7 +48,8 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .key("titlebar-nav")
         .gap(2.0)
         .center_y()
-        .child(search)
+        // The search icon only appears while the sidebar (with its search field) is hidden.
+        .children(s.sidebar_hidden.then_some(search))
         .child(toggle);
 
     let count = s.tabs.tabs.len();
