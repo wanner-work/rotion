@@ -124,7 +124,7 @@ fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &
             .into_iter()
             .flatten()
             .filter_map(|value| value.as_str().or_else(|| value["id"].as_str()))
-            .filter(|child| map.block(child).is_none_or(|b| b.alive()))
+            .filter(|child| map.block(child).is_none_or(|b| b.alive() && is_sidebar_page(b.block_type())))
             .filter_map(|child| {
                 subtree(map, child, depth + 1, &format!("{key_prefix}page-{id}-"), sidebar)
                     .or_else(|| placeholder(map, child, depth + 1, key_prefix).map(|row| vec![row]))
@@ -134,6 +134,11 @@ fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &
         rows.extend(children);
     }
     Some(rows)
+}
+
+/// Like Notion, the sidebar lists only pages and databases, never headings or other blocks.
+pub fn is_sidebar_page(kind: &str) -> bool {
+    matches!(kind, "page" | "collection_view_page" | "collection_view")
 }
 
 /// A row for a page whose record is in the map.

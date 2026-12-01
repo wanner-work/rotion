@@ -18,6 +18,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("quick-find", quick_find),
         ("searching", searching),
         ("db", db),
+        ("cached", cached),
     ]
 }
 
@@ -294,4 +295,40 @@ fn world() -> serde_json::Value {
             },
         },
     })
+}
+/// Debug scene: renders real cached data, read-only and offline.
+/// NR_DB_DIR = a COPY of a users/<id> store dir, NR_LOC = "page:<id>" | "db:<id>".
+fn cached(s: &mut AppState) {
+    let (Ok(dir), Ok(loc)) = (std::env::var("NR_DB_DIR"), std::env::var("NR_LOC")) else { return };
+    let Ok(store) = notion_store::Store::open(std::path::Path::new(&dir)) else { return };
+    let rows = store.handle().load_all_records().unwrap_or_default();
+    let mut map = serde_json::Map::new();
+    for row in rows {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&row.value_json) else { continue };
+        let table = map.entry(row.table_name.clone()).or_insert_with(|| json!({}));
+        table[row.id.as_str()] = json!({"spaceId": row.space_id, "value": {"value": value, "role": "editor"}});
+    }
+    s.phase = Phase::Ready;
+    s.session = Some(far_future_session());
+    s.client_id = Some(notion_model::ClientId::new());
+    s.merge_records(&json!({ "recordMap": serde_json::Value::Object(map) }));
+    let (kind, id) = loc.split_once(':').unwrap_or(("page", loc.as_str()));
+    let location = if kind == "db" { Location::Db(id.to_owned()) } else { Location::Page(id.to_owned()) };
+    s.active_space = s.records.get("block", id).and_then(|r| r.space_id()).map(str::to_owned);
+    s.tabs = crate::tabs::Tabs::default();
+    crate::flows::set_tab_location(s, location);
+    s.tabs.active = 0;
+    if kind == "db" {
+        // Simulate a finished query: every cached row of the collection.
+        if let Some(collection) = crate::db::collection_id(&s.records, id) {
+            let rows: Vec<String> = s.records.table("block")
+                .filter(|(_, r)| r.value["parent_id"].as_str() == Some(collection.as_str()))
+                .map(|(rid, _)| rid.to_owned())
+                .collect();
+            let state = s.db.entry(id.to_owned()).or_default();
+            state.rows = rows;
+            state.loading = false;
+        }
+    }
+    s.flattened = crate::page_host::flattened_blocks(s);
 }

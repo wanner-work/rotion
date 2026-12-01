@@ -43,15 +43,15 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
             .records
             .get("collection_view", &view)
             .map(|record| {
-                record.value["name"]
-                    .as_array()
-                    .map(|segments| {
-                        segments
-                            .iter()
-                            .filter_map(|segment| segment[0].as_str())
-                            .collect::<String>()
-                    })
-                    .unwrap_or_default()
+                // View names are plain strings (older records: rich-text arrays).
+                let name = &record.value["name"];
+                name.as_str().map(str::to_owned).unwrap_or_else(|| {
+                    name.as_array()
+                        .map(|segments| {
+                            segments.iter().filter_map(|segment| segment[0].as_str()).collect::<String>()
+                        })
+                        .unwrap_or_default()
+                })
             })
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Table".to_owned());
