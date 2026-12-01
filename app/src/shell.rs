@@ -142,6 +142,13 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         let title = s.records.display_title(&block_id);
         chain.push((block_id.clone(), if title.is_empty() { "Untitled".into() } else { title }));
         current = record.value["parent_id"].as_str().map(str::to_owned);
+        // A database entry's parent is its collection: show the database block that
+        // holds it (like Notion) and continue from there.
+        if record.value["parent_table"].as_str() == Some("collection") {
+            current = current
+                .and_then(|collection| s.records.get("collection", &collection))
+                .and_then(|collection| collection.value["parent_id"].as_str().map(str::to_owned));
+        }
     }
     chain.reverse();
     let last = chain.len().saturating_sub(1);
@@ -198,7 +205,11 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         let target = block_id.clone();
         crumbs = crumbs.child(
             item.on_press_tx(move |s: &mut AppState, tx| {
-                s.open_location(Location::Page(target.clone()), false, tx);
+                let is_db = s.records.block(&target).is_some_and(|b| {
+                    matches!(b.block_type(), "collection_view_page" | "collection_view")
+                });
+                let location = if is_db { Location::Db(target.clone()) } else { Location::Page(target.clone()) };
+                s.open_location(location, tx.mods().cmd, tx);
             })
             .child(
                 text(title)

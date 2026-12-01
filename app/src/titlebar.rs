@@ -11,6 +11,7 @@ pub const TITLEBAR_H: f32 = 36.0;
 const TAB_H: f32 = 30.0;
 const TAB_MIN_W: f32 = 120.0;
 const TAB_MAX_W: f32 = 220.0;
+const TAB_W: f32 = 200.0;
 const TAB_GAP: f32 = 6.0;
 const NEW_TAB_GAP: f32 = TAB_GAP;
 // Horizontal padding, the 16 pt icon and the icon-to-title gap. Active tabs reserve
@@ -65,7 +66,10 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         let key = format!("tab-title-measure-{index}");
         let title_w = cx.layout_size(&key).map(|[w, _]| w).unwrap_or(0.0);
         let close_w = if active { ACTIVE_CLOSE_W } else { 0.0 };
-        preferred.push((TAB_CHROME_W + close_w + title_w).clamp(TAB_MIN_W, TAB_MAX_W));
+        // Every tab has the same width, independent of its title and of being active,
+        // so switching tabs never resizes anything; tabs only shrink together for space.
+        let _ = (title_w, close_w);
+        preferred.push(TAB_W);
         measurements.push(
             text(title)
                 .key(key)

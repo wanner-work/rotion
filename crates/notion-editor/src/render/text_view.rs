@@ -153,6 +153,7 @@ pub(super) fn editable_text<S: 'static>(
                 }
                 let block = id.clone();
                 let key = text_key.clone();
+                let cmd = tx.mods().cmd;
                 if phase == rune::Phase::Down {
                     lens(s).editor.table_cell = None;
                     lens(s).editor.table_range = None;
@@ -177,6 +178,14 @@ pub(super) fn editable_text<S: 'static>(
                         &visible,
                         model_offset(state.editor, state.records, &block, hit.index),
                     );
+                    // ⌘-click on a link or page mention opens it in a new tab.
+                    if phase == rune::Phase::Down && cmd {
+                        if let Some(effect) = link_effect(state.records, &block, at) {
+                            state.editor.effects.push(effect);
+                            tx.instant();
+                            return;
+                        }
+                    }
                     let (anchor, focus) = if phase == rune::Phase::Down && clicks >= 3 {
                         (0, visible.len())
                     } else if phase == rune::Phase::Down && clicks == 2 {
@@ -243,4 +252,54 @@ pub(super) fn editable_text<S: 'static>(
         }
     }
     wrapper
+}
+
+/// The open action for a link or page mention at text offset `at` (new tab).
+fn link_effect(records: &notion_model::RecordMap, block: &str, at: usize) -> Option<crate::EditorEffect> {
+    let spans = records.block(block)?.crdt().ok()?.spans();
+    let span = spans.iter().find(|span| {
+        matches!(span.mark, notion_model::Mark::Link(_) | notion_model::Mark::Page { .. })
+            && span.range.start <= at
+            && at <= span.range.end
+            && span.range.start < span.range.end
+    })?;
+    Some(match &span.mark {
+        notion_model::Mark::Page { id, .. } => crate::EditorEffect::OpenPage { page_id: id.clone(), new_tab: true },
+        notion_model::Mark::Link(url) => match notion_page_id(url) {
+            Some(id) => crate::EditorEffect::OpenPage { page_id: id, new_tab: true },
+            None => crate::EditorEffect::OpenUrl(url.clone()),
+        },
+        _ => return None,
+    })
+}
+
+/// The page id of a Notion URL (`…/Title-<32 hex>` or `/<32 hex>`, also `#<id>`), dashed.
+pub(crate) fn notion_page_id(url: &str) -> Option<String> {
+    let is_notion = url.starts_with('/')
+        || ["notion.so", "notion.site", "notion.com"].iter().any(|host| url.contains(host));
+    if !is_notion {
+        return None;
+    }
+    let path = url.split(['?']).next().unwrap_or(url);
+    let tail = path.rsplit(['/', '-', '#']).find(|part| !part.is_empty())?;
+    let hex: String = tail.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let h = hex.to_ascii_lowercase();
+    Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn notion_urls_resolve_to_page_ids() {
+        assert_eq!(
+            super::notion_page_id("https://www.notion.so/team/Startseite-3d6fd86de1ea80548989c6b8ea9056c7").as_deref(),
+            Some("3d6fd86d-e1ea-8054-8989-c6b8ea9056c7")
+        );
+        assert_eq!(super::notion_page_id("/3d6fd86de1ea80548989c6b8ea9056c7").as_deref(), Some("3d6fd86d-e1ea-8054-8989-c6b8ea9056c7"));
+        assert_eq!(super::notion_page_id("https://example.org/3d6fd86de1ea80548989c6b8ea9056c7"), None);
+        assert_eq!(super::notion_page_id("https://notion.so/pricing"), None);
+    }
 }

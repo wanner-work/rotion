@@ -469,7 +469,7 @@ fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El 
         .hover_fill(pal.hover)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx| {
-            s.open_location(Location::Page(owned.clone()), false, tx);
+            s.open_location(Location::Page(owned.clone()), tx.mods().cmd, tx);
         })
         .child(match icon {
             Some(icon) => text(icon).font(TextStyles::BODY).color(pal.text),
@@ -506,7 +506,7 @@ fn db_card(s: &AppState, value: &serde_json::Value, pal: &'static Pal, id: &str)
         .hover_fill(pal.hover)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx| {
-            s.open_location(Location::Db(owned.clone()), false, tx);
+            s.open_location(Location::Db(owned.clone()), tx.mods().cmd, tx);
         })
         .child(icons::ic(&icons::DATABASE, 16.0, pal.text_muted))
         .child(

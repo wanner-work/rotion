@@ -281,7 +281,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx| {
-            s.open_location(Location::Page(owned.clone()), false, tx);
+            s.open_location(Location::Page(owned.clone()), tx.mods().cmd, tx);
         })
         .children(columns.iter().map(|column| {
             cell_el(s, row_id, column, pal)
