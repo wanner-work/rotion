@@ -1,8 +1,36 @@
 //! Block decoration and slash menu.
 use super::*;
 
+/// Vertical space around a block (above, below), measured in Notion's web client
+/// (capture 2026-12-01): every text line also carries 2 pt padding top and bottom.
+/// Paragraphs 6/6; headings 30/26/22/18 above and 6 below; list items 1 within a
+/// list and 6 at its edges; page links likewise; dividers are 13 pt with no space.
+pub(super) fn spacing(prev: Option<&str>, kind: &str, next: Option<&str>) -> (f32, f32) {
+    fn group(kind: &str) -> Option<u8> {
+        match kind {
+            "bulleted_list" | "numbered_list" | "to_do" | "toggle" => Some(1),
+            "page" => Some(2),
+            _ => None,
+        }
+    }
+    let tight = |other: Option<&str>| group(kind).is_some() && other.and_then(group) == group(kind);
+    match kind {
+        "page_title" | "divider" => (0.0, 0.0),
+        "header" => (30.0, 6.0),
+        "sub_header" => (26.0, 6.0),
+        "sub_sub_header" => (22.0, 6.0),
+        "header_4" => (18.0, 6.0),
+        _ if group(kind).is_some() => (
+            if tight(prev) { 1.0 } else { 6.0 },
+            if tight(next) { 1.0 } else { 6.0 },
+        ),
+        _ => (6.0, 6.0),
+    }
+}
+
 pub(super) fn block_view<S: 'static>(
     r: &Row,
+    space: (f32, f32),
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
@@ -52,20 +80,6 @@ pub(super) fn block_view<S: 'static>(
     let is_active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id)
         && layout.is_some();
     let placeholder = placeholder_for(&r.kind, is_active);
-    let margin_top = match r.kind.as_str() {
-        "header" => M::H1_MARGIN_TOP,
-        "sub_header" => M::H2_MARGIN_TOP,
-        "sub_sub_header" => M::H3_MARGIN_TOP,
-        "header_4" => M::H4_MARGIN_TOP,
-        _ => 0.0,
-    };
-    let margin_bottom = match r.kind.as_str() {
-        "header" => M::H1_MARGIN_BOTTOM,
-        "sub_header" => M::H2_MARGIN_BOTTOM,
-        "sub_sub_header" => M::H3_MARGIN_BOTTOM,
-        "header_4" => M::H4_MARGIN_BOTTOM,
-        _ => 0.0,
-    };
     let content = editable_text(
         r,
         placeholder,
@@ -77,13 +91,15 @@ pub(super) fn block_view<S: 'static>(
         scale,
         document_key,
     );
+    let pad = if r.kind == "divider" { 0.0 } else { M::BLOCK_PADDING_Y };
     let mut line = row()
         .w_full()
-        .min_h(30.0)
-        .py(M::BLOCK_PADDING_Y)
         .pl(r.depth as f32 * M::LIST_INDENT)
-        .pt(margin_top + M::BLOCK_PADDING_Y)
-        .pb(margin_bottom + M::BLOCK_PADDING_Y);
+        .pt(space.0 + pad)
+        .pb(space.1 + pad);
+    if r.kind == "divider" {
+        line = line.h(M::DIVIDER_HEIGHT);
+    }
     if r.block_color.ends_with("_background") && r.kind != "callout" {
         line = line.fill(p.notion_color(&r.block_color)).radius(3.0);
     }

@@ -296,13 +296,16 @@ fn block_view(s: &AppState, block: &FlatBlock, pal: &'static Pal) -> El {
             let row = match kind.as_str() {
                 "text" => text_row(value, TextStyles::BODY, pal, " "),
                 "header" => text_row(value, TextStyles::H1, pal, "Heading 1")
-                    .pt(EditorMetrics::H1_MARGIN_TOP)
+                    .pt(30.0)
                     .pb(4.0),
                 "sub_header" => text_row(value, TextStyles::H2, pal, "Heading 2")
-                    .pt(EditorMetrics::H2_MARGIN_TOP)
+                    .pt(26.0)
                     .pb(2.0),
                 "sub_sub_header" => text_row(value, TextStyles::H3, pal, "Heading 3")
-                    .pt(EditorMetrics::H3_MARGIN_TOP)
+                    .pt(22.0)
+                    .pb(2.0),
+                "header_4" => text_row(value, TextStyles::H4, pal, "Heading 4")
+                    .pt(18.0)
                     .pb(2.0),
                 "bulleted_list" => marker_row(bullet_marker(pal), value, pal),
                 "numbered_list" => {

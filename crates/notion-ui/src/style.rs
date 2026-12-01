@@ -27,7 +27,7 @@ impl TextStyles {
     pub const H2: TextStyle = Self::editor(24.0, 600.0, 31.2);
     pub const H3: TextStyle = Self::editor(20.0, 600.0, 26.0);
     /// Notion's Heading 4 (block type `header_4`).
-    pub const H4: TextStyle = Self::editor(17.0, 600.0, 24.0);
+    pub const H4: TextStyle = Self::editor(18.0, 600.0, 23.4);
     pub const QUOTE: TextStyle = Self::BODY;
     pub const CALLOUT: TextStyle = Self::BODY;
     pub const CODE: TextStyle = TextStyle::new(14.0, 400.0)
@@ -56,12 +56,14 @@ impl EditorMetrics {
     pub const SIDE_PADDING: f32 = 96.0;
     /// Whitespace before a title on a page without a cover.
     pub const TITLE_TOP_PADDING: f32 = 80.0;
-    pub const BLOCK_PADDING_Y: f32 = 3.0;
+    /// Padding above and below every text line (Notion: 2 px).
+    pub const BLOCK_PADDING_Y: f32 = 2.0;
     pub const BLOCK_MARGIN_Y: f32 = 1.0;
     /// Combined vertical margins of consecutive blocks.
     pub const BLOCK_GAP: f32 = 2.0;
     pub const LIST_INDENT: f32 = 26.0;
-    pub const MARKER_WIDTH: f32 = 24.0;
+    /// Marker column of list items; their text starts 26 pt in (Notion).
+    pub const MARKER_WIDTH: f32 = 26.0;
     pub const TOGGLE_TRIANGLE: f32 = 10.0;
     pub const CHECKBOX: f32 = 16.0;
     /// Handle positions are measured from the leading edge of the block.
@@ -70,21 +72,11 @@ impl EditorMetrics {
     pub const HANDLE_HEIGHT: f32 = 24.0;
     pub const PLUS_X: f32 = -46.0;
     pub const PLUS_SIZE: f32 = 20.0;
-    /// Heading margins measured in body ems (2, 1.4 and 1).
-    // Heading rhythm: one consistent scale, larger headings get more air.
-    // top : bottom ≈ 3 : 1, stepping down by 8 / 2 pt per level.
-    pub const H1_MARGIN_TOP: f32 = 40.0;
-    pub const H1_MARGIN_BOTTOM: f32 = 12.0;
-    pub const H2_MARGIN_TOP: f32 = 32.0;
-    pub const H2_MARGIN_BOTTOM: f32 = 10.0;
-    pub const H3_MARGIN_TOP: f32 = 24.0;
-    pub const H3_MARGIN_BOTTOM: f32 = 8.0;
-    pub const H4_MARGIN_TOP: f32 = 16.0;
-    pub const H4_MARGIN_BOTTOM: f32 = 6.0;
+    // Heading spacing lives in notion-editor's `render::blocks::spacing` (measured in Notion).
     pub const DIVIDER_HEIGHT: f32 = 13.0;
     pub const CODE_PADDING_X: f32 = 32.0;
     pub const CODE_PADDING_Y: f32 = 16.0;
-    pub const QUOTE_PADDING_LEFT: f32 = 14.0;
+    pub const QUOTE_PADDING_LEFT: f32 = 16.0;
     pub const QUOTE_BORDER: f32 = 3.0;
     pub const CALLOUT_PADDING: f32 = 16.0;
 }

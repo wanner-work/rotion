@@ -10,14 +10,9 @@ use rune::{Color, Cursor, Cx, El, row, text};
 pub const TITLEBAR_H: f32 = 36.0;
 const TAB_H: f32 = 30.0;
 const TAB_MIN_W: f32 = 120.0;
-const TAB_MAX_W: f32 = 220.0;
 const TAB_W: f32 = 200.0;
 const TAB_GAP: f32 = 6.0;
 const NEW_TAB_GAP: f32 = TAB_GAP;
-// Horizontal padding, the 16 pt icon and the icon-to-title gap. Active tabs reserve
-// another gap and 18 pt for their inline close button; inactive tabs overlay it on hover.
-const TAB_CHROME_W: f32 = 20.0 + 16.0 + 6.0;
-const ACTIVE_CLOSE_W: f32 = 6.0 + 18.0;
 const NEW_TAB_W: f32 = 28.0;
 
 pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
@@ -58,28 +53,9 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .layout_size("tab-strip")
         .map(|[w, _]| (w - NEW_TAB_GAP - NEW_TAB_W).max(0.0))
         .unwrap_or(f32::INFINITY);
-    let mut preferred = Vec::with_capacity(count);
-    let mut measurements = Vec::with_capacity(count);
-    for index in 0..count {
-        let active = index == s.tabs.active;
-        let title = tab_title(s, index);
-        let key = format!("tab-title-measure-{index}");
-        let title_w = cx.layout_size(&key).map(|[w, _]| w).unwrap_or(0.0);
-        let close_w = if active { ACTIVE_CLOSE_W } else { 0.0 };
-        // Every tab has the same width, independent of its title and of being active,
-        // so switching tabs never resizes anything; tabs only shrink together for space.
-        let _ = (title_w, close_w);
-        preferred.push(TAB_W);
-        measurements.push(
-            text(title)
-                .key(key)
-                .font(if active { T::CHROME_MEDIUM } else { T::CHROME })
-                .color(pal.text)
-                .absolute(0.0, -100.0)
-                .opacity(0.0)
-                .a11y_hidden(),
-        );
-    }
+    // Every tab has the same width, independent of its title and of being active,
+    // so switching tabs never resizes anything; tabs only shrink together for space.
+    let preferred = vec![TAB_W; count];
     let (widths, scrolling) = tab_widths(&preferred, available);
     let mut list = row()
         .key("tab-list")
@@ -167,7 +143,6 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .window_drag()
         .child(zone)
         .child(strip)
-        .children(measurements)
 }
 
 #[allow(clippy::too_many_arguments)]

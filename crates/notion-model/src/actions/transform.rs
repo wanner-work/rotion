@@ -77,6 +77,7 @@ pub fn markdown_shortcut(
         "# " => "header",
         "## " => "sub_header",
         "### " => "sub_sub_header",
+        "#### " => "header_4",
         "- " | "* " | "+ " => "bulleted_list",
         "1. " | "a. " | "i. " => "numbered_list",
         "[]" | "[] " => "to_do",

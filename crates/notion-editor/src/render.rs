@@ -763,8 +763,13 @@ pub(crate) fn view<S: 'static>(
                             .as_ref()
                             .filter(|prompt| prompt.block == build[i].id);
                         let row_mention = mention.as_ref().filter(|menu| menu.block == build[i].id);
+                        let space = blocks::spacing(
+                            i.checked_sub(1).map(|j| build[j].kind.as_str()),
+                            &build[i].kind,
+                            build.get(i + 1).map(|r| r.kind.as_str()),
+                        );
                         let row_version = (
-                            format!("{:?}", build[i]),
+                            format!("{:?}{:?}", build[i], space),
                             format!("{:?}", row_selection),
                             format!("{:?}", row_menu),
                             format!("{:?}{:?}", gutter_menu, row_drag),
@@ -783,6 +788,7 @@ pub(crate) fn view<S: 'static>(
                             || {
                                 let content = block_view(
                                     &build[i],
+                                    space,
                                     p,
                                     lens,
                                     read_only,
@@ -813,6 +819,7 @@ pub(crate) fn view<S: 'static>(
                                 gutter_view::wrap(
                                     content,
                                     &build[i],
+                                    space,
                                     p,
                                     lens,
                                     read_only,

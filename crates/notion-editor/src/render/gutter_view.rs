@@ -50,20 +50,22 @@ pub(crate) fn pick_block<S: 'static>(
 
 /// Top offset that centers the gutter buttons on the block's FIRST text line,
 /// below a heading's top margin (Notion aligns +/⋮⋮ with the heading text).
-fn handle_top(kind: &str) -> f32 {
-    let (margin, line) = match kind {
-        "header" => (M::H1_MARGIN_TOP, 39.0),
-        "sub_header" => (M::H2_MARGIN_TOP, 31.2),
-        "sub_sub_header" => (M::H3_MARGIN_TOP, 26.0),
-        "header_4" => (M::H4_MARGIN_TOP, 24.0),
-        _ => (0.0, 24.0),
+fn handle_top(kind: &str, space_top: f32) -> f32 {
+    let line = match kind {
+        "header" => 39.0,
+        "sub_header" => 31.2,
+        "sub_sub_header" => 26.0,
+        "header_4" => 23.4,
+        "divider" => return (M::DIVIDER_HEIGHT - M::HANDLE_HEIGHT) / 2.0,
+        _ => 24.0,
     };
-    margin + M::BLOCK_PADDING_Y + (line - M::HANDLE_HEIGHT) / 2.0
+    space_top + M::BLOCK_PADDING_Y + (line - M::HANDLE_HEIGHT) / 2.0
 }
 
 pub(super) fn wrap<S: 'static>(
     content: El,
     r: &Row,
+    space: (f32, f32),
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
@@ -167,14 +169,14 @@ pub(super) fn wrap<S: 'static>(
         wrapper = wrapper
             .child(
                 row()
-                    .absolute(M::PLUS_X, handle_top(&r.kind))
+                    .absolute(M::PLUS_X, handle_top(&r.kind, space.0))
                     .hover_group_shared(group.clone())
                     .hover_group_pointer()
                     .child(plus),
             )
             .child(
                 row()
-                    .absolute(M::HANDLE_X, handle_top(&r.kind))
+                    .absolute(M::HANDLE_X, handle_top(&r.kind, space.0))
                     .hover_group_shared(group)
                     .hover_group_pointer()
                     .child(handle),

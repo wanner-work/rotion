@@ -59,6 +59,11 @@ pub(crate) const COMMANDS: &[Command] = &[
         aliases: "heading 3 h3",
     },
     Command {
+        title: "Heading 4",
+        kind: "header_4",
+        aliases: "heading 4 h4",
+    },
+    Command {
         title: "Bulleted list",
         kind: "bulleted_list",
         aliases: "bullet bulleted list ul",
