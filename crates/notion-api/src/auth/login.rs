@@ -137,6 +137,10 @@ unsafe fn open_login_window_inner(mtm: MainThreadMarker, on_done: LoginDone) -> 
         NSBackingStoreType::Buffered,
         false,
     );
+    // We own the window through a Retained handle. AppKit's default for windows made in
+    // code is to release them on close as well, which over-released the window and
+    // crashed the app in the next autorelease pool pop right after a successful login.
+    window.setReleasedWhenClosed(false);
     window.setTitle(&NSString::from_str("Log in to Notion"));
     let content_view: &NSView = webview.as_ref();
     window.setContentView(Some(content_view));
@@ -276,9 +280,10 @@ fn handle_cookies(shared: &Shared, cookies: &NSArray<NSHTTPCookie>) {
     if let Some(timer) = state.timer.take() {
         timer.invalidate();
     }
-    state.data_store = None;
-    state.webview = None;
-    let window = state.window.take();
+    // The web view and its data store stay alive (the state is kept by the window
+    // delegate): this runs inside their own cookie-store completion, and releasing them
+    // here would free objects WebKit is still calling into.
+    let window = state.window.clone();
     let on_done = state.on_done.take();
     drop(state);
     if let Some(window) = window {
