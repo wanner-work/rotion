@@ -100,6 +100,7 @@ pub(super) fn editable_text<S: 'static>(
             | "header"
             | "sub_header"
             | "sub_sub_header"
+            | "header_4"
             | "bulleted_list"
             | "numbered_list"
             | "to_do"

@@ -297,6 +297,25 @@ fn gutter_plus_inserts_below_and_opens_slash() {
     assert!(rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Commit { transactions, flush_now:true } if transactions.iter().flat_map(|t| &t.operations).any(|o| o.command == "listAfter"))));
 }
 #[test]
+fn gutter_menu_closes_on_outside_click() {
+    let mut rt = setup();
+    let (x, y) = rt.find("text-block").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.15);
+    let (gx, gy) = rt.find("gutter-handle-block").unwrap();
+    rt.pointer_move(gx, gy);
+    rt.frame(0.15);
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(0.1);
+    assert!(rt.state.editor.block_menu.is_some());
+    // Click far away from the menu.
+    rt.pointer_down(700.0, 560.0);
+    rt.pointer_up(700.0, 560.0);
+    rt.frame(0.1);
+    assert!(rt.state.editor.block_menu.is_none(), "outside click dismisses the block menu");
+}
+#[test]
 fn gutter_menu_turn_and_color() {
     let mut rt = setup();
     let (x, y) = rt.find("text-block").unwrap();

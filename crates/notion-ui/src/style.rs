@@ -26,6 +26,8 @@ impl TextStyles {
     pub const H1: TextStyle = Self::editor(30.0, 600.0, 39.0);
     pub const H2: TextStyle = Self::editor(24.0, 600.0, 31.2);
     pub const H3: TextStyle = Self::editor(20.0, 600.0, 26.0);
+    /// Notion's Heading 4 (block type `header_4`).
+    pub const H4: TextStyle = Self::editor(17.0, 600.0, 24.0);
     pub const QUOTE: TextStyle = Self::BODY;
     pub const CALLOUT: TextStyle = Self::BODY;
     pub const CODE: TextStyle = TextStyle::new(14.0, 400.0)

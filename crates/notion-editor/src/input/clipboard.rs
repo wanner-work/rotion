@@ -100,6 +100,7 @@ fn block_prefix(kind: &str) -> (&'static str, &'static str) {
         "header" => ("# ", "h1"),
         "sub_header" => ("## ", "h2"),
         "sub_sub_header" => ("### ", "h3"),
+        "header_4" => ("#### ", "h4"),
         "bulleted_list" => ("- ", "p"),
         "numbered_list" => ("1. ", "p"),
         "to_do" => ("- [ ] ", "p"),

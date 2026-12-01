@@ -21,6 +21,7 @@ pub(super) fn block_view<S: 'static>(
         "header" => T::H1,
         "sub_header" => T::H2,
         "sub_sub_header" => T::H3,
+        "header_4" => T::H4,
         "code" => T::CODE,
         _ => T::BODY,
     };
@@ -54,7 +55,7 @@ pub(super) fn block_view<S: 'static>(
     let margin_top = match r.kind.as_str() {
         "header" => M::H1_MARGIN_TOP,
         "sub_header" => M::H2_MARGIN_TOP,
-        "sub_sub_header" => M::H3_MARGIN_TOP,
+        "sub_sub_header" | "header_4" => M::H3_MARGIN_TOP,
         _ => 0.0,
     };
     let content = editable_text(
@@ -94,7 +95,7 @@ pub(super) fn block_view<S: 'static>(
             16.0,
             if r.checked { p.accent } else { p.text_muted },
         )),
-        "toggle" => Some(
+        _ if r.kind == "toggle" || r.toggleable => Some(
             icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted).rotate(if r.open {
                 std::f32::consts::FRAC_PI_2
             } else {
@@ -112,7 +113,7 @@ pub(super) fn block_view<S: 'static>(
             .center_y()
             .key(format!("marker-{}", r.id))
             .child(marker);
-        if r.kind == "toggle" {
+        if r.kind == "toggle" || r.toggleable {
             let id = r.id.clone();
             let open = !r.open;
             mark = mark.on_press(move |s: &mut S| {
@@ -257,7 +258,7 @@ pub(super) fn block_view<S: 'static>(
                     }),
             )
         }
-        "text" | "header" | "sub_header" | "sub_sub_header" | "bulleted_list" | "numbered_list"
+        "text" | "header" | "sub_header" | "sub_sub_header" | "header_4" | "bulleted_list" | "numbered_list"
         | "to_do" | "toggle" => line.child(content),
         _ => {
             let url = format!("https://app.notion.com/{}", r.id.replace('-', ""));

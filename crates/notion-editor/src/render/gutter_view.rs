@@ -208,7 +208,12 @@ fn block_menu<S: 'static>(
         .absolute(M::HANDLE_X, 29.0)
         .w(232.0)
         .radius(10.0)
-        .raise();
+        .raise()
+        // Click outside (or Esc) dismisses the menu, like Notion.
+        .modal_tx(true, move |s: &mut S, tx| {
+            lens(s).editor.block_menu = None;
+            tx.instant();
+        });
     match menu.section {
         MenuSection::Main => {
             for (icon, label, key, section) in [

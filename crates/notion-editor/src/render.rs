@@ -29,6 +29,7 @@ fn style_for(kind: &str) -> rune::TextStyle {
         "header" => T::H1,
         "sub_header" => T::H2,
         "sub_sub_header" => T::H3,
+        "header_4" => T::H4,
         "code" => T::CODE,
         _ => T::BODY,
     }
@@ -39,6 +40,7 @@ fn placeholder_for(kind: &str, focused: bool) -> &'static str {
         "header" => "Heading 1",
         "sub_header" => "Heading 2",
         "sub_sub_header" => "Heading 3",
+        "header_4" => "Heading 4",
         "bulleted_list" | "numbered_list" => "List",
         "toggle" => "Toggle",
         "quote" => "Empty quote",
@@ -55,6 +57,8 @@ struct Row {
     depth: usize,
     number: usize,
     open: bool,
+    /// Toggle heading (`format.toggleable` on H1–H4): chevron + collapsible children.
+    toggleable: bool,
     checked: bool,
     icon: Option<String>,
     cover: bool,
@@ -196,6 +200,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         depth,
         number,
         open,
+        toggleable: block.format()["toggleable"].as_bool() == Some(true),
         checked: block.checked(),
         icon: display.icon().map(str::to_owned),
         cover: block.cover().is_some(),
@@ -253,7 +258,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 && kind != "table"
                 && kind != "column_list"
                 && kind != "transclusion_container"
-                && (kind != "toggle" || open)
+                && ((kind != "toggle" && block.format()["toggleable"].as_bool() != Some(true)) || open)
             {
                 children(
                     records,

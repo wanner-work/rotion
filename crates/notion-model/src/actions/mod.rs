@@ -259,7 +259,7 @@ fn is_list(kind: &str) -> bool {
     matches!(kind, "bulleted_list" | "numbered_list" | "to_do")
 }
 fn is_heading(kind: &str) -> bool {
-    matches!(kind, "header" | "sub_header" | "sub_sub_header")
+    matches!(kind, "header" | "sub_header" | "sub_sub_header" | "header_4")
 }
 fn is_text(kind: &str) -> bool {
     is_list(kind)
