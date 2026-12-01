@@ -44,6 +44,11 @@ enum JobMsg {
 impl ApiWorker {
     /// Spawns 'threads' workers around the given client (4 is a good size).
     pub fn new(client: Arc<Client>, threads: usize) -> ApiWorker {
+        Self::with_waker(client, threads, Arc::new(|| {}))
+    }
+
+    /// Calls `wake` after a result is queued, so an idle UI can drain it.
+    pub fn with_waker(client: Arc<Client>, threads: usize, wake: Arc<dyn Fn() + Send + Sync>) -> ApiWorker {
         let (jobs_tx, jobs_rx) = unbounded::<JobMsg>();
         let (results_tx, results_rx) = unbounded::<WorkerResult>();
         let next_id = Arc::new(AtomicU64::new(0));
@@ -52,11 +57,12 @@ impl ApiWorker {
             let jobs_rx = jobs_rx.clone();
             let results_tx = results_tx.clone();
             let client = client.clone();
+            let wake = wake.clone();
             handles.push(std::thread::spawn(move || {
                 while let Ok(JobMsg::Run(id, job)) = jobs_rx.recv() {
                     let result = job(&client);
                     // The UI is gone: dropping results is fine then.
-                    let _ = results_tx.send(WorkerResult { id, result });
+                    if results_tx.send(WorkerResult { id, result }).is_ok() { wake(); }
                 }
             }));
         }

@@ -11,7 +11,11 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
     &[
         ("onboarding", onboarding),
         ("shell", shell),
+        ("workspaces", workspaces),
+        ("loading", loading),
+        ("refreshing", refreshing),
         ("quick-find", quick_find),
+        ("searching", searching),
         ("db", db),
     ]
 }
@@ -60,11 +64,43 @@ fn shell(s: &mut AppState) {
     install_world(s);
 }
 
+fn loading(s: &mut AppState) {
+    install_world(s);
+    crate::flows::set_tab_location(s, Location::Page("missing-page".into()));
+}
+
+fn refreshing(s: &mut AppState) {
+    install_world(s);
+    s.sync.jobs.insert(500, crate::sync::JobKind::SyncRecords(vec!["page-home".into()]));
+    s.sync.jobs.insert(501, crate::sync::JobKind::LoadPage("page-projects".into()));
+    s.sync.jobs.insert(502, crate::sync::JobKind::SidebarRecords(vec![("block".into(), "missing-row".into())]));
+    s.merge_records(&json!({"recordMap": {"space_view": {"sv-1": {"value": {"value": {"id":"sv-1", "version": 2, "space_id":"space-1", "bookmarked_pages":["page-projects"], "joined_teams":["team-1"], "private_pages":["page-home", "missing-row", "page-notes", "page-db"]}}}}}}));
+}
+
+fn workspaces(s: &mut AppState) {
+    install_world(s);
+    s.icons.fixture("https://example.com/icon.png", br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="6" fill="#477adc"/><circle cx="16" cy="16" r="9" fill="#f7d57a"/></svg>"##);
+    s.spaces.extend([
+        SpaceInfo { id: "space-2".into(), name: "Image workspace".into(), icon: Some("https://example.com/icon.png".into()), space_view_id: None },
+        SpaceInfo { id: "space-3".into(), name: "A workspace with a very long name that must not overflow the menu".into(), icon: None, space_view_id: None },
+        SpaceInfo { id: "space-4".into(), name: "Built-in icon".into(), icon: Some("/icons/music_gray.svg".into()), space_view_id: None },
+    ]);
+    s.workspace_menu = true;
+}
+
 fn quick_find(s: &mut AppState) {
     install_world(s);
     s.quick_find.open(false);
     s.quick_find.query.replace_text("no");
     s.quick_find_changed();
+}
+
+fn searching(s: &mut AppState) {
+    quick_find(s);
+    s.quick_find.remote.request((), |_| {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        ("no".into(), serde_json::Value::Null)
+    });
 }
 
 fn db(s: &mut AppState) {

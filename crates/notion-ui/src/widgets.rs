@@ -138,6 +138,8 @@ pub fn tab_item<S: 'static>(
 
 pub struct SidebarRow<'a> {
     pub title: &'a str,
+    /// Show a placeholder until the row record has arrived.
+    pub title_loading: bool,
     pub depth: usize,
     pub selected: bool,
     pub icon: El,
@@ -198,10 +200,15 @@ pub fn sidebar_row<S: 'static>(
                 .on_press_tx(open)
                 .child(item.icon)
                 .child(
-                    text(item.title)
-                        .font(T::CHROME)
-                        .color(if item.selected { p.text } else { p.text_muted })
-                        .truncate(),
+                    if item.title_loading {
+                        rune::el().key("title-skeleton").size(90.0, 9.0).radius(4.0).fill(p.active)
+                            .looping(rune::LoopSpec::opacity(1.45, 0.0, 0.48, 1.0))
+                    } else {
+                        text(item.title)
+                            .font(T::CHROME)
+                            .color(if item.selected { p.text } else { p.text_muted })
+                            .truncate().shrink().min_w(0.0)
+                    },
                 ),
         )
         .children(item.actions.map(|actions| actions.group_opacity(0.0, 1.0)))

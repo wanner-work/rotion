@@ -57,13 +57,14 @@ fn dialog(s: &AppState, pal: &'static Pal) -> El {
         .gap(10.0)
         .center_y()
         .child(icons::ic(&icons::SEARCH, 16.0, pal.text_faint))
-        .child(field);
+        .child(field)
+        .children(s.quick_find.remote.is_pending().then(|| crate::loading::spinner(14.0, pal.text_faint).key("quick-find-loading")));
 
     let mut list = col().w_full().gap(2.0).padding(6.0);
     if s.quick_find.hits.is_empty() {
         list = list.child(
             row().w_full().h(40.0).px(10.0).center_y().child(
-                text(if s.quick_find.query.text.is_empty() { "No recent pages" } else { "No results" })
+                text(if s.quick_find.remote.is_pending() { "Searching…" } else if s.quick_find.query.text.is_empty() { "No recent pages" } else { "No results" })
                     .font(T::CHROME)
                     .color(pal.text_faint),
             ),
@@ -141,7 +142,7 @@ fn find_row(s: &AppState, hit: &FindHit, index: usize, selected: bool, pal: &'st
             s.quick_find.close();
         })
         .child(match &hit.icon {
-            Some(icon) => text(icon.clone()).font(T::CHROME).w(18.0).center(),
+            Some(icon) => crate::icon_view::page(s, Some(icon), &hit.page_id, pal, 18.0),
             None => icons::ic(&icons::FILE_TEXT, 16.0, pal.text_muted),
         })
         .child(

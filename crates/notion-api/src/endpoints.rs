@@ -82,14 +82,22 @@ impl Client {
         let space_id = self.space_id_or_err()?;
         let body = sync_record_values_body(requests, &space_id);
         let mut response = self.post_json("syncRecordValuesSpaceInitial", &body, &[])?;
-        response = self.follow_fanout(response)?;
+        response = self.follow_fanout(response, &[])?;
         Ok(response)
+    }
+
+    /// Fetch records for a specific workspace without changing the shared active space.
+    pub fn sync_record_values_for_space(&self, space_id: &str, requests: &[SyncRecordRequest]) -> Result<Value, Error> {
+        let headers = [("x-notion-space-id", space_id.to_owned()), ("x-notion-cell-hint", space_id.to_owned()), ("x-notion-cell-hint-source", "space-id-mapping".to_owned())];
+        let body = sync_record_values_body(requests, space_id);
+        let response = self.post_json("syncRecordValuesSpaceInitial", &body, &headers)?;
+        self.follow_fanout(response, &headers)
     }
 
     /// Follows the 'fanoutData' array of an empty syncRecordValues response.
     /// Each entry carries the next request body and extra headers (at least
     /// 'x-notion-cell'); responses merge into one recordMap.
-    fn follow_fanout(&self, mut response: Value) -> Result<Value, Error> {
+    fn follow_fanout(&self, mut response: Value, base_headers: &[(&str, String)]) -> Result<Value, Error> {
         let fanouts = response
             .get("fanoutData")
             .and_then(|f| f.as_array())
@@ -107,7 +115,7 @@ impl Client {
                 .get("request")
                 .cloned()
                 .ok_or_else(|| Error::BadResponse("fanoutData without request body".into()))?;
-            let mut extra_headers: Vec<(&str, String)> = Vec::new();
+            let mut extra_headers: Vec<(&str, String)> = base_headers.to_vec();
             if let Some(headers) = fanout.get("headers").and_then(|h| h.as_object()) {
                 for (name, value) in headers {
                     if let Some(value) = value.as_str() {
@@ -323,6 +331,16 @@ impl Client {
     pub fn get_signed_file_urls(&self, urls: &[Value]) -> Result<Value, Error> {
         let body = get_signed_file_urls_body(urls);
         self.post_json("getSignedFileUrls", &body, &[])
+    }
+
+    /// Sign files in a specified space without changing the shared active space.
+    pub fn get_signed_file_urls_for_space(&self, space_id: &str, urls: &[Value]) -> Result<Value, Error> {
+        let headers = [
+            ("x-notion-space-id", space_id.to_owned()),
+            ("x-notion-cell-hint", space_id.to_owned()),
+            ("x-notion-cell-hint-source", "space-id-mapping".to_owned()),
+        ];
+        self.post_json("getSignedFileUrls", &get_signed_file_urls_body(urls), &headers)
     }
 
     /// POST getUploadSpaceFileUrl: S3 presigned POST data for an upload.

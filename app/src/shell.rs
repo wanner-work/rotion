@@ -98,6 +98,12 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
         .child(breadcrumbs(s, pal).grow(1.0).shrink().min_w(0.0));
     header = header.children(status_chip(s, pal));
     if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
+        let id = entry.location.page_id();
+        if s.records.get("block", id).is_some() && s.sync.refreshing_page(id) {
+            header = header.child(crate::loading::spinner(14.0, pal.text_faint).key("page-refresh"));
+        }
+    }
+    if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
         let page_id = entry.location.page_id().to_owned();
         header = header.child(
             widgets::icon_button(
@@ -126,7 +132,7 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     let location = entry.location.clone();
     let id = location.page_id().to_owned();
     let icon = titlebar::page_icon(s, &location)
-        .map(|icon| text(icon).font(T::CHROME).w(18.0).center())
+        .map(|icon| crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0))
         .unwrap_or_else(|| {
             icons::ic(if location.is_db() { &icons::TABLE } else { &icons::FILE_TEXT }, 15.0, pal.text_muted)
         });

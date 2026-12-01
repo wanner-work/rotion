@@ -24,16 +24,9 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         for (index, item) in rows.iter().enumerate() {
             let selected = s.tabs.active_tab().and_then(|tab| tab.current())
                 .is_some_and(|entry| entry.location.page_id() == item.page_id);
-            let version = s.records.get("block", &item.page_id).map(|r| r.version).unwrap_or(0);
             let mut item = item.clone();
             item.key = format!("sb-{}-{index}-{}", kind.label(), item.key);
-            let expanded = s.sidebar.is_expanded(&item.page_id);
-            let dark = pal.dark;
-            section = section.child(rune::memo(
-                item.key.clone(),
-                (version, selected, expanded, dark, item.children_known, item.has_children, item.depth, item.title.clone()),
-                move || sidebar_row_el(s, &item, selected, pal),
-            ));
+            section = section.child(sidebar_row_el(s, &item, selected, pal));
         }
         list = list.child(section);
     }
@@ -43,8 +36,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .h_full()
         .opacity(if s.sidebar_hidden { 0.0 } else { 1.0 })
         .opacity_motion(HOVER_FADE)
-        .child(workspace_switcher(s, pal))
-        .child(quick_find_row(pal))
+        .child(col().w_full().px(8.0).child(workspace_switcher(s, pal)).child(quick_find_row(pal)))
         .child(
             col()
                 .key("sidebar-scroll")
@@ -75,11 +67,11 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
     row()
         .key("workspace-switcher")
         .w_full()
-        .h(40.0)
-        .mx(4.0)
+        .h(32.0)
         .px(7.0)
         .gap(8.0)
         .center_y()
+        .fill(if s.workspace_menu { pal.active } else { Color::TRANSPARENT })
         .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .radius(7.0)
@@ -93,18 +85,7 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
             s.row_menu = None;
             tx.instant();
         })
-        .child(
-            row()
-                .size(24.0, 24.0)
-                .center()
-                .radius(7.0)
-                .fill(pal.surface)
-                .border(1.0, pal.border)
-                .child(match icon {
-                    Some(icon) => text(icon).font(T::CHROME),
-                    None => text(name.chars().next().unwrap_or('N').to_string()).font(T::CHROME_MEDIUM).color(pal.text_muted),
-                }),
-        )
+        .child(crate::icon_view::workspace(s, icon.as_deref(), &name, space.map(|v| v.id.as_str()).unwrap_or_default(), pal, 20.0))
         .child(text(name).font(T::CHROME_MEDIUM).color(pal.text).truncate().grow(1.0).shrink().min_w(0.0))
         .child(icons::ic(&icons::CHEVRONS_UP_DOWN, 14.0, pal.text_faint))
 }
@@ -112,8 +93,8 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
 fn quick_find_row(pal: &'static Pal) -> El {
     row()
         .key("sidebar-search")
-        .h(28.0)
-        .mx(8.0)
+        .w_full()
+        .h(32.0)
         .px(8.0)
         .gap(8.0)
         .center_y()
@@ -168,12 +149,19 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
     let expandable = item.is_team || item.has_children || !item.children_known;
     let expanded = s.sidebar.is_expanded(&item.page_id);
     let icon = match &item.icon {
-        Some(icon) => text(icon.clone()).font(T::CHROME).w(17.0).center(),
+        Some(icon) => crate::icon_view::record(s, Some(icon), if is_team { "team" } else { "block" }, &item.page_id, pal, 18.0),
         None => icons::ic(if item.is_team { &icons::USERS } else { &icons::FILE_TEXT }, 15.0, pal.text_muted),
     };
     let chevron = expandable.then(|| {
-        widgets::disclosure(pal, expanded, move |s: &mut AppState, tx| s.toggle_sidebar_row(&expand_id, tx))
+        if expanded && s.sync.loading_page(&item.page_id) {
+            row().size(18.0, 22.0).center().child(crate::loading::spinner(12.0, pal.text_faint).key("sidebar-loading"))
+        } else {
+            widgets::disclosure(pal, expanded, move |s: &mut AppState, tx| s.toggle_sidebar_row(&expand_id, tx))
+        }
     });
+    let table = if is_team { "team" } else { "block" };
+    let missing = s.records.get(table, &item.page_id).is_none();
+    let title_loading = missing && s.sync.loading_sidebar_record(table, &item.page_id);
     let actions = (!is_team).then(|| {
         let plus_id = plus_id.clone();
         let menu_id = menu_id.clone();
@@ -193,7 +181,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
     });
     widgets::sidebar_row(
         pal,
-        widgets::SidebarRow { title: &item.title, depth: item.depth, selected, icon, chevron, actions },
+        widgets::SidebarRow { title: &item.title, title_loading, depth: item.depth, selected, icon, chevron, actions },
         move |s: &mut AppState, tx| {
             if is_team {
                 s.toggle_sidebar_row(&page_id, tx);
@@ -261,10 +249,7 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
         let space_id = space.id.clone();
         let active = Some(&space.id) == s.active_space.as_ref();
         menu = menu.child(
-            menu_row(pal, "menuitem", match &space.icon {
-                Some(icon) => text(icon.clone()).font(T::CHROME).w(18.0).center(),
-                None => icons::ic(&icons::HOUSE, 15.0, pal.text_muted),
-            }, &space.name, active, false).key(format!("space-{}", space.id)).on_press_tx(move |s: &mut AppState, tx| {
+            menu_row(pal, "menuitem", crate::icon_view::workspace(s, space.icon.as_deref(), &space.name, &space.id, pal, 18.0), &space.name, active, false).key(format!("space-{}", space.id)).on_press_tx(move |s: &mut AppState, tx| {
                 crate::flows::switch_space(s, &space_id, tx);
             }),
         );
@@ -322,7 +307,7 @@ fn menu_row(pal: &'static Pal, role: &'static str, icon: El, label: &str, active
         .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .child(icon)
-        .child(text(label).font(T::CHROME).color(if danger { pal.danger } else if active { pal.text } else { pal.text_muted }).truncate().grow(1.0))
+        .child(text(label).font(T::CHROME).color(if danger { pal.danger } else if active { pal.text } else { pal.text_muted }).truncate().grow(1.0).shrink().min_w(0.0))
         .children(active.then(|| icons::ic(&icons::CHECK, 14.0, pal.text_muted)))
 }
 

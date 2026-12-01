@@ -201,6 +201,7 @@ impl Client {
             ));
         }
         for (name, value) in extra {
+            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
             headers.push(((*name).into(), value.clone()));
         }
         headers

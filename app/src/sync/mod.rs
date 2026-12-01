@@ -25,13 +25,15 @@ pub const PAGE_CHUNK_LIMIT: u32 = 100;
 pub enum JobKind {
     /// getSpacesInitial: workspaces + space views.
     SpacesInitial,
+    MissingSpace,
+    SidebarRecords(Vec<(String, String)>),
     /// getSidebarSections: section order + sidebar_section records.
     SidebarSections,
     /// load_all_page_chunks: cache-first full page load.
     LoadPage(String),
     /// syncRecordValuesSpaceInitial with versions (open-page polling and
     /// rollback resyncs).
-    SyncRecords,
+    SyncRecords(Vec<String>),
     /// search (quick find or mention menu). For a mention request the editor
     /// token to answer is carried along.
     Search { query: String, mention_req: Option<u64> },
@@ -62,7 +64,7 @@ impl SyncEngine {
     pub fn connect(&mut self, client: Arc<Client>, store: notion_store::StoreHandle, waker: rune::Waker) {
         self.disconnect();
         self.client = Some(client.clone());
-        self.worker = Some(ApiWorker::new(client.clone(), 4));
+        self.worker = Some(ApiWorker::with_waker(client.clone(), 4, waker.clone()));
         self.pump = Some(Pump::new(store, client, waker));
     }
 
@@ -81,6 +83,23 @@ impl SyncEngine {
                 })
                 .ok();
         }
+    }
+
+    pub fn loading_page(&self, id: &str) -> bool {
+        self.jobs.values().any(|job| matches!(job, JobKind::LoadPage(page) if page == id))
+    }
+
+    pub fn refreshing_page(&self, id: &str) -> bool {
+        self.jobs.values().any(|job| match job {
+            JobKind::LoadPage(page) => page == id,
+            JobKind::SyncRecords(ids) => ids.iter().any(|page| page == id),
+            JobKind::QueryDb { block_id } => block_id == id,
+            _ => false,
+        })
+    }
+
+    pub fn loading_sidebar_record(&self, table: &str, id: &str) -> bool {
+        self.jobs.values().any(|job| matches!(job, JobKind::SidebarRecords(ids) if ids.iter().any(|(t, v)| t == table && v == id)))
     }
 
     pub fn pump(&self) -> Option<&Pump> {
@@ -113,6 +132,16 @@ impl SyncEngine {
         self.submit(JobKind::SpacesInitial, Box::new(|c| c.get_spaces_initial()))
     }
 
+    pub fn submit_missing_space(&mut self, space_id: String, view_id: String) -> Option<u64> {
+        let requests = vec![SyncRecordRequest::new("space", &space_id, Some(space_id.clone()), -1), SyncRecordRequest::new("space_view", &view_id, Some(space_id.clone()), -1)];
+        self.submit(JobKind::MissingSpace, Box::new(move |c| c.sync_record_values_for_space(&space_id, &requests)))
+    }
+
+    pub fn submit_sidebar_records(&mut self, space_id: String, requests: Vec<SyncRecordRequest>) -> Option<u64> {
+        let ids = requests.iter().map(|r| (r.table.clone(), r.id.clone())).collect();
+        self.submit(JobKind::SidebarRecords(ids), Box::new(move |c| c.sync_record_values_for_space(&space_id, &requests)))
+    }
+
     pub fn submit_sidebar_sections(&mut self, space_id: &str) -> Option<u64> {
         self.client.as_ref()?;
         let space_id = space_id.to_owned();
@@ -124,6 +153,7 @@ impl SyncEngine {
 
     pub fn submit_load_page(&mut self, page_id: &str) -> Option<u64> {
         self.client.as_ref()?;
+        if self.loading_page(page_id) { return None; }
         let page_id = page_id.to_owned();
         self.submit(
             JobKind::LoadPage(page_id.clone()),
@@ -134,7 +164,7 @@ impl SyncEngine {
     pub fn submit_sync_records(&mut self, requests: Vec<SyncRecordRequest>) -> Option<u64> {
         self.client.as_ref()?;
         self.submit(
-            JobKind::SyncRecords,
+            JobKind::SyncRecords(requests.iter().filter(|r| r.table == "block").map(|r| r.id.clone()).collect()),
             Box::new(move |c| c.sync_record_values_space_initial(&requests)),
         )
     }
@@ -165,5 +195,27 @@ impl SyncEngine {
                 c.query_collection_initial_load(&view_id, &block_id, &space_id, "Europe/Zurich")
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+    #[test]
+    fn loading_indicators_follow_matching_jobs() {
+        let mut sync = SyncEngine::default();
+        sync.jobs.insert(1, JobKind::LoadPage("a".into()));
+        sync.jobs.insert(2, JobKind::SyncRecords(vec!["b".into()]));
+        sync.jobs.insert(3, JobKind::SidebarRecords(vec![("team".into(), "t".into())]));
+        assert!(sync.loading_page("a"));
+        assert!(!sync.loading_page("b"));
+        assert!(sync.refreshing_page("b"));
+        assert!(sync.loading_sidebar_record("team", "t"));
+        sync.take_kind(1);
+        sync.take_kind(2);
+        sync.take_kind(3);
+        assert!(!sync.refreshing_page("a"));
+        assert!(!sync.refreshing_page("b"));
+        assert!(!sync.loading_sidebar_record("team", "t"));
     }
 }

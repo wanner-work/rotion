@@ -95,6 +95,7 @@ pub struct AppState {
     /// A sidebar row's context menu.
     pub row_menu: Option<RowMenu>,
     pub quick_find: QuickFind,
+    pub icons: crate::icon_view::IconCache,
     pub toasts: Toasts,
     /// The write path's mode machine + pending count.
     pub wq: crate::sync::Wq,
@@ -103,6 +104,8 @@ pub struct AppState {
     pub db: FxHashMap<String, DbState>,
     /// Pages already prefetched from a sidebar hover this session.
     pub prefetched: FxHashSet<String>,
+    pub sidebar_requested: FxHashSet<String>,
+    pub page_errors: FxHashMap<String, String>,
     /// The active page's flattened blocks, refreshed in poll when the
     /// records, the active page or the toggles change.
     pub flattened: Vec<crate::page_host::FlatBlock>,

@@ -22,6 +22,25 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     let Some(entry) = tab.current() else {
         return empty_tab(pal);
     };
+    let page_id = entry.location.page_id();
+    let missing_block = s.records.get("block", page_id).is_none();
+    let missing_db = matches!(&entry.location, Location::Db(_)) && s.db.get(page_id).is_some_and(|db| db.rows.is_empty());
+    if missing_block || missing_db {
+        if let Some(error) = s.page_errors.get(page_id) {
+            let id = page_id.to_owned();
+            return col().w_full().h_full().center().gap(10.0)
+                .child(text(error.clone()).font(TextStyles::CHROME).color(pal.text_muted))
+                .child(row().h(32.0).px(12.0).center().radius(6.0).hover_fill(pal.hover)
+                    .role("button").label("Retry").focusable(true).press_on_return()
+                    .on_press_tx(move |s: &mut AppState, tx| {
+                        s.page_errors.remove(&id);
+                        s.db.remove(&id);
+                        s.open_current_page(tx);
+                        tx.instant();
+                    }).child(text("Retry").font(TextStyles::CHROME_MEDIUM).color(pal.text)));
+        }
+        if missing_block || s.db.get(page_id).is_some_and(|db| db.loading) { return loading(pal); }
+    }
     match &entry.location {
         Location::Page(page_id) => {
             if EDITOR {
@@ -39,6 +58,16 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
         }
         Location::Db(block_id) => crate::db::view::db_view(s, block_id, pal),
     }
+}
+
+fn loading(pal: &'static Pal) -> El {
+    let bar = |width, height, key| crate::loading::skeleton(width, height, pal.hover, key);
+    col().key("page-loading").transition(rune::Transition::opacity()).w_full().h_full().px(80.0).pt(100.0).child(
+        col().w_full().max_w(600.0).gap(14.0)
+            .child(bar(260.0, 28.0, "load-title")).child(row().h(12.0))
+            .child(bar(520.0, 12.0, "load-line-1")).child(bar(470.0, 12.0, "load-line-2"))
+            .child(bar(500.0, 12.0, "load-line-3")).child(bar(350.0, 12.0, "load-line-4")).child(bar(420.0, 12.0, "load-line-5"))
+    )
 }
 
 fn empty(pal: &'static Pal) -> El {

@@ -7,6 +7,8 @@
 mod db;
 mod flows;
 mod fuzzy;
+mod icon_view;
+mod loading;
 mod page_host;
 mod palette;
 mod quick_find;
@@ -134,13 +136,14 @@ fn setup(s: &mut AppState, waker: Waker) {
     s.events_tx = Some(tx);
     s.events = Some(rx);
     s.quick_find.remote.set_waker(waker.clone());
+    s.icons.setup(waker.clone());
     s.waker = Some(waker);
 }
 
 /// The tick: drain workers, apply results, advance timers. Returns true
 /// only when visible state changed.
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = s.icons.poll();
     changed |= s.drain_events(tx);
     changed |= s.drain_pump(tx);
     changed |= s.drain_worker(tx);

@@ -76,6 +76,7 @@ impl AppState {
     /// A session exists (fresh login, pasted token): save it on a worker,
     /// load the cached world, then switch to Ready.
     pub fn begin_with_session(&mut self, session: Session, tx: &mut Tx) {
+        self.icons.clear();
         self.session = Some(session.clone());
         self.phase = Phase::Launching;
         self.onboarding_note = None;
@@ -94,6 +95,9 @@ impl AppState {
         self.onboarding.busy = false;
         self.tabs = crate::tabs::Tabs::default();
         self.spaces.clear();
+        self.icons.clear();
+        self.sidebar_requested.clear();
+        self.page_errors.clear();
         self.active_space = None;
         self.sidebar = crate::sidebar_tree::Sidebar::default();
         self.db.clear();
@@ -177,6 +181,7 @@ impl AppState {
             }
         }
         // Stale-while-revalidate: show the cache, refresh from the server.
+        self.refresh_spaces();
         self.sync.submit_spaces_initial();
         crate::session::refresh_client_version(self.store.as_ref().map(|s| s.handle().clone()).expect("store"));
         self.open_current_page(tx);
@@ -198,20 +203,21 @@ impl AppState {
                         .and_then(|view| view.space_id().map(str::to_owned))
                 });
                 let Some(space_id) = space_id else { continue };
+                if left_space(&root.value, &space_id) { continue; }
                 let space = self.records.space(&space_id);
                 spaces.push(crate::state::SpaceInfo {
                     name: space
                         .and_then(|s| s.name())
                         .filter(|name| !name.is_empty())
-                        .unwrap_or("Workspace")
-                        .to_owned(),
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| short_space_id(&space_id)),
                     icon: space.and_then(|s| s.icon()).map(str::to_owned),
                     id: space_id,
                     space_view_id: Some(view_id.to_owned()),
                 });
             }
         }
-        if spaces.is_empty() {
+        if self.records.get("user_root", &user_id).is_none() {
             // No user_root (unusual): fall back to every space_view record.
             let views: Vec<(String, String)> = self
                 .records
@@ -227,8 +233,8 @@ impl AppState {
                     name: space
                         .and_then(|s| s.name())
                         .filter(|name| !name.is_empty())
-                        .unwrap_or("Workspace")
-                        .to_owned(),
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| short_space_id(&space_id)),
                     icon: space.and_then(|s| s.icon()).map(str::to_owned),
                     id: space_id,
                     space_view_id: Some(view_id),
@@ -242,6 +248,36 @@ impl AppState {
         if let Some(client) = self.sync.client.clone() {
             client.set_space_id(self.active_space.clone());
         }
+    }
+}
+
+
+fn short_space_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+fn left_space(root: &serde_json::Value, space_id: &str) -> bool {
+    root["left_spaces"].as_array().into_iter().flatten().any(|v| v.as_str() == Some(space_id))
+}
+
+pub fn missing_spaces(records: &notion_model::RecordMap, user_id: &str) -> Vec<(String, String)> {
+    let Some(root) = records.get("user_root", user_id) else { return Vec::new() };
+    root.value["space_view_pointers"].as_array().into_iter().flatten().filter_map(|p| {
+        let view = p["id"].as_str()?;
+        let space = p["spaceId"].as_str().or_else(|| records.get("space_view", view).and_then(|v| v.space_id()))?;
+        if left_space(&root.value, space) || (records.get("space", space).is_some() && records.get("space_view", view).is_some()) { return None; }
+        Some((space.to_owned(), view.to_owned()))
+    }).collect()
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    #[test]
+    fn finds_missing_spaces_and_excludes_left() {
+        let mut records = notion_model::RecordMap::new();
+        records.merge_response(&serde_json::json!({"user_root":{"u":{"value":{"value":{"id":"u", "version":1, "left_spaces":["left"], "space_view_pointers":[{"id":"v1","spaceId":"s1"},{"id":"v2","spaceId":"s2"},{"id":"v3","spaceId":"left"}]}}}},"space":{"s1":{"value":{"value":{"id":"s1","version":1}}}},"space_view":{"v1":{"value":{"value":{"id":"v1","version":1}}}}}));
+        assert_eq!(missing_spaces(&records, "u"), vec![("s2".into(), "v2".into())]);
     }
 }
 

@@ -165,7 +165,7 @@ fn tab_icon(s: &AppState, index: usize, pal: &'static Pal) -> El {
         return icons::ic(&icons::FILE_TEXT, 14.0, pal.text_faint);
     };
     if let Some(icon) = page_icon(s, &entry.location) {
-        return text(icon).font(T::CHROME).w(16.0).center();
+        return crate::icon_view::page(s, Some(&icon), entry.location.page_id(), pal, 16.0);
     }
     let glyph = if entry.location.is_db() { &icons::TABLE } else { &icons::FILE_TEXT };
     icons::ic(glyph, 14.0, pal.text_muted)

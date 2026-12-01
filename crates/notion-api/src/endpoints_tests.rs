@@ -433,3 +433,21 @@ fn signed_file_urls_posts_urls_array() {
         json!({"table": "block", "id": "b-1", "spaceId": "space-1"})
     );
 }
+
+#[test]
+fn per_space_calls_override_active_space_without_mutating_it() {
+    let (c, t) = client();
+    t.push_json(200, json!({"recordMap": {}, "fanoutData": [{"headers": {"x-notion-cell": "cell-2"}, "request": {"requests": []}}]}));
+    t.push_json(200, json!({"recordMap": {}}));
+    c.sync_record_values_for_space("space-2", &[SyncRecordRequest::new("space", "space-2", Some("space-2".into()), -1)]).unwrap();
+    for request in t.seen() {
+        assert_eq!(fake::header_of(&request, "x-notion-space-id").as_deref(), Some("space-2"));
+        assert_eq!(request.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("x-notion-space-id")).count(), 1);
+    }
+    assert_eq!(fake::body_of(&t.seen_at(0))["spacePointer"]["id"], "space-2");
+    assert_eq!(c.space_id().as_deref(), Some("space-1"));
+    t.push_json(200, json!({"signedUrls": ["https://signed"]}));
+    c.get_signed_file_urls_for_space("space-3", &[]).unwrap();
+    assert_eq!(fake::header_of(&t.seen_at(2), "x-notion-space-id").as_deref(), Some("space-3"));
+    assert_eq!(c.space_id().as_deref(), Some("space-1"));
+}

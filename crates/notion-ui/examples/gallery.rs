@@ -120,6 +120,7 @@ fn sidebar(s: &Gallery, p: &Pal) -> El {
         );
         let item = SidebarRow {
             title,
+            title_loading: false,
             depth: usize::from(i == 1),
             selected: i == s.page,
             icon: icons::ic(&icons::FILE_TEXT, 16.0, p.text_muted),

@@ -105,7 +105,8 @@ impl AppState {
         };
         for result in batch {
             let Some(kind) = self.sync.take_kind(result.id) else { continue };
-            changed |= self.apply_job(kind, result.result, tx);
+            changed = true;
+            self.apply_job(kind, result.result, tx);
         }
         changed
     }
@@ -113,9 +114,8 @@ impl AppState {
     /// Remote quick-find results (debounced via rune Latest).
     pub fn drain_quick_find(&mut self, _tx: &mut Tx) -> bool {
         let Some((query, response)) = self.quick_find.remote.take() else { return false };
-        if !self.quick_find.open || response.is_null() {
-            return false;
-        }
+        if !self.quick_find.open { return false; }
+        if response.is_null() { return true; }
         self.merge_records(&response);
         let remote = crate::quick_find::parse_remote(&response);
         let local = crate::quick_find::local_hits(self, &query);
@@ -208,6 +208,7 @@ impl AppState {
             if let Some(requests) = self.open_page_requests() {
                 self.sync.page_poll_busy = true;
                 self.sync.submit_sync_records(requests);
+                changed = true;
             }
             self.sync.page_poll_due = now + crate::sync::PAGE_POLL_INTERVAL;
             tx.wake_at(self.sync.page_poll_due);
@@ -225,6 +226,18 @@ impl AppState {
         let value = match result {
             Ok(value) => value,
             Err(err) => {
+                if let crate::sync::JobKind::LoadPage(id) = &kind {
+                    self.page_errors.insert(id.clone(), format!("Could not load page: {err}"));
+                }
+                if let crate::sync::JobKind::SidebarRecords(ids) = &kind {
+                    if let Some(space_id) = self.active_space.as_deref() {
+                        for (table, id) in ids { self.sidebar_requested.remove(&format!("{space_id}:{table}:{id}")); }
+                    }
+                }
+                if let crate::sync::JobKind::QueryDb { block_id } = &kind {
+                    self.page_errors.insert(block_id.clone(), format!("Could not load database: {err}"));
+                    if let Some(state) = self.db.get_mut(block_id) { state.loading = false; }
+                }
                 // Never let a failed poll block the next one.
                 self.sync.page_poll_busy = false;
                 match err {
@@ -247,25 +260,45 @@ impl AppState {
                         log::warn!("job failed: {kind:?}: {other}");
                     }
                 }
-                return false;
+                return true;
             }
         };
         match kind {
             crate::sync::JobKind::SpacesInitial => {
                 let merged = self.merge_records(&value);
                 self.refresh_spaces();
+                self.fetch_missing_sidebar_records();
+                for (space, view) in crate::session::missing_spaces(&self.records, self.user_id().unwrap_or_default()) {
+                    self.sync.submit_missing_space(space, view);
+                }
                 if let Some(space_id) = self.active_space.clone() {
                     self.sync.submit_sidebar_sections(&space_id);
                 }
                 self.ensure_first_page(tx);
                 merged > 0
             }
-            crate::sync::JobKind::SidebarSections => self.merge_records(&value) > 0,
-            crate::sync::JobKind::LoadPage(page_id) => {
+            crate::sync::JobKind::MissingSpace => {
                 let merged = self.merge_records(&value);
+                self.refresh_spaces();
+                self.fetch_missing_sidebar_records();
+                self.ensure_first_page(tx);
+                merged > 0
+            }
+            crate::sync::JobKind::SidebarSections | crate::sync::JobKind::SidebarRecords(_) => {
+                let merged = self.merge_records(&value);
+                self.fetch_missing_sidebar_records();
+                merged > 0
+            },
+            crate::sync::JobKind::LoadPage(page_id) => {
+                self.page_errors.remove(&page_id);
+                let merged = self.merge_records(&value);
+                if self.records.get("block", &page_id).is_none() {
+                    self.page_errors.insert(page_id.clone(), "Page not found or unavailable".into());
+                }
                 if merged > 0 && self.current_page() == Some(page_id.as_str()) {
                     self.notify_editor_records_changed();
                 }
+                self.fetch_missing_sidebar_records();
                 // A database tab whose block just loaded can mount now.
                 if let Some(Location::Db(block_id)) = self.active_location() {
                     if block_id == page_id && !self.db.contains_key(&block_id) {
@@ -282,7 +315,7 @@ impl AppState {
                 }
                 true
             }
-            crate::sync::JobKind::SyncRecords => {
+            crate::sync::JobKind::SyncRecords(_) => {
                 self.sync.page_poll_busy = false;
                 let merged = self.merge_records(&value);
                 if merged > 0 {
@@ -305,6 +338,7 @@ impl AppState {
                 true
             }
             crate::sync::JobKind::QueryDb { block_id, .. } => {
+                self.page_errors.remove(&block_id);
                 let merged = self.merge_records(&value);
                 let rows = value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
                     .as_array()
@@ -341,6 +375,26 @@ impl AppState {
     // ==================================================================
     // Navigation.
     // ==================================================================
+
+    /// Fetch missing records that are actually visible in the active sidebar.
+    fn fetch_missing_sidebar_records(&mut self) {
+        let Some(space_id) = self.active_space.clone() else { return };
+        let Some(view) = self.active_space_view_id().and_then(|id| self.records.space_view(id)) else { return };
+        let mut missing = Vec::new();
+        for team in view.joined_teams() {
+            if self.records.team(team).is_none() { missing.push(("team", team.to_owned())); }
+        }
+        for kind in [crate::sidebar_tree::SectionKind::Favorites, crate::sidebar_tree::SectionKind::Private, crate::sidebar_tree::SectionKind::Teamspaces] {
+            for row in crate::sidebar_tree::section_rows(&self.records, kind, Some(&view), &self.sidebar) {
+                if !row.is_team && self.records.block(&row.page_id).is_none() { missing.push(("block", row.page_id)); }
+            }
+        }
+        let requests: Vec<_> = missing.into_iter().filter_map(|(table, id)| {
+            if !self.sidebar_requested.insert(format!("{space_id}:{table}:{id}")) { return None; }
+            Some(SyncRecordRequest::new(table, id, Some(space_id.clone()), -1))
+        }).collect();
+        if !requests.is_empty() { self.sync.submit_sidebar_records(space_id, requests); }
+    }
 
     /// Opens a location: in the active tab, or a new one. Loads what the
     /// location needs (page chunks or the db query) and persists tabs.
@@ -561,8 +615,11 @@ impl AppState {
 
     /// A sidebar row was expanded/collapsed.
     pub fn toggle_sidebar_row(&mut self, id: &str, tx: &mut Tx) {
-        if self.sidebar.toggle(id) && crate::sidebar_tree::needs_fetch(&self.records, id) {
-            self.sync.submit_load_page(id);
+        if self.sidebar.toggle(id) {
+            if self.records.team(id).is_none() && crate::sidebar_tree::needs_fetch(&self.records, id) {
+                self.sync.submit_load_page(id);
+            }
+            self.fetch_missing_sidebar_records();
         }
         tx.instant();
     }
@@ -676,6 +733,7 @@ pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
     s.workspace_menu = false;
     s.sidebar.expanded.clear();
     s.sync.submit_sidebar_sections(space_id);
+    s.fetch_missing_sidebar_records();
     s.open_current_page(tx);
     tx.instant();
 }

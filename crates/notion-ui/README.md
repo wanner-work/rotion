@@ -41,7 +41,7 @@ that measures and paints rich text using the very same layout allocation.
   `on_key_preview`; otherwise the list handles its own focused keys. Position
   the surface with Rune’s normal anchoring API. The host controls filtering,
   visible result count, scrolled placement and restoring focus.
-- `sidebar_row` takes `SidebarRow { title, depth, selected, icon, chevron, actions }`
+- `sidebar_row` takes `SidebarRow { title, title_loading, depth, selected, icon, chevron, actions }`
   plus an open closure. Use `disclosure` for a separate toggle target. The
   trailing actions appear on hover or keyboard focus.
 - `tab_item`, `icon_button`, `kbd`, `pill` and `toast` are independent. Toasts
