@@ -5,6 +5,7 @@
 #![recursion_limit = "256"]
 
 mod db;
+mod diagnostics;
 mod flows;
 mod fuzzy;
 mod icon_view;

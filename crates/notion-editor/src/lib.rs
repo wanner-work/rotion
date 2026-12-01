@@ -138,12 +138,19 @@ pub struct Editor {
     dirty_rows: std::cell::RefCell<rustc_hash::FxHashSet<String>>,
     dirty_structure: std::cell::Cell<bool>,
     document_revision: std::cell::Cell<u64>,
+    /// Recent input (key, modifiers, block kind, caret) for diagnostics when a command fails.
+    input_log: std::collections::VecDeque<String>,
 }
 impl Editor {
+    /// The most recent editor inputs, oldest first (diagnostics).
+    pub fn input_log(&self) -> Vec<String> {
+        self.input_log.iter().cloned().collect()
+    }
     pub fn new(page_id: impl Into<String>) -> Self {
         Self {
             page_id: page_id.into(),
             effects: Vec::new(),
+            input_log: std::collections::VecDeque::new(),
             scroll_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             pending_scroll: std::rc::Rc::new(std::cell::Cell::new(None)),
             viewport: [0.0; 4],

@@ -275,6 +275,7 @@ fn stage_action(
     Ok(())
 }
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
+    log_input(&mut state, ev);
     if state.editor.block_menu.is_some() && matches!(ev.key, Key::Escape) {
         state.editor.block_menu = None;
         return true;
@@ -803,4 +804,29 @@ pub(crate) fn commit_ime(mut state: EditorMut<'_>, value: &str, now: f64) {
     {
         insert(&mut state, &block, anchor, focus, value, now);
     }
+}
+
+/// Keeps the last inputs (key, modifiers, where the caret was) so a failing command can be
+/// reported with what exactly was tried.
+fn log_input(state: &mut EditorMut<'_>, ev: &KeyEvent) {
+    let mods = ev.mods;
+    let mut chord = String::new();
+    if mods.cmd { chord.push_str("Cmd+"); }
+    if mods.ctrl { chord.push_str("Ctrl+"); }
+    if mods.alt { chord.push_str("Alt+"); }
+    if mods.shift { chord.push_str("Shift+"); }
+    chord.push_str(&format!("{:?}", ev.key));
+    let place = match &state.editor.selection {
+        Some(Selection::Text { block, anchor, focus }) => {
+            let kind = state.records.block(block).map(|b| b.block_type().to_owned()).unwrap_or_default();
+            format!("{kind} {block} @{anchor}..{focus}")
+        }
+        Some(other) => format!("{other:?}").chars().take(120).collect(),
+        None => "no selection".into(),
+    };
+    let log = &mut state.editor.input_log;
+    if log.len() >= 30 {
+        log.pop_front();
+    }
+    log.push_back(format!("{chord}  [{place}]"));
 }

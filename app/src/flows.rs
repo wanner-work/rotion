@@ -94,6 +94,15 @@ impl AppState {
                     affected,
                 } => {
                     if let Some(message) = rejection {
+                        let page = self.current_page().map(str::to_owned);
+                        let inputs = self.tabs.active_tab().map(|t| t.editor.input_log()).unwrap_or_default();
+                        crate::diagnostics::record(
+                            "write_rejected",
+                            &message,
+                            page.as_deref(),
+                            inputs,
+                            serde_json::json!({ "transactions": ids, "affected": affected }),
+                        );
                         for id in ids { self.pending_writes.remove(&id); }
                         for pointer in &affected { self.awaiting_refresh.remove(pointer); }
                         self.resync_records(&affected, tx);
@@ -181,6 +190,7 @@ impl AppState {
                     transactions,
                     flush_now,
                 } => {
+                    crate::diagnostics::note_commit(&transactions);
                     self.commit_transactions(&transactions, flush_now);
                     if flush_now {
                         tx.instant();
@@ -202,6 +212,10 @@ impl AppState {
                     self.toast("Image upload arrives with P3", tx);
                 }
                 Toast(message) => {
+                    // Editor toasts report a command that could not run: keep a record.
+                    let page = self.current_page().map(str::to_owned);
+                    let inputs = self.tabs.active_tab().map(|t| t.editor.input_log()).unwrap_or_default();
+                    crate::diagnostics::record("editor_error", &message, page.as_deref(), inputs, serde_json::Value::Null);
                     self.toast(message, tx);
                 }
             }
