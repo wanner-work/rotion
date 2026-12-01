@@ -150,6 +150,11 @@ impl AppState {
                 self.toggles_open.insert(entry.block_id);
             }
         }
+        if let Some(json) = data.db_rows_json
+            && let Ok(cache) = serde_json::from_str(&json)
+        {
+            self.db_rows_cache = cache;
+        }
         // Tabs.
         if let Some(json) = data.tabs_json
             && let Ok(snapshot) = serde_json::from_str::<crate::tabs::TabsSnapshot>(&json)
@@ -354,6 +359,7 @@ fn spawn_startup(
             let handle = store.handle().clone();
             let records = handle.load_all_records().unwrap_or_default();
             let tabs_json = handle.kv_get("tabs").ok().flatten();
+            let db_rows_json = handle.kv_get("db_rows").ok().flatten();
             let toggles = handle.toggle_all().unwrap_or_default();
             let pending = handle.pending_queue().unwrap_or_default().into_iter()
                 .filter_map(|row| serde_json::from_str(&row.tx_json).ok()).collect();
@@ -368,6 +374,7 @@ fn spawn_startup(
                 store,
                 records,
                 tabs_json,
+                db_rows_json,
                 toggles,
                 pending,
             })));

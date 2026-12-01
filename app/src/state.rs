@@ -36,6 +36,8 @@ pub struct StartupData {
     pub store: Store,
     pub records: Vec<notion_store::RecordRow>,
     pub tabs_json: Option<String>,
+    /// Cached database query results (row ids per view), see `db_rows_cache`.
+    pub db_rows_json: Option<String>,
     pub toggles: Vec<notion_store::ToggleEntry>,
     pub pending: Vec<serde_json::Value>,
 }
@@ -110,6 +112,9 @@ pub struct AppState {
     pub sync: crate::sync::SyncEngine,
     /// Database view state per collection_view block id.
     pub db: FxHashMap<String, DbState>,
+    /// Last known rows per database view ("block:view"), persisted, so a database shows its
+    /// rows at once after a restart while the query refreshes them.
+    pub db_rows_cache: FxHashMap<String, Vec<String>>,
     /// Pages already prefetched from a sidebar hover this session.
     pub prefetched: FxHashSet<String>,
     pub sidebar_requested: FxHashSet<String>,

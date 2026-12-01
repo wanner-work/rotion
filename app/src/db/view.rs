@@ -75,10 +75,10 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         state.view_index = index;
                         state.sort = None;
                     }
-                    s.sync.submit_query_db(&tabs_block, &view);
                     if let Some(state) = s.db.get_mut(&tabs_block) {
-                        state.loading = true;
+                        state.rows.clear();
                     }
+                    s.start_db_query(&tabs_block, &view);
                     tx.instant();
                 })
                 .child(

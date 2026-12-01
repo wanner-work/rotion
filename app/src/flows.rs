@@ -389,9 +389,7 @@ impl AppState {
                             .cloned()
                             .unwrap_or_default();
                         if !view_id.is_empty() {
-                            let state = self.db.entry(block_id.clone()).or_default();
-                            state.loading = true;
-                            self.sync.submit_query_db(&block_id, &view_id);
+                            self.start_db_query(&block_id, &view_id);
                         }
                     }
                 }
@@ -432,8 +430,13 @@ impl AppState {
                         .collect::<Vec<_>>();
                 let has_rows = !rows.is_empty();
                 if let Some(state) = self.db.get_mut(&block_id) {
-                    state.rows = rows;
+                    let view_id = crate::db::view_ids(&self.records, &block_id).get(state.view_index).cloned().unwrap_or_default();
+                    let changed = state.rows != rows;
+                    state.rows = rows.clone();
                     state.loading = false;
+                    if changed || !self.db_rows_cache.contains_key(&format!("{block_id}:{view_id}")) {
+                        self.remember_db_rows(&block_id, &view_id, rows);
+                    }
                 }
                 merged > 0 || has_rows
             }
@@ -564,6 +567,33 @@ impl AppState {
     }
 
     /// Queries every inline database on the page that has no state yet.
+    /// Query a database view; its last known rows show at once (stale-while-revalidate).
+    pub fn start_db_query(&mut self, block_id: &str, view_id: &str) {
+        let cached = self.db_rows_cache.get(&format!("{block_id}:{view_id}")).cloned();
+        let state = self.db.entry(block_id.to_owned()).or_default();
+        if state.rows.is_empty() {
+            if let Some(rows) = cached {
+                state.rows = rows;
+            }
+        }
+        state.loading = true;
+        self.sync.submit_query_db(block_id, view_id);
+    }
+
+    /// Persist a view's rows (bounded: 400 views, 5000 rows each).
+    fn remember_db_rows(&mut self, block_id: &str, view_id: &str, mut rows: Vec<String>) {
+        rows.truncate(5000);
+        if self.db_rows_cache.len() >= 400 {
+            if let Some(key) = self.db_rows_cache.keys().next().cloned() {
+                self.db_rows_cache.remove(&key);
+            }
+        }
+        self.db_rows_cache.insert(format!("{block_id}:{view_id}"), rows);
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.kv_set("db_rows", &serde_json::to_string(&self.db_rows_cache).unwrap_or_default());
+        }
+    }
+
     pub fn ensure_inline_dbs(&mut self, page_id: &str) {
         // Records a database view needs (its views and the collection with name + schema).
         let mut missing: Vec<(String, Vec<SyncRecordRequest>)> = Vec::new();
@@ -599,9 +629,7 @@ impl AppState {
             if view_id.is_empty() {
                 continue;
             }
-            let state = self.db.entry(block_id.clone()).or_default();
-            state.loading = true;
-            self.sync.submit_query_db(&block_id, &view_id);
+            self.start_db_query(&block_id, &view_id);
         }
     }
 
@@ -637,11 +665,9 @@ impl AppState {
                     // below brings them, and apply_job re-runs this.
                     self.sync.submit_load_page(block_id);
                 } else {
-                    let known = self.db.contains_key(block_id);
-                    let state = self.db.entry(block_id.clone()).or_default();
-                    if !known {
-                        state.loading = true;
-                        self.sync.submit_query_db(block_id, &view_id);
+                    if !self.db.contains_key(block_id) {
+                        let (block_id, view_id) = (block_id.clone(), view_id.clone());
+                        self.start_db_query(&block_id, &view_id);
                     }
                 }
             }
