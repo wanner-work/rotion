@@ -13,6 +13,8 @@ echo "==> cargo build --release -p notion-rune"
 cd "$ROOT"
 "$CARGO" build --release -p notion-rune
 
+# Installed beside the other apps in /Applications (Spotlight, Launchpad).
+export MAC_APP_DIR="${MAC_APP_DIR:-/Applications}"
 exec "$ROOT/vendor/rune/scripts/mac-app" \
   --name "$NAME" \
   --id "$ID" \
