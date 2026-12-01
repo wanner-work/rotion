@@ -730,3 +730,16 @@ fn caret_is_shorter_than_the_line_and_keeps_an_ime_anchor() {
     assert_eq!(caret.0[3], 18.0);
     assert!(rt.find("ime-anchor-block").is_some());
 }
+
+#[test]
+fn typing_restarts_the_blink_cooldown() {
+    let mut rt = setup();
+    send(&mut rt, Key::End, Mods::default());
+    let blink = |rt: &Runtime<State>| (0..10_000u64).find(|n| rt.find(&format!("caret-blink-block-{n}")).is_some());
+    let before = blink(&rt);
+    assert!(before.is_some());
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    let after = blink(&rt);
+    assert!(after.is_some());
+    assert_ne!(before, after);
+}

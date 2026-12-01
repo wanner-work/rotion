@@ -81,9 +81,12 @@ pub(crate) fn pick_drag<S: 'static>(
 
 thread_local! {
     /// The caret's place in its block and which block it is in (one caret per window).
-    static CARET: (rune::Live<[f32; 2]>, std::cell::RefCell<Option<String>>) =
-        (rune::Live::new([0.0, 0.0]), std::cell::RefCell::new(None));
+    static CARET: (rune::Live<[f32; 2]>, std::cell::RefCell<Option<String>>, std::cell::Cell<u64>) =
+        (rune::Live::new([0.0, 0.0]), std::cell::RefCell::new(None), std::cell::Cell::new(0));
 }
+
+/// Seconds the caret stays solid after the last keystroke or move before it blinks.
+const CARET_BLINK_COOLDOWN: f64 = 0.6;
 
 pub(super) fn editable_text<S: 'static>(
     r: &Row,
@@ -250,23 +253,35 @@ pub(super) fn editable_text<S: 'static>(
         let line = ((rect.y1 - rect.y0) as f32 / scale).max(1.0);
         let height = (line * 0.76).round().max(1.0);
         let target = [rect.x0 as f32 / scale, rect.y0 as f32 / scale + (line - height) / 2.0];
-        let binding = CARET.with(|(live, block)| {
+        let (binding, moves) = CARET.with(|(live, block, moves)| {
             let mut block = block.borrow_mut();
-            if block.as_deref() == Some(r.id.as_str()) {
-                live.set(target);
+            let changed = if block.as_deref() == Some(r.id.as_str()) {
+                live.set(target)
             } else {
-                live.snap(target);
                 *block = Some(r.id.clone());
+                live.snap(target);
+                true
+            };
+            if changed {
+                moves.set(moves.get().wrapping_add(1));
             }
-            live.smooth_with(rune::Curve::tween(0.09, rune::Easing::EASE_OUT))
+            (live.smooth_with(rune::Curve::tween(0.09, rune::Easing::EASE_OUT)), moves.get())
         });
+        // No blinking while typing or moving: every move remounts the blink track, which
+        // holds the caret solid for a cooldown before it starts to blink again.
         wrapper = wrapper.child(
             el().key(format!("caret-{}", r.id))
                 .absolute(0.0, 0.0)
                 .live_offset(binding)
                 .size(1.5, height)
-                .fill(p.caret)
-                .looping(rune::LoopSpec::opacity(1.06, 0.0, 0.0, 1.0)),
+                .child(
+                    el().key(format!("caret-blink-{}-{moves}", r.id))
+                        .w_full()
+                        .h_full()
+                        .fill(p.caret)
+                        .transition(rune::Transition::none())
+                        .looping(rune::LoopSpec::opacity(1.06, CARET_BLINK_COOLDOWN, 1.0, 0.0)),
+                ),
         );
         // The IME anchor stays at the caret's true place (composition window, accents).
         wrapper = wrapper.child(
