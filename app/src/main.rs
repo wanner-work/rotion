@@ -207,10 +207,12 @@ pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
     tx.motion(rune::Spring::new(0.24, 0.0));
 }
 
-fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
-    s.tabs.new_tab();
-    menu_quick_find(s, tx);
-    s.persist_tabs();
+/// ⌘T / "+": open the search without creating a tab yet; the chosen page
+/// then opens in a new tab (closing the search creates nothing).
+pub(crate) fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
+    s.row_menu = None;
+    s.workspace_menu = false;
+    s.quick_find.open(true);
     tx.instant();
 }
 

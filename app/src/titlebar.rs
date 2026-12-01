@@ -117,12 +117,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         pal,
         "New tab (⌘T)",
         icons::ic(&icons::PLUS, 16.0, pal.text_muted),
-        |s: &mut AppState, tx| {
-            s.tabs.new_tab();
-            crate::menu_quick_find(s, tx);
-            s.persist_tabs();
-            tx.instant();
-        },
+        |s: &mut AppState, tx| crate::menu_new_tab(s, tx),
     )
     .key("new-tab")
     .no_window_drag();

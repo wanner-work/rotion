@@ -23,15 +23,19 @@ fn quick_find_focuses_input_and_lists_recent_pages() {
 }
 
 #[test]
-fn new_tab_search_does_not_create_a_second_blank_tab() {
+fn new_tab_opens_search_first_and_the_chosen_page_in_a_new_tab() {
     let mut rt = runtime();
     let before = rt.state.tabs.tabs.len();
     rt.update(menu_new_tab);
     rt.frame(0.1);
-    assert_eq!(rt.state.tabs.tabs.len(), before + 1);
+    assert!(rt.state.quick_find.open);
+    assert_eq!(rt.state.tabs.tabs.len(), before, "no tab until a page is chosen");
+    rt.key(KeyEvent { key: Key::Text("notes".into()), mods: Mods::default() });
+    rt.frame(0.1);
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     rt.frame(0.1);
-    assert_eq!(rt.state.tabs.tabs.len(), before + 1);
+    assert_eq!(rt.state.tabs.tabs.len(), before + 1, "the chosen page opens in a new tab");
+    assert!(!rt.state.quick_find.open);
     assert!(rt.state.tabs.active_tab().unwrap().current().is_some());
 }
 
