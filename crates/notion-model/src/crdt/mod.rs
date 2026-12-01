@@ -119,21 +119,64 @@ impl From<&CompactAnchor> for Anchor {
     }
 }
 
+/// A formatting marker. Adds carry the annotation value (`a`, e.g. `["b"]`);
+/// removes only the annotation key (`k`, e.g. `"b"` / `"hf"`), mirroring the
+/// append-only wire shape: the add marker stays, the remove is appended (J1).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Annotation {
     i: ItemId,
     s: CompactAnchor,
     e: CompactAnchor,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     a: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    k: Option<String>,
+}
+
+/// Whether an added annotation is targeted by a removeAnnotation key.
+/// Colour adds use `h` for both layers, so removes address them layer-specific:
+/// `hf` for the foreground, `hb` for a `*_background` value (J3; `hb` inferred).
+fn key_matches(key: &str, annotation: &Value) -> bool {
+    annotation[0].as_str() == Some(key) || (annotation[0].as_str() == Some("h")
+        && annotation[1].as_str().is_some_and(|colour| {
+            key == if colour.ends_with("_background") { "hb" } else { "hf" }
+        }))
+}
+
+/// The annotationKey a removeAnnotation uses to clear `mark` (J1-J3).
+fn annotation_key(mark: &Mark) -> Option<String> {
+    match mark {
+        Mark::Color(colour) => Some(if colour.ends_with("_background") { "hb" } else { "hf" }.into()),
+        mark => mark.to_wire()[0].as_str().map(str::to_owned),
+    }
+}
+
+/// Marker id order: (client, counter). Same-client counters are the captured
+/// ordering; cross-client order is unverified.
+fn marker_order(first: &Annotation, second: &Annotation) -> std::cmp::Ordering {
+    (first.i.0.as_str(), first.i.1).cmp(&(second.i.0.as_str(), second.i.1))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t")]
 enum Item {
+    // Sentinels can carry annotations: the colour remove anchors at the start
+    // boundary and is stored on its `a` array (J3); the end sentinel serializes
+    // an empty `b` array in captured records (J4).
     #[serde(rename = "s")]
-    Start,
+    Start {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        b: Vec<Annotation>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        a: Vec<Annotation>,
+    },
     #[serde(rename = "e")]
-    End,
+    End {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        b: Vec<Annotation>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        a: Vec<Annotation>,
+    },
     #[serde(rename = "t")]
     Text(Run),
     // Stored only in optimistic records; the wire protocol creates slice boundaries with splitText.
@@ -189,7 +232,14 @@ impl CrdtText {
     }
 
     pub fn with_identity(text_instance_id: impl Into<String>, search_label: impl Into<String>) -> Self {
-        Self { text_instance_id: text_instance_id.into(), search_label: search_label.into(), items: vec![Item::Start, Item::End] }
+        Self {
+            text_instance_id: text_instance_id.into(),
+            search_label: search_label.into(),
+            items: vec![
+                Item::Start { b: Vec::new(), a: Vec::new() },
+                Item::End { b: Vec::new(), a: Vec::new() },
+            ],
+        }
     }
 
     pub fn from_data(data: &Value) -> Result<Self> {
@@ -205,7 +255,7 @@ impl CrdtText {
         let slice = &node["s"];
         let text_instance_id = slice["x"].as_str().ok_or(ModelError::Crdt("missing textInstanceId"))?;
         let items = Vec::<Item>::deserialize(&slice["i"])?;
-        if !matches!(items.first(), Some(Item::Start)) || !matches!(items.last(), Some(Item::End)) {
+        if !matches!(items.first(), Some(Item::Start { .. })) || !matches!(items.last(), Some(Item::End { .. })) {
             return Err(ModelError::Crdt("missing start/end items"));
         }
         for item in &items {
@@ -226,17 +276,14 @@ impl CrdtText {
         let root = format!("{},\"start\",\"end\"", self.text_instance_id);
         let items: Vec<Value> = self.items.iter().map(|item| {
             let mut value = json!(item);
-            if let Item::Text(run) = item {
-                for (side, annotations) in [("b", &run.b), ("a", &run.a)] {
-                    if !annotations.is_empty() {
-                        value[side] = json!(annotations.iter().map(|marker| {
-                            let mut value = json!(marker);
-                            value["t"] = json!("a");
-                            value["x"] = json!(self.text_instance_id);
-                            value["l"] = json!(self.search_label);
-                            value
-                        }).collect::<Vec<_>>());
-                    }
+            let arrays = match item {
+                Item::Text(run) => Some((&run.b, &run.a)),
+                Item::Start { b, a } | Item::End { b, a } => Some((b, a)),
+                _ => None,
+            };
+            for (side, annotations) in arrays.into_iter().flat_map(|(before, after)| [("b", before), ("a", after)]) {
+                if !annotations.is_empty() {
+                    value[side] = json!(annotations.iter().map(|marker| self.marker_value(marker)).collect::<Vec<_>>());
                 }
             }
             value
@@ -257,7 +304,21 @@ impl CrdtText {
     }
 
     fn markers(&self) -> impl Iterator<Item = &Annotation> {
-        self.runs().flat_map(|run| run.b.iter().chain(&run.a))
+        self.items.iter().filter_map(|item| match item {
+            Item::Text(run) => Some(run.b.iter().chain(&run.a)),
+            Item::Start { b, a } | Item::End { b, a } => Some(b.iter().chain(a)),
+            _ => None,
+        }).flatten()
+    }
+
+    /// The wire form of a stored marker: adds keep `t:"a"` plus their value,
+    /// removes serialize as `t:"r"` with only the key (J1).
+    fn marker_value(&self, marker: &Annotation) -> Value {
+        let mut value = json!(marker);
+        value["t"] = json!(if marker.k.is_some() { "r" } else { "a" });
+        value["x"] = json!(self.text_instance_id);
+        value["l"] = json!(self.search_label);
+        value
     }
 
     fn span_of(&self, marker: &Annotation) -> Option<Span> {
@@ -267,15 +328,47 @@ impl CrdtText {
     }
 
     pub fn has_unsupported_marks(&self) -> bool {
-        self.markers().any(|marker| {
+        self.markers().filter(|marker| marker.k.is_none()).any(|marker| {
             matches!(Mark::from_wire(&marker.a), Mark::Unknown(_) | Mark::Equation(_))
                 && self.span_of(marker).is_some()
         })
     }
 
+    /// Effective annotation runs. A mark is active on a character only if an
+    /// add covers it that no later remove of a matching key covers (J1, J4).
+    /// "Later" is the marker counter within one client; removes win across
+    /// clients, so an undo can suppress the forward add of the session client.
     pub fn spans(&self) -> Vec<Span> {
         let mut seen = FxHashSet::default();
-        self.markers().filter(|marker| seen.insert(&marker.i)).filter_map(|marker| self.span_of(marker)).collect()
+        let mut adds: Vec<(&Annotation, Range<usize>)> = Vec::new();
+        let mut removes: Vec<(&Annotation, Range<usize>)> = Vec::new();
+        for marker in self.markers().filter(|marker| seen.insert(&marker.i)) {
+            let Some(span) = self.span_of(marker) else { continue };
+            if marker.k.is_some() { removes.push((marker, span.range)); } else { adds.push((marker, span.range)); }
+        }
+        let mut result = Vec::new();
+        for (add, range) in adds {
+            let mut pieces = vec![range];
+            let suppressed: Vec<&Range<usize>> = removes.iter().filter(|(remove, _)| {
+                remove.k.as_deref().is_some_and(|key| key_matches(key, &add.a))
+                    && (remove.i.0 != add.i.0 || remove.i.1 > add.i.1)
+            }).map(|(_, range)| range).collect();
+            for remove_range in suppressed {
+                let mut split = Vec::new();
+                for piece in pieces {
+                    let first = remove_range.start.max(piece.start);
+                    let last = remove_range.end.min(piece.end);
+                    if first < last {
+                        split.extend([piece.start..first, last..piece.end].into_iter().filter(|piece| !piece.is_empty()));
+                    } else {
+                        split.push(piece);
+                    }
+                }
+                pieces = split;
+            }
+            result.extend(pieces.into_iter().map(|range| Span { mark: Mark::from_wire(&add.a), range }));
+        }
+        merge_spans(result)
     }
 
     pub fn segments(&self) -> Vec<Segment> {
@@ -299,6 +392,28 @@ impl CrdtText {
             }
         }
         result
+    }
+
+    /// Whether every character of `range` currently carries `mark`; drives the
+    /// toggle rule: fully marked -> removeAnnotation, otherwise addAnnotation
+    /// over the whole selection, mixed included (J5).
+    pub fn range_has_mark(&self, range: &Range<usize>, mark: &Mark) -> Result<bool> {
+        self.check_range(range)?;
+        if range.is_empty() {
+            return Err(ModelError::InvalidRange);
+        }
+        let mut covered = range.start;
+        for span in self.spans().into_iter().filter(|span| span.mark == *mark) {
+            if span.range.end <= range.start || span.range.start >= range.end { continue; }
+            if span.range.start > covered {
+                return Ok(false);
+            }
+            covered = covered.max(span.range.end);
+            if covered >= range.end {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn next_counter(&self, client: &ClientId) -> u64 {
@@ -382,6 +497,25 @@ impl CrdtText {
         }
         Ok(())
     }
+}
+
+/// Coalesce overlapping or touching runs of the same mark, keeping the spans
+/// a reader works with minimal (J5 leaves two overlapping bold adds).
+fn merge_spans(spans: Vec<Span>) -> Vec<Span> {
+    let mut spans = spans;
+    spans.sort_by(|x, y| x.range.start.cmp(&y.range.start).then_with(|| x.range.end.cmp(&y.range.end)));
+    let mut result: Vec<Span> = Vec::new();
+    for span in spans {
+        if let Some(last) = result.last_mut()
+            && last.mark == span.mark
+            && span.range.start <= last.range.end
+        {
+            last.range.end = last.range.end.max(span.range.end);
+        } else {
+            result.push(span);
+        }
+    }
+    result
 }
 
 fn utf16_len(text: &str) -> u64 { text.encode_utf16().count() as u64 }

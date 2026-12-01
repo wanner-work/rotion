@@ -418,7 +418,7 @@ fn gutter_drag_reorders_blocks() {
     assert_eq!(ids, ["next", "block"], "{:?}", rt.state.editor.block_drag);
 }
 #[test]
-fn selection_toolbar_applies_bold_and_does_not_remove_existing_mark() {
+fn selection_toolbar_toggles_bold_on_and_off() {
     let mut rt = setup();
     rt.update(|s, _| {
         s.editor.selection = Some(input::Selection::Text {
@@ -448,7 +448,15 @@ fn selection_toolbar_applies_bold_and_does_not_remove_existing_mark() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.05);
-    assert_eq!(rt.state.editor.effects.len(), count);
+    assert!(rt.state.editor.effects.len() > count, "second press commits a removeAnnotation");
+    let text = rt.state.records.block("block").unwrap().crdt().unwrap();
+    assert!(!text.spans().iter().any(|s| s.mark == notion_model::Mark::Bold));
+    let ops = rt.state.editor.effects.iter().rev().find_map(|e| match e {
+        EditorEffect::Commit { transactions, .. } => Some(transactions.clone()),
+        _ => None,
+    }).unwrap();
+    let json = serde_json::to_string(&ops).unwrap();
+    assert!(json.contains("removeAnnotation") && json.contains("\"annotationKey\":\"b\""));
 }
 #[test]
 fn command_k_link_prompt_commits_link() {

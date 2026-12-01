@@ -10,8 +10,8 @@ macro_rules! fixture {
 
 fn captured(source: &str, user_action: &str) -> Vec<Value> {
     parse(source)["http"].as_array().unwrap().iter().filter_map(|request| {
-        (request["path"].as_str()? == "/api/v3/saveTransactionsFanout")
-            .then(|| parse(request["body"].as_str().unwrap()))
+        let body = request["body"].as_str().or_else(|| request["req"].as_str())?;
+        (request["path"].as_str()? == "/api/v3/saveTransactionsFanout").then(|| parse(body))
     }).flat_map(|request| request["transactions"].as_array().unwrap().clone())
         .filter(|transaction| transaction["debug"]["userAction"] == user_action).collect()
 }
@@ -289,6 +289,191 @@ fn slash_replace() {
     map.apply_operations(&action.inverse).unwrap();
     assert!(map.block(id).unwrap().alive());
     assert_eq!(text_of(&map, id), "/h2");
+}
+
+/// Shared identity of the block edited by the J captures (SUMMARY3).
+const JBLOCK: &str = "428fd86d-e1ea-80d6-addd-dd3ebff17942";
+const JINSTANCE: &str = "1hdq4ZAG42H9gQpuYjKzzA";
+const JPAGE: &str = "<LAB_PAGE>";
+
+/// Seed the page and block with last-edited metadata so restored values in
+/// undo transactions keep the captured shape (J4 restores are updates with
+/// the pre-transaction values of exactly those three keys).
+fn jroot(map: &mut RecordMap, children: &[&str]) {
+    map.insert(Pointer::block(JPAGE, SPACE), Record::new(json!({
+        "id": JPAGE, "type": "page", "content": children, "crdt_data": CrdtText::empty().to_data(),
+        "last_edited_time": 999, "last_edited_by_id": "<R>", "last_edited_by_table": "notion_user",
+    }), None));
+}
+
+fn jblock(map: &mut RecordMap, text: &CrdtText) {
+    map.insert(Pointer::block(JBLOCK, SPACE), Record::new(json!({
+        "id": JBLOCK, "type": "text", "parent_id": JPAGE, "parent_table": "block",
+        "content": [], "crdt_data": text.to_data(), "version": 31, "alive": true,
+        "last_edited_time": 999, "last_edited_by_id": "<R>", "last_edited_by_table": "notion_user",
+    }), Some("editor".into())));
+}
+
+fn jtext() -> CrdtText { CrdtText::with_identity(JINSTANCE, "") }
+
+fn jafter(source: &str) -> Value { parse(source)["blockRecordAfter"]["record"].clone() }
+
+/// The CRDT after the captures must render exactly like the reconciled legacy
+/// title, removes included (J1: plain again; J4: bold only on "test").
+fn assert_matches_legacy(record: &Value, text: &CrdtText) {
+    let legacy = parse_segments(&record["properties"]["title"]);
+    let captured = CrdtText::from_data(&record["crdt_data"]).unwrap();
+    assert_eq!(captured.segments(), legacy);
+    assert_eq!(text.segments(), legacy);
+    assert_eq!(text.visible_text(), captured.visible_text());
+    assert!(!text.has_unsupported_marks());
+}
+
+#[test]
+fn annotation_bold_toggle_j1() {
+    let fixture = fixture!("J1-bold-toggle");
+    let expected = captured(fixture, "textAnnotationActions.annotateSelection");
+    let ctx = context_at(1_000_000);
+    let mut map = RecordMap::new();
+    jroot(&mut map, &[JBLOCK]);
+    let mut text = jtext();
+    text.insert_text(&ctx.client_id, 0, "format test").unwrap();
+    jblock(&mut map, &text);
+
+    // Selection "format" is unformatted -> addAnnotation over the whole range.
+    let on = actions::toggle_annotation(&map, &ctx, JBLOCK, 0..6, &Mark::Bold).unwrap();
+    shape(&on.transaction, &expected[0]);
+    on.apply(&mut map).unwrap();
+    assert!(map.block(JBLOCK).unwrap().crdt().unwrap().range_has_mark(&(0..6), &Mark::Bold).unwrap());
+
+    // The same selection is now entirely bold -> removeAnnotation with a fresh id.
+    let off = actions::toggle_annotation(&map, &context_at(1_001_700), JBLOCK, 0..6, &Mark::Bold).unwrap();
+    shape(&off.transaction, &expected[1]);
+    off.apply(&mut map).unwrap();
+    assert_matches_legacy(&jafter(fixture), &map.block(JBLOCK).unwrap().crdt().unwrap());
+}
+
+#[test]
+fn annotation_italic_underline_toggle_j2() {
+    let fixture = fixture!("J2-italic-underline-toggle");
+    let expected = captured(fixture, "textAnnotationActions.annotateSelection");
+    assert_eq!(expected.len(), 4);
+    let mut map = RecordMap::new();
+    jroot(&mut map, &[JBLOCK]);
+    let mut text = jtext();
+    text.insert_text(&context_at(1_000_000).client_id, 0, "format test").unwrap();
+    jblock(&mut map, &text);
+
+    // Marker ids run on monotonically (12..17 in the capture); each key adds
+    // and removes in turn. Only the first transaction touches the page: the
+    // following ones stay within the 30 s refresh window.
+    let times = [1_000_000, 1_001_600, 1_005_100, 1_006_700];
+    let cycles = [
+        (Mark::Italic, parse(fixture)["blockRecordAfterItalicCycle"]["record"].clone()),
+        (Mark::Underline, parse(fixture)["blockRecordAfterUnderlineCycle"]["record"].clone()),
+    ];
+    for (index, (mark, after)) in cycles.iter().enumerate() {
+        let on = actions::toggle_annotation(&map, &context_at(times[index * 2]), JBLOCK, 0..6, mark).unwrap();
+        shape(&on.transaction, &expected[index * 2]);
+        on.apply(&mut map).unwrap();
+        let off = actions::toggle_annotation(&map, &context_at(times[index * 2 + 1]), JBLOCK, 0..6, mark).unwrap();
+        shape(&off.transaction, &expected[index * 2 + 1]);
+        off.apply(&mut map).unwrap();
+        assert_matches_legacy(after, &map.block(JBLOCK).unwrap().crdt().unwrap());
+    }
+}
+
+#[test]
+fn annotation_colour_toggle_j3() {
+    let fixture = fixture!("J3-color-toggle");
+    let expected = captured(fixture, "textAnnotationActions.annotateSelection");
+    let red = Mark::Color("red".into());
+    let mut map = RecordMap::new();
+    jroot(&mut map, &[JBLOCK]);
+    let mut text = jtext();
+    text.insert_text(&context_at(1_000_000).client_id, 0, "format test").unwrap();
+    jblock(&mut map, &text);
+
+    // Cmd+Shift+H applies the last colour... only when it is not already applied.
+    let on = actions::toggle_annotation(&map, &context_at(1_000_000), JBLOCK, 0..6, &red).unwrap();
+    shape(&on.transaction, &expected[0]);
+    on.apply(&mut map).unwrap();
+    // ...and removes it via `hf` anchored at the start sentinel otherwise.
+    let off = actions::toggle_annotation(&map, &context_at(1_041_000), JBLOCK, 0..6, &red).unwrap();
+    shape(&off.transaction, &expected[1]);
+    off.apply(&mut map).unwrap();
+
+    // The colour remove marker lives on the start sentinel's `a` array (J3).
+    let data = map.block(JBLOCK).unwrap().crdt().unwrap().to_data();
+    let start = &data["title"]["n"].as_object().unwrap().values().next().unwrap()["s"]["i"][0];
+    assert_eq!(start["a"][0]["k"], json!("hf"));
+    assert_eq!(start["a"][0]["s"]["i"], json!("start"));
+    assert_matches_legacy(&jafter(fixture), &map.block(JBLOCK).unwrap().crdt().unwrap());
+}
+
+#[test]
+fn annotation_undo_redo_j4() {
+    let fixture = fixture!("J4-annotation-undo");
+    let annotate = captured(fixture, "textAnnotationActions.annotateSelection");
+    let undo = captured(fixture, "revisionActions.performUndoRedoRevisionTransaction");
+    assert_eq!(undo.len(), 2);
+    let mut map = RecordMap::new();
+    jroot(&mut map, &[JBLOCK]);
+    let mut text = jtext();
+    text.insert_text(&context_at(1_000_000).client_id, 0, "format test").unwrap();
+    jblock(&mut map, &text);
+
+    // Bold "test": the end position is the end sentinel.
+    let action = actions::toggle_annotation(&map, &context_at(1_000_000), JBLOCK, 7..11, &Mark::Bold).unwrap();
+    shape(&action.transaction, &annotate[0]);
+    action.apply(&mut map).unwrap();
+
+    // Undo: restore last-edited times, removeAnnotation with a NEW marker id,
+    // then refresh with the current time.
+    let undo_tx = map.undo_transaction(&action.inverse, &context_at(1_001_500)).unwrap();
+    shape(&undo_tx, &undo[0]);
+    assert!(!map.block(JBLOCK).unwrap().crdt().unwrap().range_has_mark(&(7..11), &Mark::Bold).unwrap());
+    // Redo: the opposite of the whole undo transaction, touches included, and
+    // again with a NEW marker id (a20/r21/a22 in the capture).
+    let redo = map.inverse_operations(&undo_tx.operations, &ClientId::new()).unwrap();
+    let redo_tx = map.undo_transaction(&redo, &context_at(1_003_200)).unwrap();
+    shape(&redo_tx, &undo[1]);
+
+    // a20/r21/a22: the redo add wins, so "test" is bold again.
+    assert_matches_legacy(&jafter(fixture), &map.block(JBLOCK).unwrap().crdt().unwrap());
+}
+
+#[test]
+fn annotation_partial_selection_adds_j5() {
+    let fixture = fixture!("J5-partial-bold");
+    let expected = captured(fixture, "textAnnotationActions.annotateSelection");
+    assert_eq!(expected.len(), 3);
+    let mut map = RecordMap::new();
+    jroot(&mut map, &[JBLOCK]);
+    // Start from the J4 end state: bold added, undone and redone over "test".
+    let seed = context_at(1_000_000);
+    let mut text = jtext();
+    text.insert_text(&seed.client_id, 0, "format test").unwrap();
+    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
+    text.remove_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
+    text.add_annotation(&seed.client_id, 7..11, &Mark::Bold).unwrap();
+    jblock(&mut map, &text);
+
+    // "test" is entirely bold -> removeAnnotation.
+    let off = actions::toggle_annotation(&map, &context_at(2_000_000), JBLOCK, 7..11, &Mark::Bold).unwrap();
+    shape(&off.transaction, &expected[0]);
+    off.apply(&mut map).unwrap();
+    // "format te" is entirely unformatted -> addAnnotation.
+    let on = actions::toggle_annotation(&map, &context_at(2_013_500), JBLOCK, 0..9, &Mark::Bold).unwrap();
+    shape(&on.transaction, &expected[1]);
+    on.apply(&mut map).unwrap();
+    // "mat test" is mixed -> addAnnotation over the WHOLE selection (J5).
+    let mixed = actions::toggle_annotation(&map, &context_at(2_016_900), JBLOCK, 3..11, &Mark::Bold).unwrap();
+    shape(&mixed.transaction, &expected[2]);
+    mixed.apply(&mut map).unwrap();
+
+    // Overlapping adds merge: the whole text renders bold.
+    assert_matches_legacy(&jafter(fixture), &map.block(JBLOCK).unwrap().crdt().unwrap());
 }
 
 #[test]

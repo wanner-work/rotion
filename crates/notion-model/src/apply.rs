@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
 
+use crate::actions::{EditContext, PARENT_TOUCH_INTERVAL_MS};
 use crate::crdt::{Boundary, ItemId, ItemRef};
 use crate::{ClientId, CrdtText, ModelError, Operation, Pointer, Record, RecordMap, Result, Transaction};
 
@@ -45,6 +46,27 @@ impl RecordMap {
     /// if the inverse will be stored for later use, so counters cannot be reused.
     pub fn inverse_operations(&self, operations: &[Operation], client: &ClientId) -> Result<Vec<Operation>> {
         Staged::new(self, Some(client)).apply(operations)
+    }
+
+    /// Build an undo/redo transaction with the captured shape (J4): apply the
+    /// previously derived inverse `operations` to this map, then close the
+    /// transaction with last-edited touches. Deriving the opposite of the
+    /// returned transaction's operations is the next undo/redo step.
+    pub fn undo_transaction(&mut self, operations: &[Operation], context: &EditContext) -> Result<Transaction> {
+        let undo_client = ClientId::new();
+        let mut staged = Staged::new(self, Some(&undo_client));
+        staged.apply(operations)?;
+        let touches = staged.trailing_touches(operations, context)?;
+        staged.apply(&touches)?;
+        for ((table, id), record) in staged.changed {
+            self.replace(table, id, record);
+        }
+        let mut operations = operations.to_vec();
+        operations.extend(touches);
+        let mut transaction = Transaction::new(&context.space_id,
+            "revisionActions.performUndoRedoRevisionTransaction", context.time_ms, operations);
+        transaction.is_undo_transaction = Some(true);
+        Ok(transaction)
     }
 
     /// Apply and derive a redo/undo counterpart from the exact state being edited.
@@ -130,12 +152,9 @@ impl<'a> Staged<'a> {
 
         let record = self.edit(&op.pointer)?;
         let old = at_path(&record.value, &op.path);
-        // Last-edited metadata is refreshed when wrapping inverse ops for submission.
-        let touch = op.path.is_empty() && args.as_object().is_some_and(|fields| {
-            fields.len() == 3 && fields.contains_key("last_edited_time")
-                && fields.contains_key("last_edited_by_id") && fields.contains_key("last_edited_by_table")
-        });
-        let inverse = if track && !touch {
+        // Touches are inverted too: captured undo transactions first restore
+        // the pre-transaction last_edited values, then replay the content inverse.
+        let inverse = if track {
             vec![match command {
                 "set" => reissue(op, "set", old.clone()),
                 "update" => {
@@ -264,17 +283,22 @@ impl<'a> Staged<'a> {
             }
             "addAnnotation" => {
                 text.apply_annotation(&op.args)?;
-                if client.is_some() {
-                    vec![Operation::text(op.pointer.clone(), "removeAnnotation", json!({
-                        "type": "removeAnnotation", "textInstanceId": text.text_instance_id,
-                        "searchLabel": text.search_label, "id": op.args["id"],
-                    }))]
+                if let Some(client) = client {
+                    // Undo of an add is a captured-shape removeAnnotation with a
+                    // fresh marker id over the same anchors (J4).
+                    let args = text.remove_annotation_args(client, &op.args)?;
+                    vec![Operation::text(op.pointer.clone(), "removeAnnotation", args)]
                 } else { Vec::new() }
             }
             "removeAnnotation" => {
-                let previous = if client.is_some() { text.annotation_for_undo(&op.args)? } else { None };
+                // Undo of a remove is an addAnnotation with a fresh id restoring
+                // the removed annotation (J4: redo re-adds with a new id).
+                let redo = if let Some(client) = client {
+                    Some(Operation::text(op.pointer.clone(), "addAnnotation",
+                        text.add_annotation_args_for_remove(client, &op.args)?))
+                } else { None };
                 text.apply_remove_annotation(&op.args)?;
-                previous.map(|args| Operation::text(op.pointer.clone(), "addAnnotation", args)).into_iter().collect()
+                redo.into_iter().collect()
             }
             _ => return Err(invalid(op)),
         };
@@ -313,6 +337,45 @@ impl<'a> Staged<'a> {
         }
         Ok(Vec::new())
     }
+}
+
+impl<'a> Staged<'a> {
+    /// The last-edited touches closing an undo/redo transaction (J4): records
+    /// with content operations are always touched; records that only carry
+    /// metadata restores are touched when their time is stale.
+    fn trailing_touches(&self, operations: &[Operation], context: &EditContext) -> Result<Vec<Operation>> {
+        let mut pointers: Vec<Pointer> = Vec::new();
+        let mut content: Vec<Pointer> = Vec::new();
+        for op in operations.iter().filter(|op| op.pointer.table == "block") {
+            if !pointers.contains(&op.pointer) {
+                pointers.push(op.pointer.clone());
+            }
+            if !is_touch(op) && !content.contains(&op.pointer) {
+                content.push(op.pointer.clone());
+            }
+        }
+        let mut touches = Vec::new();
+        for pointer in pointers {
+            let record = self.changed.get(&(pointer.table.clone(), pointer.id.clone()))
+                .or_else(|| self.base.record(&pointer));
+            let stale = record.is_none_or(|record| {
+                record.value["last_edited_time"].as_u64()
+                    .is_none_or(|time| context.time_ms.saturating_sub(time) > PARENT_TOUCH_INTERVAL_MS)
+            });
+            if content.contains(&pointer) || stale {
+                touches.push(Operation::touch(pointer, &context.user_id, context.time_ms));
+            }
+        }
+        Ok(touches)
+    }
+}
+
+/// A pure last-edited refresh, as appended to close every transaction.
+fn is_touch(op: &Operation) -> bool {
+    op.command == "update" && op.path.is_empty() && op.args.as_object().is_some_and(|fields| {
+        fields.len() == 3 && fields.contains_key("last_edited_time")
+            && fields.contains_key("last_edited_by_id") && fields.contains_key("last_edited_by_table")
+    })
 }
 
 fn reissue(op: &Operation, command: &str, args: Value) -> Operation {

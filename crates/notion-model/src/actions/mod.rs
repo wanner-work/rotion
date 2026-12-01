@@ -12,8 +12,13 @@ pub use structure::{
     Direction, PageDestination, backspace_at_start, create_page, delete_blocks, delete_forward, duplicate,
     enter, indent, move_blocks, outdent,
 };
-pub use text::{annotate_selection, delete_range, insert_mention, replace_text, type_text};
+pub use text::{annotate_selection, delete_range, insert_mention, remove_annotation, replace_text, toggle_annotation, type_text};
 pub use transform::{markdown_shortcut, slash_replace, toggle_todo, turn_into};
+
+/// Reconstructed ancestor rule (J1-J5): a parent page's `last_edited_time` is
+/// refreshed by an edit only when it is more than this far behind. Observed
+/// touches were 41-153s stale, non-touches 0-13.5s.
+pub(crate) const PARENT_TOUCH_INTERVAL_MS: u64 = 30_000;
 
 #[derive(Clone, Debug)]
 pub struct EditContext {

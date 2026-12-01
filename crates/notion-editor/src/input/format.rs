@@ -1,4 +1,4 @@
-//! Annotation commands. Removal is deliberately disabled until its wire shape is captured.
+//! Annotation commands: toggle on/off with Notion's captured add/removeAnnotation ops.
 use super::*;
 use std::ops::Range;
 
@@ -19,26 +19,13 @@ pub(crate) fn annotate(
     if state.env.read_only || range.is_empty() {
         return;
     }
-    // Toggle-off is intentionally a no-op: removeAnnotation has no verified wire format.
-    if let Some(text) = state.records.block(id).and_then(|b| b.crdt().ok()) {
-        let mut spans: Vec<_> = text
-            .spans()
-            .into_iter()
-            .filter(|s| s.mark == mark && s.range.end > range.start && s.range.start < range.end)
-            .collect();
-        spans.sort_by_key(|s| s.range.start);
-        let mut covered = range.start;
-        for span in spans {
-            if span.range.start > covered {
-                break;
-            }
-            covered = covered.max(span.range.end);
-        }
-        if covered >= range.end {
-            return;
-        }
-    }
-    let action = actions::annotate_selection(state.records, &state.env.ctx, id, range, &mark);
+    // Notion semantics (captures J1–J5): fully marked selection -> removeAnnotation,
+    // unmarked or mixed -> addAnnotation over the whole selection. Links always (re)apply.
+    let action = if matches!(mark, Mark::Link(_)) {
+        actions::annotate_selection(state.records, &state.env.ctx, id, range, &mark)
+    } else {
+        actions::toggle_annotation(state.records, &state.env.ctx, id, range, &mark)
+    };
     run(state, action, true, now);
 }
 

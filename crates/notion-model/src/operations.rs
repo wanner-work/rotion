@@ -58,6 +58,10 @@ pub struct Transaction {
     pub space_id: String,
     pub debug: TransactionDebug,
     pub operations: Vec<Operation>,
+    /// Set on revision transactions (undo/redo). Captures redact the boolean
+    /// itself, so the value is unverified and assumed `true` (J4, 16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_undo_transaction: Option<bool>,
 }
 
 impl Transaction {
@@ -66,7 +70,7 @@ impl Transaction {
     ) -> Self {
         Self { id: Uuid::new_v4().to_string(), space_id: space_id.into(),
             debug: TransactionDebug { user_action: user_action.into(), client_commit_time_ms: time_ms },
-            operations }
+            operations, is_undo_transaction: None }
     }
 
     pub fn undo(space_id: &str, user_id: &str, time_ms: u64, mut operations: Vec<Operation>) -> Self {

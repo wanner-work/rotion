@@ -86,6 +86,39 @@ impl CrdtText {
             "id": id, "start": start, "end": end, "annotation": mark })
     }
 
+    fn remove_args(&self, id: &ItemId, start: Anchor, end: Anchor, key: &str) -> Value {
+        json!({ "type": "removeAnnotation", "textInstanceId": self.text_instance_id, "searchLabel": self.search_label,
+            "id": id, "start": start, "end": end, "annotationKey": key })
+    }
+
+    fn marker_args(&self, marker: &Annotation) -> Value {
+        match &marker.k {
+            None => self.annotation_args(&marker.i, (&marker.s).into(), (&marker.e).into(), marker.a.clone()),
+            Some(key) => self.remove_args(&marker.i, (&marker.s).into(), (&marker.e).into(), key),
+        }
+    }
+
+    /// Remove inline formatting over `range` (J1): a `removeAnnotation` with
+    /// its own fresh marker id and only the annotation key. Colour removal
+    /// anchors at the start sentinel instead of the first item (J3, observed
+    /// for a selection starting at offset 0).
+    pub fn remove_annotation(&mut self, client: &ClientId, range: Range<usize>, mark: &Mark) -> Result<Value> {
+        self.check_range(&range)?;
+        if range.is_empty() {
+            return Err(ModelError::InvalidRange);
+        }
+        let start = if matches!(mark, Mark::Color(_)) && range.start == 0 {
+            Anchor { id: ItemRef::START, anchor: AnchorSide::After }
+        } else {
+            self.before(range.start)?
+        };
+        let key = annotation_key(mark).ok_or(ModelError::Unavailable("unsupported annotation"))?;
+        let id = self.allocate(client, 1)?;
+        let args = self.remove_args(&id, start, self.before(range.end)?, &key);
+        self.apply_remove_annotation(&args)?;
+        Ok(args)
+    }
+
     pub(super) fn allocate(&self, client: &ClientId, units: u64) -> Result<ItemId> {
         let next = self.next_counter(client);
         next.checked_add(units).ok_or(ModelError::Crdt("counter overflow"))?;
@@ -127,11 +160,11 @@ impl CrdtText {
         while seen.insert(id.clone()) {
             let (index, _) = self.find(&id)?;
             match &self.items[index] {
-                Item::Start => {
+                Item::Start { .. } => {
                     prev.push(json!({"type": "start"}));
                     break;
                 }
-                Item::End => break,
+                Item::End { .. } => break,
                 Item::Split { o, .. } => id = o.clone(),
                 Item::Text(run) => {
                     let mut item = json!({ "type": "text", "originId": run.o, "id": run.i,
@@ -141,9 +174,7 @@ impl CrdtText {
                     }
                     if !run.b.is_empty() || !run.a.is_empty() {
                         for (key, markers) in [("annotationOpsBefore", &run.b), ("annotationOpsAfter", &run.a)] {
-                            item[key] = json!(markers.iter().map(|a| {
-                                self.annotation_args(&a.i, (&a.s).into(), (&a.e).into(), a.a.clone())
-                            }).collect::<Vec<_>>());
+                            item[key] = json!(markers.iter().map(|marker| self.marker_args(marker)).collect::<Vec<_>>());
                         }
                     }
                     prev.push(item);
@@ -246,7 +277,7 @@ impl CrdtText {
         if self.anchor_offset(&start)? > self.anchor_offset(&end)? {
             return Err(ModelError::InvalidRange);
         }
-        self.place_marker(Annotation { i: id, s: start.into(), e: end.into(), a: args["annotation"].clone() })
+        self.place_marker(Annotation { i: id, s: start.into(), e: end.into(), a: args["annotation"].clone(), k: None })
     }
 
     pub(super) fn place_marker(&mut self, marker: Annotation) -> Result<()> {
@@ -259,12 +290,16 @@ impl CrdtText {
         let start = Anchor::from(&marker.s);
         let (mut index, unit) = self.find(&start.id)?;
         if !matches!(self.items.get(index), Some(Item::Text(_))) {
-            if matches!(start.id, ItemRef::START) {
-                index = self.items.iter().position(|item| matches!(item, Item::Text(_)))
-                    .ok_or(ModelError::Crdt("annotation without text"))?;
-            } else {
-                return Err(ModelError::Crdt("unsupported annotation start"));
+            // A start-boundary anchor is stored on the start sentinel itself,
+            // like the colour remove in J3.
+            if start.id == ItemRef::START && let Some(Item::Start { b, a }) = self.items.first_mut() {
+                match start.anchor {
+                    AnchorSide::Before => b.push(marker),
+                    AnchorSide::After => a.push(marker),
+                }
+                return Ok(());
             }
+            return Err(ModelError::Crdt("unsupported annotation start"));
         } else if start.anchor == AnchorSide::Before && unit > 0 {
             self.split_run(index, unit)?;
             index += 1;
@@ -280,22 +315,56 @@ impl CrdtText {
         Ok(())
     }
 
+    /// The CRDT is append-only: the add stays and a remove marker is placed
+    /// at its anchors (J1). The remove covers adds of a matching key that are
+    /// not later than itself; readers merge both kinds of markers.
     pub(crate) fn apply_remove_annotation(&mut self, args: &Value) -> Result<()> {
         let id: ItemId = serde_json::from_value(args["id"].clone())?;
-        for item in &mut self.items {
-            if let Item::Text(run) = item {
-                run.b.retain(|marker| marker.i != id);
-                run.a.retain(|marker| marker.i != id);
-            }
+        if self.markers().any(|marker| marker.i == id) {
+            return Ok(());
         }
-        Ok(())
+        let start: Anchor = serde_json::from_value(args["start"].clone())?;
+        let end: Anchor = serde_json::from_value(args["end"].clone())?;
+        let key = args["annotationKey"].as_str().ok_or(ModelError::Crdt("missing annotationKey"))?;
+        if self.anchor_offset(&start)? > self.anchor_offset(&end)? {
+            return Err(ModelError::InvalidRange);
+        }
+        self.place_marker(Annotation { i: id, s: start.into(), e: end.into(), a: Value::Null, k: Some(key.into()) })
     }
 
-    pub(crate) fn annotation_for_undo(&self, args: &Value) -> Result<Option<Value>> {
-        let id: ItemId = serde_json::from_value(args["id"].clone())?;
-        Ok(self.markers().find(|marker| marker.i == id).map(|marker| {
-            self.annotation_args(&marker.i, (&marker.s).into(), (&marker.e).into(), marker.a.clone())
-        }))
+    /// Captured-shape undo of an `addAnnotation` (J4): a `removeAnnotation`
+    /// with a fresh marker id over the same anchors, keyed by the added mark.
+    pub(crate) fn remove_annotation_args(&self, client: &ClientId, add_args: &Value) -> Result<Value> {
+        let start: Anchor = serde_json::from_value(add_args["start"].clone())?;
+        let end: Anchor = serde_json::from_value(add_args["end"].clone())?;
+        let key = annotation_key(&Mark::from_wire(&add_args["annotation"]))
+            .ok_or(ModelError::Crdt("missing addAnnotation annotation"))?;
+        let id = self.allocate(client, 1)?;
+        Ok(self.remove_args(&id, start, end, &key))
+    }
+
+    /// Captured-shape undo of a `removeAnnotation` (J4): an `addAnnotation`
+    /// with a fresh marker id restoring the latest matching annotation. The
+    /// value comes from the add markers still stored in the CRDT.
+    pub(crate) fn add_annotation_args_for_remove(&self, _client: &ClientId, remove_args: &Value) -> Result<Value> {
+        let start: Anchor = serde_json::from_value(remove_args["start"].clone())?;
+        let end: Anchor = serde_json::from_value(remove_args["end"].clone())?;
+        let key = remove_args["annotationKey"].as_str().ok_or(ModelError::Crdt("missing annotationKey"))?;
+        let span = self.anchor_offset(&start)?..self.anchor_offset(&end)?;
+        let annotation = self.markers()
+            .filter(|marker| marker.k.is_none() && key_matches(key, &marker.a))
+            .filter_map(|marker| Some((marker, self.span_of(marker)?.range)))
+            .filter(|(_, range)| range.start < span.end && span.start < range.end)
+            .max_by(|(left, _), (right, _)| marker_order(left, right))
+            .map(|(marker, _)| marker.a.clone())
+            .unwrap_or(json!([key]));
+        // The redo continues the remove marker's client with a higher counter, so
+        // it is ordered after the remove (J4: r21 then a22) and cannot collide
+        // with an id already spent by that client.
+        let remove_id: ItemId = serde_json::from_value(remove_args["id"].clone())?;
+        let client = ClientId::from(remove_id.0.clone());
+        let counter = remove_id.1.saturating_add(1).max(self.next_counter(&client));
+        Ok(self.annotation_args(&ItemId(remove_id.0, counter), start, end, annotation))
     }
 
     pub(crate) fn restore_deleted(&self, after: &mut Self, client: &ClientId, args: &Value) -> Result<Vec<Value>> {

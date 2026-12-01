@@ -74,7 +74,7 @@ impl CrdtText {
 
     fn index_after_for_split(&mut self, origin: &ItemRef) -> Result<usize> {
         let (index, unit) = self.find(origin)?;
-        if matches!(self.items[index], Item::End) {
+        if matches!(self.items[index], Item::End { .. }) {
             return Err(ModelError::Crdt("cannot split after end"));
         }
         self.split_run(index, unit + 1)?;
@@ -90,7 +90,7 @@ impl CrdtText {
         let (start_index, _) = self.find(&start_ref)?;
         let (target_index, _) = target.find(end)?;
         if !matches!(self.items[start_index], Item::Split { .. })
-            || !matches!(target.items[target_index], Item::Split { .. } | Item::End)
+            || !matches!(target.items[target_index], Item::Split { .. } | Item::End { .. })
         {
             return Err(ModelError::Crdt("move requires a slice boundary"));
         }
@@ -188,9 +188,16 @@ impl CrdtText {
 
     fn remove_marker(&mut self, id: &ItemId) {
         for item in &mut self.items {
-            if let Item::Text(run) = item {
-                run.b.retain(|marker| &marker.i != id);
-                run.a.retain(|marker| &marker.i != id);
+            match item {
+                Item::Text(run) => {
+                    run.b.retain(|marker| &marker.i != id);
+                    run.a.retain(|marker| &marker.i != id);
+                }
+                Item::Start { b, a } | Item::End { b, a } => {
+                    b.retain(|marker| &marker.i != id);
+                    a.retain(|marker| &marker.i != id);
+                }
+                _ => (),
             }
         }
     }

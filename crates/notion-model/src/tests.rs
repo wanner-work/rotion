@@ -9,6 +9,8 @@ const CLIENT: &str = "Jffkq4r1q6iD";
 
 fn context() -> EditContext { EditContext::new(SPACE, "test-user", ClientId::from(CLIENT), 42) }
 
+fn context_at(time_ms: u64) -> EditContext { EditContext::new(SPACE, "test-user", ClientId::from(CLIENT), time_ms) }
+
 fn root(map: &mut RecordMap, id: &str, children: &[&str]) {
     map.insert(Pointer::block(id, SPACE), Record::new(json!({
         "id": id, "type": "page", "content": children, "crdt_data": CrdtText::empty().to_data(),
@@ -60,6 +62,46 @@ fn utf16_ids_rust_byte_ranges_and_tombstones() {
     assert!(text.spans().is_empty());
     assert_eq!(text.next_counter(&client), 7);
     assert_eq!(CrdtText::from_data(&text.to_data()).unwrap().visible_text(), "ae\u{301}");
+}
+
+#[test]
+fn remove_annotation_keys_toggles_and_append_only_markers() {
+    let mut text = CrdtText::with_identity("text", "label");
+    let client = ClientId::from(CLIENT);
+    text.insert_text(&client, 0, "format test").unwrap();
+    let add = text.add_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    assert_eq!(add["id"], json!([CLIENT, 12]));
+    let remove = text.remove_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    assert_eq!(remove["annotationKey"], json!("b"));
+    assert_eq!(remove["id"], json!([CLIENT, 13]));
+    assert_eq!(remove["start"], add["start"]);
+    assert_eq!(remove["end"], add["end"]);
+    assert!(!text.range_has_mark(&(0..6), &Mark::Bold).unwrap());
+    assert!(text.spans().is_empty());
+    // The add marker stays and the remove is appended: both survive a reload (J1).
+    let mut reloaded = CrdtText::from_data(&text.to_data()).unwrap();
+    assert!(reloaded.spans().is_empty());
+    // A later add wins over the earlier remove (J4: a12/r13/a14).
+    reloaded.add_annotation(&client, 0..6, &Mark::Bold).unwrap();
+    assert!(reloaded.range_has_mark(&(0..6), &Mark::Bold).unwrap());
+    assert_eq!(reloaded.spans()[0].range, 0..6);
+
+    // Colour removal uses the layer-specific key `hf` and anchors at the start
+    // sentinel; the remove marker is stored on the sentinel (J3).
+    text.add_annotation(&client, 0..6, &Mark::Color("red".into())).unwrap();
+    let colour_off = text.remove_annotation(&client, 0..6, &Mark::Color("red".into())).unwrap();
+    assert_eq!(colour_off["annotationKey"], json!("hf"));
+    assert_eq!(colour_off["start"]["id"], json!("start"));
+    assert_eq!(colour_off["start"]["anchor"], json!("after"));
+    assert_eq!(colour_off["end"]["id"], json!([CLIENT, 7]));
+    let data = text.to_data();
+    let start = &data["title"]["n"].as_object().unwrap().values().next().unwrap()["s"]["i"][0];
+    assert_eq!(start["a"][0]["k"], json!("hf"));
+    assert!(text.spans().is_empty());
+    let underlined = text.remove_annotation(&client, 0..6, &Mark::Underline).unwrap();
+    assert_eq!(underlined["annotationKey"], json!("_"));
+    let background = text.remove_annotation(&client, 0..6, &Mark::Color("red_background".into())).unwrap();
+    assert_eq!(background["annotationKey"], json!("hb"));
 }
 
 #[test]

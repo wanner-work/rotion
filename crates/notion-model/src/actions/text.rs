@@ -43,8 +43,49 @@ pub fn annotate_selection(
 ) -> Result<Action> {
     let mut text = editable_text(block(map, context, id)?)?;
     let args = text.add_annotation(&context.client_id, range, mark)?;
-    build(map, context, "textAnnotationActions.annotateSelection",
-        vec![Operation::text(context.block(id), "addAnnotation", args)], &[id], CaretHint::Keep)
+    annotate_action(map, context, id, Operation::text(context.block(id), "addAnnotation", args))
+}
+
+/// Remove inline formatting over `range` (J1): `removeAnnotation` carrying only
+/// the annotation key. Colour removal targets `hf`/`hb` and anchors at the start
+/// sentinel (J3).
+pub fn remove_annotation(
+    map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, mark: &Mark,
+) -> Result<Action> {
+    let mut text = editable_text(block(map, context, id)?)?;
+    let args = text.remove_annotation(&context.client_id, range, mark)?;
+    annotate_action(map, context, id, Operation::text(context.block(id), "removeAnnotation", args))
+}
+
+/// Toggle behaviour (J5): the selection already carries `mark` everywhere ->
+/// `removeAnnotation`; entirely unmarked or mixed -> `addAnnotation` over the
+/// whole selection (the client overlaps markers instead of splitting).
+pub fn toggle_annotation(
+    map: &RecordMap, context: &EditContext, id: &str, range: Range<usize>, mark: &Mark,
+) -> Result<Action> {
+    let text = editable_text(block(map, context, id)?)?;
+    if text.range_has_mark(&range, mark)? {
+        remove_annotation(map, context, id, range, mark)
+    } else {
+        annotate_selection(map, context, id, range, mark)
+    }
+}
+
+/// Annotation transactions close with a last-edited touch on the block, and on
+/// the parent page only when its own time is stale (J1-J5).
+fn annotate_action(map: &RecordMap, context: &EditContext, id: &str, op: Operation) -> Result<Action> {
+    let block = block(map, context, id)?;
+    let mut edited = vec![id];
+    let parent = block.parent_id()
+        .filter(|_| block.parent_table().is_none_or(|table| table == "block"))
+        .and_then(|parent| map.block(parent))
+        .filter(|parent| parent.id != id)
+        .filter(|parent| {
+            parent.value()["last_edited_time"].as_u64()
+                .is_none_or(|time| context.time_ms.saturating_sub(time) > PARENT_TOUCH_INTERVAL_MS)
+        });
+    edited.extend(parent.map(|parent| parent.id));
+    build(map, context, "textAnnotationActions.annotateSelection", vec![op], &edited, CaretHint::Keep)
 }
 
 pub fn insert_mention(
