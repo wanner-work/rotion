@@ -177,7 +177,14 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         block.format()["link_to_page_id"].as_str(), block.properties()["page_id"][0][0].as_str(),
     ].into_iter().flatten().next().map(str::to_owned) } else { None };
     let display = target.as_deref().and_then(|id|records.block(id)).unwrap_or(block);
-    let (segments, source_lengths) = segments(display, records);
+    let (mut segments, mut source_lengths) = segments(display, records);
+    if segments.is_empty() && matches!(block.block_type(), "collection_view_page" | "collection_view") {
+        let name = records.display_title(block.id);
+        if !name.is_empty() {
+            source_lengths = vec![name.len()];
+            segments = vec![notion_model::Segment { text: name, marks: Vec::new() }];
+        }
+    }
     let url = ["source", "link", "url"]
         .iter()
         .find_map(|name| block.properties()[name][0][0].as_str())
@@ -519,6 +526,7 @@ pub(crate) fn view<S: 'static>(
     pal: &Pal,
     cx: &mut rune::Cx<S>,
     lens: fn(&mut S) -> EditorMut<'_>,
+    embed: Option<fn(&S, &str) -> Option<El>>,
 ) -> El {
     let mut data = document(editor, records, env.toggles_open);
     let mut painted_selection = editor.selection.clone();
@@ -714,7 +722,16 @@ pub(crate) fn view<S: 'static>(
                     rows.len() + 1,
                     30.0,
                     move |_: &S, i| keys.get(i).map(|r| r.id.clone()).unwrap_or_else(|| "editor-bottom-space".into()).into(),
-                    move |_: &S, i| {
+                    move |state: &S, i| {
+                        if i < build.len() && build[i].kind == "collection_view" {
+                            if let Some(embedded) = embed.and_then(|f| f(state, &build[i].id)) {
+                                return rune::el()
+                                    .key(format!("{root_key}:embed:{}", build[i].id))
+                                    .w_full()
+                                    .py(8.0)
+                                    .child(embedded);
+                            }
+                        }
                         if i == build.len() {
                             let root = root_key.clone();
                             return rune::el().key("editor-bottom-space").w_full().h(bottom_height).on_background_press_tx(move |s: &mut S, tx| {

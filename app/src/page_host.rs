@@ -51,13 +51,48 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                     toggles_open: &s.toggles_open,
                     read_only: s.read_only(),
                 };
-                tab.editor.view(records, &env, pal, cx, AppState::editor_lens)
+                INLINE_PAL.with(|cell| cell.set(Some(pal)));
+                tab.editor.view_with_embed(records, &env, pal, cx, AppState::editor_lens, inline_db)
             } else {
                 fallback_page(s, page_id, pal)
             }
         }
-        Location::Db(block_id) => crate::db::view::db_view(s, block_id, pal),
+        Location::Db(block_id) => col()
+            .w_full()
+            .h_full()
+            .child(db_title(s, block_id, pal, 32.0).px(EditorMetrics::SIDE_PADDING).pt(48.0).pb(12.0))
+            .child(crate::db::view::db_view(s, block_id, pal).grow(1.0)),
     }
+}
+
+thread_local! {
+    /// The palette of the frame being built, for the editor's inline-database embed hook
+    /// (a plain fn pointer cannot capture it).
+    static INLINE_PAL: std::cell::Cell<Option<&'static Pal>> = const { std::cell::Cell::new(None) };
+}
+
+/// Database title like Notion: the collection's name (database blocks carry no title of their own).
+fn db_title(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
+    let name = s.records.display_title(block_id);
+    let name = if name.is_empty() { "Untitled".to_owned() } else { name };
+    row().w_full().child(
+        text(name)
+            .font(rune::TextStyle::new(size, 700.0).lh(size * 1.25))
+            .color(pal.text),
+    )
+}
+
+/// Inline database (`collection_view` block inside a page): the same table view as a
+/// full-page database, with the database title above it, as in Notion.
+fn inline_db(s: &AppState, block_id: &str) -> Option<El> {
+    let pal = INLINE_PAL.with(|cell| cell.get())?;
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(db_title(s, block_id, pal, 20.0))
+            .child(crate::db::view::db_view(s, block_id, pal)),
+    )
 }
 
 fn loading(pal: &'static Pal) -> El {

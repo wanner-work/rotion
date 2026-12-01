@@ -120,6 +120,22 @@ impl RecordMap {
         merged
     }
 
+    /// The title shown for a page-like block: its own title, or for database pages
+    /// (collection_view_page / collection_view) the collection's name.
+    pub fn display_title(&self, id: &str) -> String {
+        let Some(record) = self.get("block", id) else { return String::new() };
+        let block = Block { id, record };
+        let own = block.title();
+        if !own.is_empty() {
+            return own;
+        }
+        if matches!(block.block_type(), "collection_view_page" | "collection_view") {
+            if let Some(collection) = block.collection_id().and_then(|c| self.collection(c)) {
+                return collection.name();
+            }
+        }
+        own
+    }
     pub fn block<'a>(&'a self, id: &'a str) -> Option<Block<'a>> { Some(Block { id, record: self.get("block", id)? }) }
     pub fn space(&self, id: &str) -> Option<Space<'_>> { self.get("space", id).map(Space) }
     pub fn space_view(&self, id: &str) -> Option<SpaceView<'_>> { self.get("space_view", id).map(SpaceView) }

@@ -189,7 +189,20 @@ impl Editor {
         cx: &mut rune::Cx<S>,
         lens: fn(&mut S) -> EditorMut<'_>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens)
+        render::view(self, records, env, pal, cx, lens, None)
+    }
+    /// Like [`Editor::view`], but inline database blocks (`collection_view`) are rendered by the
+    /// host through `embed` (called with the app state and the block id while the row is built).
+    pub fn view_with_embed<S: 'static>(
+        &self,
+        records: &RecordMap,
+        env: &EditorEnv<'_>,
+        pal: &notion_ui::Pal,
+        cx: &mut rune::Cx<S>,
+        lens: fn(&mut S) -> EditorMut<'_>,
+        embed: fn(&S, &str) -> Option<rune::El>,
+    ) -> rune::El {
+        render::view(self, records, env, pal, cx, lens, Some(embed))
     }
     pub fn drain_effects(&mut self) -> Vec<EditorEffect> {
         std::mem::take(&mut self.effects)

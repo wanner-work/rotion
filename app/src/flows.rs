@@ -362,6 +362,9 @@ impl AppState {
                 if merged > 0 && self.current_page() == Some(page_id.as_str()) {
                     self.notify_editor_records_changed();
                 }
+                if self.current_page() == Some(page_id.as_str()) {
+                    self.ensure_inline_dbs(&page_id);
+                }
                 self.fetch_missing_sidebar_records();
                 // A database tab whose block just loaded can mount now.
                 if let Some(Location::Db(block_id)) = self.active_location() {
@@ -544,6 +547,22 @@ impl AppState {
         moved
     }
 
+    /// Queries every inline database on the page that has no state yet.
+    pub fn ensure_inline_dbs(&mut self, page_id: &str) {
+        for block_id in crate::sidebar_tree::inline_dbs(&self.records, page_id) {
+            if self.db.contains_key(&block_id) {
+                continue;
+            }
+            let view_id = crate::db::view_ids(&self.records, &block_id).first().cloned().unwrap_or_default();
+            if view_id.is_empty() {
+                continue;
+            }
+            let state = self.db.entry(block_id.clone()).or_default();
+            state.loading = true;
+            self.sync.submit_query_db(&block_id, &view_id);
+        }
+    }
+
     /// Makes sure the active tab's location is loaded (stale-while-
     /// revalidate) and the db state exists.
     pub fn open_current_page(&mut self, tx: &mut Tx) {
@@ -560,6 +579,8 @@ impl AppState {
                 {
                     self.sync.submit_load_page(page_id);
                 }
+                let page_id = page_id.clone();
+                self.ensure_inline_dbs(&page_id);
             }
             Location::Db(block_id) => {
                 let view_id = self

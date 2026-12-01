@@ -345,6 +345,7 @@ pub fn tab_title(s: &AppState, index: usize) -> String {
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    let title = if title.is_empty() { s.records.display_title(entry.location.page_id()) } else { title };
     if title.is_empty() {
         if entry.location.is_db() {
             "Database".into()

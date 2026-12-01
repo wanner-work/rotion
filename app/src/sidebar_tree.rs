@@ -139,7 +139,7 @@ fn subtree(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, sidebar: &
 /// A row for a page whose record is in the map.
 fn row_of(map: &RecordMap, id: &str, depth: usize, key_prefix: &str, _team: bool) -> SidebarRow {
     let block = map.block(id);
-    let title = block.map(|b| b.title()).unwrap_or_default();
+    let title = map.display_title(id);
     let content = block.and_then(|b| b.value().get("content"));
     SidebarRow {
         key: format!("{key_prefix}page-{id}"),
@@ -180,6 +180,35 @@ fn has_content(content: Option<&Value>) -> bool {
 /// unknown).
 pub fn needs_fetch(map: &RecordMap, id: &str) -> bool {
     map.block(id).is_none_or(|b| b.value().get("content").is_none())
+}
+
+/// Inline databases (`collection_view` blocks) in the page's content tree.
+pub fn inline_dbs(map: &RecordMap, page_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack: Vec<String> = vec![page_id.to_owned()];
+    let mut seen = 0usize;
+    while let Some(id) = stack.pop() {
+        seen += 1;
+        if seen > 5000 {
+            break;
+        }
+        let Some(record) = map.get("block", &id) else { continue };
+        let value = &record.value;
+        let kind = value["type"].as_str().unwrap_or_default();
+        if id != page_id {
+            if kind == "collection_view" {
+                out.push(id.clone());
+                continue;
+            }
+            if matches!(kind, "page" | "collection_view_page") {
+                continue;
+            }
+        }
+        if let Some(children) = value["content"].as_array() {
+            stack.extend(children.iter().filter_map(|c| c.as_str().map(str::to_owned)));
+        }
+    }
+    out
 }
 
 /// True when any block the page renders (its content tree, not nested child

@@ -139,7 +139,7 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     while let Some(block_id) = current && guard < 10 {
         guard += 1;
         let Some(record) = s.records.get("block", &block_id) else { break };
-        let title = record_title(&record.value);
+        let title = s.records.display_title(&block_id);
         chain.push((block_id.clone(), if title.is_empty() { "Untitled".into() } else { title }));
         current = record.value["parent_id"].as_str().map(str::to_owned);
     }
@@ -211,12 +211,6 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         );
     }
     crumbs
-}
-
-fn record_title(value: &serde_json::Value) -> String {
-    value["properties"]["title"].as_array().map(|segments| {
-        segments.iter().filter_map(|segment| segment[0].as_str()).collect::<String>()
-    }).unwrap_or_default()
 }
 
 fn slash(pal: &Pal) -> El {

@@ -156,7 +156,7 @@ fn recent_hits(s: &AppState) -> Vec<FindHit> {
         .filter_map(|location| {
             let id = location.page_id().to_owned();
             let record = s.records.get("block", &id)?;
-            let title = title_of(&record.value);
+            let title = s.records.display_title(&id);
             Some(FindHit {
                 icon: icon_of(&record.value),
                 breadcrumb: breadcrumb_of(s, &id),
