@@ -173,7 +173,7 @@ fn tab(
         .no_focus_ring()
         .cursor(Cursor::Pointer)
         .no_window_drag()
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.tabs.close(index);
             s.open_current_page(tx);
             s.persist_tabs();
@@ -209,7 +209,7 @@ fn tab(
         .focus_selected(active)
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
                 s.tabs.save_active_scroll();
                 s.tabs.active = index;

@@ -87,12 +87,12 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
         let plus = row().key("table-add-row").w_full().h(24.0).center().radius(4.0)
             .hover_fill(p.hover).child(row().hover_group_shared(group.clone()).hover_group_pointer().child(
                 notion_ui::icons::ic(&notion_ui::icons::PLUS,14.0,p.text_muted).group_opacity(0.0,1.0)))
-            .on_press_tx(move |s: &mut S,tx| {crate::table::add_row(lens(s),&table_id,last.as_deref(),tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::add_row(lens(s),&table_id,last.as_deref(),tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
         let table_id = id.to_owned(); let index=table.columns.len();
         let plus_col = row().key("table-add-column").absolute(width.max(0.0),0.0).size(24.0,32.0).center().radius(4.0)
             .hover_fill(p.hover).child(row().hover_group_shared(group.clone()).hover_group_pointer().child(
                 notion_ui::icons::ic(&notion_ui::icons::PLUS,14.0,p.text_muted).group_opacity(0.0,1.0)))
-            .on_press_tx(move |s: &mut S,tx| {crate::table::add_column(lens(s),&table_id,index,tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::add_column(lens(s),&table_id,index,tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
         card=card.child(plus).child(plus_col);
         // Row grips: the header row shares its line with the block gutter's + and grip, so
         // only body rows get one; each lights while its own row is hovered, and all sit past
@@ -105,7 +105,7 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
             let tid=id.to_owned();let rid=row_id.clone();
             let handle=row().key(format!("table-row-menu-{row_id}")).absolute(handle_x,y).size(20.0,30.0).center().radius(4.0).hover_fill(p.hover).raise()
                 .child(row().hover_group_shared(row_group).hover_group_pointer().child(notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL,14.0,p.text_muted).group_opacity(0.0,1.0)))
-                .on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:Some(rid.clone()),col:None}));
+                .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:Some(rid.clone()),col:None}));
             card=card.child(handle);
             if menu.as_ref().is_some_and(|m|m.table==id && m.row.as_deref()==Some(row_id) && m.col.is_none()) {
                 card=card.child(menu_panel(p,lens,&[("Insert above","above"),("Insert below","below"),("Delete row","delete-row"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(0.0,y+24.0));
@@ -195,7 +195,7 @@ fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: f
             let tid=id.to_owned(); let cid=col_id.clone();
             let button=row().key(format!("table-column-menu-{col_id}")).pin(None,Some(0.0),Some(6.0),Some(0.0)).w(20.0).center().radius(4.0).hover_fill(p.hover)
                 .child(row().hover_group_shared(head_group).hover_group_pointer().child(chevron))
-                .on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:None,col:Some(cid.clone())}));
+                .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:None,col:Some(cid.clone())}));
             item=item.child(button);
         }
         if !read_only {
@@ -242,6 +242,6 @@ fn menu_panel<S: 'static>(p:&Pal,lens:fn(&mut S)->EditorMut<'_>, items:&[(&str,&
         // Click outside (or Esc) dismisses the menu, like the block menu.
         .modal_tx(true, move |s: &mut S, tx| { lens(s).editor.table_menu = None; tx.instant(); });
     for (label,choice) in items {let choice=*choice; panel=panel.child(row().key(format!("table-action-{choice}")).w_full().h(30.0).px(8.0).items_center().radius(4.0).hover_fill(p.hover)
-        .child(text(*label).font(T::CHROME).color(p.text)).on_press_tx(move |s: &mut S,tx| {crate::table::menu_action(lens(s),choice,tx.clock());tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();}));}
+        .child(text(*label).font(T::CHROME).color(p.text)).cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::menu_action(lens(s),choice,tx.clock());tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();}));}
     panel
 }

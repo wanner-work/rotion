@@ -421,7 +421,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 2.0, p.accent.alpha(0.42))
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             if !s.onboarding.busy {
                 s.start_login();
                 tx.instant();
@@ -455,7 +455,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .press_on_return()
         .expanded(s.onboarding.show_token)
         .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
-        .on_press_tx(|s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
             s.onboarding.show_token = !s.onboarding.show_token;
             tx.motion(rune::Spring::new(0.22, 0.0));
         })
@@ -493,7 +493,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .focusable(true)
             .press_on_return()
             .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
-            .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
             .child(
                 text("Continue with token")
                     .font(notion_ui::TextStyles::CHROME_MEDIUM)

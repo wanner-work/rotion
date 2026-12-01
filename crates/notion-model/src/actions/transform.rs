@@ -44,16 +44,19 @@ pub fn toggle_todo(map: &RecordMap, context: &EditContext, id: &str) -> Result<A
         return Err(ModelError::Unavailable("not a to-do"));
     }
     let value = if current.checked() { "No" } else { "Yes" };
-    let op = Operation::new(
+    // Live-captured (web client, 2026-12-01): a plain `update properties` is rejected with
+    // "Block property value updates must use high-level property operations".
+    let mut op = Operation::new(
         context.block(id),
         &["properties"],
-        "update",
-        json!({ "checked": [[value]] }),
+        "updateBlockPropertyValue",
+        json!({ "primitiveOp": { "command": "update", "args": { "checked": [[value]] } } }),
     );
+    op.additional_updated_pointers.push(context.block(id));
     build(
         map,
         context,
-        "ToDoBlock.handleToggle",
+        "TodoBlock.toggleChecked",
         vec![op],
         &[id],
         CaretHint::Keep,

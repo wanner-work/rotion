@@ -107,7 +107,7 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-        .on_press_tx(|s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
             s.workspace_menu = !s.workspace_menu;
             s.row_menu = None;
             tx.instant();
@@ -341,7 +341,7 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                             text("Retry")
                                 .font(T::CHROME_SMALL)
                                 .color(pal.text)
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
                                     if let Some(client) = &s.sync.client {
                                         client.set_read_only(false);
                                     }
@@ -357,7 +357,7 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                             text("Discard changes")
                                 .font(T::CHROME_SMALL)
                                 .color(pal.text)
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
                                     if let Some(pump) = s.sync.pump() {
                                         pump.discard_pending();
                                     }
@@ -390,7 +390,7 @@ fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
                     text("Log in")
                         .font(T::CHROME_SMALL)
                         .color(pal.text)
-                        .on_press_tx(|s: &mut AppState, tx| {
+                        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
                             s.start_login();
                             tx.instant();
                         }),
@@ -429,7 +429,7 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
                 false,
             )
             .key(format!("space-{}", space.id))
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                 crate::flows::switch_space(s, &space_id, tx);
             }),
         );
@@ -445,7 +445,7 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
             false,
         )
         .key("menu-settings")
-        .on_press_tx(|s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
             s.workspace_menu = false;
             let _ = tx.open_url("https://www.notion.so/profile");
         }),
@@ -460,7 +460,7 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
             true,
         )
         .key("menu-logout")
-        .on_press_tx(|s: &mut AppState, tx| s.logout(tx)),
+        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| s.logout(tx)),
     )
 }
 
@@ -479,7 +479,7 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
                 false,
                 false,
             )
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                 s.row_menu = None;
                 s.open_location(Location::Page(new_tab_id.clone()), true, tx);
             }),
@@ -494,7 +494,7 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
                 false,
                 true,
             )
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                 s.row_menu = None;
                 s.archive_page(&page_id, tx);
             }),

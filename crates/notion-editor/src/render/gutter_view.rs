@@ -105,7 +105,7 @@ pub(super) fn wrap<S: 'static>(
                             .group_opacity(0.0, 1.0),
                     ),
             )
-            .on_press_tx(move |s: &mut S, tx| {
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                 gutter::insert_below(lens(s), &plus_id, tx.clock());
                 tx.focus(plus_root.clone(), false);
                 tx.instant();
@@ -255,7 +255,7 @@ fn block_menu<S: 'static>(
                         Some(icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_faint)),
                     )
                     .key(key)
-                    .on_press(move |s: &mut S| {
+                    .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                         lens(s).editor.block_menu = Some(BlockMenu {
                             id: id.clone(),
                             section,
@@ -273,7 +273,7 @@ fn block_menu<S: 'static>(
                     None,
                 )
                 .key("block-menu-duplicate")
-                .on_press_tx(move |s: &mut S, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                     gutter::duplicate(lens(s), &id, tx.clock());
                     tx.instant();
                 }),
@@ -288,7 +288,7 @@ fn block_menu<S: 'static>(
                     None,
                 )
                 .key("block-menu-delete")
-                .on_press_tx(move |s: &mut S, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                     gutter::delete(lens(s), &id, tx.clock());
                     tx.instant();
                 }),
@@ -309,7 +309,7 @@ fn block_menu<S: 'static>(
                         None,
                     )
                     .key(format!("block-turn-{kind}"))
-                    .on_press_tx(move |s: &mut S, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         gutter::turn(lens(s), &id, kind, tx.clock());
                         tx.instant();
                     }),
@@ -326,7 +326,7 @@ fn block_menu<S: 'static>(
                 panel = panel.child(
                     menu_item(p, Some(swatch), color, None, None)
                         .key(format!("block-color-{color}"))
-                        .on_press_tx(move |s: &mut S, tx| {
+                        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                             gutter::color(lens(s), &id, color, tx.clock());
                             tx.instant();
                         }),
@@ -353,7 +353,7 @@ fn block_menu<S: 'static>(
                 panel = panel.child(
                     menu_item(p, Some(swatch), &format!("{color} background"), None, None)
                         .key(key)
-                        .on_press_tx(move |s: &mut S, tx| {
+                        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                             gutter::color(lens(s), &id, &value, tx.clock());
                             tx.instant();
                         }),

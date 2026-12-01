@@ -141,7 +141,7 @@ pub(super) fn block_view<S: 'static>(
         if r.kind == "toggle" || r.toggleable {
             let id = r.id.clone();
             let open = !r.open;
-            mark = mark.on_press(move |s: &mut S| {
+            mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                 lens(s).editor.effects.push(EditorEffect::SetToggle {
                     block_id: id.clone(),
                     open,
@@ -150,7 +150,7 @@ pub(super) fn block_view<S: 'static>(
         }
         if r.kind == "to_do" && !read_only {
             let id = r.id.clone();
-            mark = mark.on_press_tx(move |s: &mut S, tx| {
+            mark = mark.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                 crate::input::toggle_todo(lens(s), &id, tx.clock());
                 tx.instant();
             });
@@ -228,7 +228,7 @@ pub(super) fn block_view<S: 'static>(
                 card = card.child(text(u.clone()).font(T::CHROME_SMALL).color(p.text_muted));
             }
             if let Some(u) = url {
-                card = card.on_press(move |s: &mut S| {
+                card = card.cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                     lens(s)
                         .editor
                         .effects
@@ -276,7 +276,7 @@ pub(super) fn block_view<S: 'static>(
                                 p,
                             )),
                     )
-                    .on_press_tx(move |s: &mut S, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         if let Some(id)=&id { lens(s).editor.effects.push(EditorEffect::OpenPage {
                             page_id: id.clone(), new_tab: tx.mods().cmd,
                         }); }
@@ -297,7 +297,7 @@ pub(super) fn block_view<S: 'static>(
                         14.0,
                         p.text_muted,
                     ))
-                    .on_press(move |s: &mut S| {
+                    .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                         lens(s)
                             .editor
                             .effects
@@ -363,7 +363,7 @@ pub(super) fn block_view<S: 'static>(
                                     .wrap(),
                             ),
                     )
-                    .on_press_tx(move |s: &mut S, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         crate::input::accept_slash(lens(s), index, tx.clock());
                         if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
                         tx.instant();

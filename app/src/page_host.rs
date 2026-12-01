@@ -32,7 +32,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 .child(text(error.clone()).font(TextStyles::CHROME).color(pal.text_muted))
                 .child(row().h(32.0).px(12.0).center().radius(6.0).hover_fill(pal.hover)
                     .role("button").label("Retry").focusable(true).press_on_return()
-                    .on_press_tx(move |s: &mut AppState, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                         s.page_errors.remove(&id);
                         s.db.remove(&id);
                         s.open_current_page(tx);
@@ -471,7 +471,7 @@ fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El 
         .radius(4.0)
         .hover_fill(pal.hover)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(owned.clone()), tx.mods().cmd, tx);
         })
         .child(match icon {
@@ -508,7 +508,7 @@ fn db_card(s: &AppState, value: &serde_json::Value, pal: &'static Pal, id: &str)
         .fill(pal.surface)
         .hover_fill(pal.hover)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Db(owned.clone()), tx.mods().cmd, tx);
         })
         .child(icons::ic(&icons::DATABASE, 16.0, pal.text_muted))

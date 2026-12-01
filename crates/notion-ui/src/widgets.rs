@@ -26,7 +26,7 @@ pub fn icon_button<S: 'static>(
         .press_on_return()
         .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
         .cursor(Cursor::Pointer)
-        .on_press_tx(press)
+        .cursor(rune::Cursor::Pointer).on_press_tx(press)
         .child(glyph)
 }
 
@@ -131,7 +131,7 @@ pub fn tab_item<S: 'static>(
         .press_on_return()
         .focus_selected(selected)
         .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
-        .on_press_tx(open)
+        .cursor(rune::Cursor::Pointer).on_press_tx(open)
         .child(icons::ic(&icons::FILE_TEXT, 14.0, if selected { p.text_muted } else { p.text_faint }))
         .child(
             text(title)
@@ -216,7 +216,7 @@ pub fn sidebar_row<S: 'static>(
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(1.0, 1.0, p.accent.alpha(0.42))
-                .on_press_tx(open)
+                .cursor(rune::Cursor::Pointer).on_press_tx(open)
                 .child(
                     if item.title_loading {
                         rune::el().key("title-skeleton").size(90.0, 9.0).radius(4.0).fill(p.active)
@@ -320,7 +320,7 @@ pub fn menu_list<S: 'static>(
                 .hover_fill(p.hover)
                 .hover_motion(HOVER_FADE, HOVER_FADE)
                 .press_fill(p.active)
-                .on_press_tx(move |s, tx| choose(s, MenuAction::Choose(index), tx))
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s, tx| choose(s, MenuAction::Choose(index), tx))
                 .children(item.icon)
                 .child(
                     text(item.title)

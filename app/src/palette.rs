@@ -137,7 +137,7 @@ fn find_row(s: &AppState, hit: &FindHit, index: usize, selected: bool, pal: &'st
                 s.quick_find.selected = index;
             }
         })
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(page_id.clone()), new_tab, tx);
             s.quick_find.close();
         })

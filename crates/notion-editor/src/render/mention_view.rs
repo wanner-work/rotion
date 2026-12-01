@@ -56,7 +56,7 @@ pub(super) fn wrap<S: 'static>(
                 })
                 .child(row().w(25.0).center().child(icon))
                 .child(text(result.title.clone()).font(T::CHROME).color(p.text))
-                .on_press_tx(move |s: &mut S, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                     crate::mention::accept(lens(s), index, tx.clock());
                     tx.instant();
                 }),

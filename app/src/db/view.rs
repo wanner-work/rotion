@@ -70,7 +70,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                     if let Some(state) = s.db.get_mut(&tabs_block) {
                         state.view_index = index;
                         state.sort = None;
@@ -105,7 +105,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             let collection = collection.clone();
             let view_id = new_view_id.clone();
             if let Some(new_id) = s.create_db_row(&collection, &view_id, tx) {
@@ -157,7 +157,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .radius(4.0)
                 .hover_fill(pal.hover)
                 .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                     let Some(state) = s.db.get_mut(&sort_block) else { return };
                     state.sort = match &state.sort {
                         Some(sort) if sort.property == property && !sort.descending => {
@@ -280,7 +280,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         .hover_fill(pal.hover)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(owned.clone()), tx.mods().cmd, tx);
         })
         .children(columns.iter().map(|column| {

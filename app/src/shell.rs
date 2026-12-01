@@ -204,7 +204,7 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         }
         let target = block_id.clone();
         crumbs = crumbs.child(
-            item.on_press_tx(move |s: &mut AppState, tx| {
+            item.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                 let is_db = s.records.block(&target).is_some_and(|b| {
                     matches!(b.block_type(), "collection_view_page" | "collection_view")
                 });
@@ -284,7 +284,7 @@ fn toast_stack(s: &AppState, pal: &'static Pal) -> El {
                 .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                 .role("button")
                 .label(label.clone())
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                     s.toasts.dismiss(id);
                     if action_is_undo(&action) {
                         let ops = undo_ops(&action);

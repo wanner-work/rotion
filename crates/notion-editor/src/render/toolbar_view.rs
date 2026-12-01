@@ -68,7 +68,7 @@ pub(super) fn wrap<S: 'static>(
         button("toolbar-turn", p)
             .child(text("Turn into").font(T::CHROME).color(p.text))
             .child(icons::ic(&icons::CHEVRON_DOWN, 14.0, p.text_muted))
-            .on_press(move |s: &mut S| {
+            .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                 lens(s).editor.block_menu = Some(crate::gutter::BlockMenu {
                     id: turn_id.clone(),
                     section: crate::gutter::MenuSection::TurnInto,
@@ -87,7 +87,7 @@ pub(super) fn wrap<S: 'static>(
         toolbar = toolbar.child(
             button(key, p)
                 .child(icons::ic(icon, 16.0, p.text))
-                .on_press_tx(move |s: &mut S, tx| {
+                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                     crate::input::annotate(
                         &mut lens(s),
                         &id,
@@ -104,7 +104,7 @@ pub(super) fn wrap<S: 'static>(
     toolbar = toolbar.child(
         button("toolbar-link", p)
             .child(icons::ic(&icons::LINK, 16.0, p.text))
-            .on_press_tx(move |s: &mut S, tx| {
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                 crate::input::open_link(&mut lens(s), &link_id, link_range.clone());
                 tx.focus("editor-link-input", false);
                 tx.instant();
@@ -113,7 +113,7 @@ pub(super) fn wrap<S: 'static>(
     toolbar = toolbar.child(
         button("toolbar-color", p)
             .child(icons::ic(&icons::PALETTE, 16.0, p.text))
-            .on_press(move |s: &mut S| {
+            .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
                 let e = lens(s).editor;
                 e.toolbar_color = !e.toolbar_color;
             }),
@@ -148,7 +148,7 @@ pub(super) fn wrap<S: 'static>(
                             .font(T::CHROME_MEDIUM)
                             .color(p.notion_color(color)),
                     )
-                    .on_press_tx(move |s: &mut S, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         let mut state = lens(s);
                         state.editor.toolbar_color = false;
                         crate::input::annotate(
