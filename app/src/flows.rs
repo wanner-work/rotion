@@ -75,6 +75,7 @@ impl AppState {
             match event {
                 crate::sync::PumpEvent::Queued => {}
                 crate::sync::PumpEvent::Acked { count, ids, affected, space_id } => {
+                    self.last_synced_at = Some(std::time::SystemTime::now());
                     for id in ids { self.pending_writes.remove(&id); }
                     self.awaiting_refresh.extend(affected.iter().cloned());
                     if let Some(space_id) = space_id {
@@ -398,6 +399,7 @@ impl AppState {
             }
             crate::sync::JobKind::SyncRecords(_) => {
                 self.sync.page_poll_busy = false;
+                self.last_synced_at = Some(std::time::SystemTime::now());
                 let merged = self.merge_records(&value);
                 if merged > 0 {
                     self.notify_editor_records_changed();

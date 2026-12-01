@@ -13,6 +13,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("shell", shell),
         ("many-tabs", many_tabs),
         ("workspaces", workspaces),
+        ("sync-info", sync_info),
         ("loading", loading),
         ("refreshing", refreshing),
         ("quick-find", quick_find),
@@ -104,6 +105,13 @@ fn workspaces(s: &mut AppState) {
         SpaceInfo { id: "space-4".into(), name: "Built-in icon".into(), icon: Some("/icons/music_gray.svg".into()), space_view_id: None },
     ]);
     s.workspace_menu = true;
+}
+
+fn sync_info(s: &mut AppState) {
+    install_world(s);
+    s.wq.pending = 2;
+    s.last_synced_at = Some(std::time::SystemTime::now());
+    s.sync_info = true;
 }
 
 fn quick_find(s: &mut AppState) {

@@ -94,6 +94,10 @@ pub struct AppState {
     pub workspace_menu: bool,
     /// A sidebar row's context menu.
     pub row_menu: Option<RowMenu>,
+    /// The sync indicator's details popover.
+    pub sync_info: bool,
+    /// When the last write was acknowledged or the last poll landed.
+    pub last_synced_at: Option<std::time::SystemTime>,
     pub quick_find: QuickFind,
     pub icons: crate::icon_view::IconCache,
     pub toasts: Toasts,

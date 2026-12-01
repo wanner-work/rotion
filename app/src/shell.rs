@@ -54,6 +54,16 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 }),
         );
     }
+    if s.sync_info {
+        root = root.child(
+            sync_info(s, pal)
+                .anchored("sync-status", rune::Side::Bottom, rune::Align::End, 6.0)
+                .modal_tx(true, |s: &mut AppState, tx| {
+                    s.sync_info = false;
+                    tx.instant();
+                }),
+        );
+    }
     if let Some(menu) = s.row_menu.clone() {
         root = root.child(
             sidebar::row_menu(s, &menu, pal)
@@ -97,13 +107,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
         .center_y()
         .window_drag()
         .child(breadcrumbs(s, pal).grow(1.0).shrink().min_w(0.0));
-    header = header.children(status_chip(s, pal));
-    if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
-        let id = entry.location.page_id();
-        if s.records.get("block", id).is_some() && s.sync.refreshing_page(id) {
-            header = header.child(crate::loading::spinner(14.0, pal.text_faint).key("page-refresh"));
-        }
-    }
+    header = header.child(sync_button(s, pal));
     if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
         let page_id = entry.location.page_id().to_owned();
         header = header.child(
@@ -229,30 +233,119 @@ fn slash(pal: &Pal) -> El {
     text("/").font(T::CHROME).color(pal.text_faint).px(4.0)
 }
 
-fn status_chip(s: &AppState, pal: &'static Pal) -> Option<El> {
-    let (icon, label) = if s.wq.is_read_only() {
-        (&icons::LOCK, "Sync error".to_owned())
+/// What the sync indicator shows: one icon-only state, no text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SyncShown {
+    Synced,
+    Syncing,
+    Offline,
+    LoggedOut,
+    Error,
+}
+
+fn sync_shown(s: &AppState) -> SyncShown {
+    let refreshing = s.tabs.active_tab().and_then(|tab| tab.current()).is_some_and(|entry| {
+        let id = entry.location.page_id();
+        s.records.get("block", id).is_some() && s.sync.refreshing_page(id)
+    });
+    if s.wq.is_read_only() {
+        SyncShown::Error
     } else if s.wq.needs_login() {
-        (&icons::LOCK, "Logged out".to_owned())
+        SyncShown::LoggedOut
     } else if s.wq.is_offline() {
-        (&icons::WIFI_OFF, if s.wq.pending > 0 { format!("Offline – {} changes pending", s.wq.pending) } else { "Offline".into() })
-    } else if s.wq.pending > 0 {
-        (&icons::CLOUD_OFF, "Syncing…".to_owned())
+        SyncShown::Offline
+    } else if s.wq.pending > 0 || refreshing {
+        SyncShown::Syncing
     } else {
-        (&icons::CHECK, "All changes synced".to_owned())
+        SyncShown::Synced
+    }
+}
+
+/// The single sync indicator in the page header: saving, the 5 s page poll and every other
+/// state share this one icon button; a click opens the details.
+fn sync_button(s: &AppState, pal: &'static Pal) -> El {
+    let shown = sync_shown(s);
+    let glyph = match shown {
+        SyncShown::Syncing => crate::loading::spinner(14.0, pal.text_faint),
+        SyncShown::Synced => icons::ic(&icons::CHECK, 14.0, pal.text_faint),
+        SyncShown::Offline => icons::ic(&icons::WIFI_OFF, 14.0, pal.text_muted),
+        SyncShown::LoggedOut => icons::ic(&icons::LOCK, 14.0, pal.text_muted),
+        SyncShown::Error => icons::ic(&icons::CIRCLE_ALERT, 14.0, pal.notion_color("red")),
     };
-    Some(
-        row()
-            .key("sync-status")
-            .h(24.0)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .radius(6.0)
-            .fill(pal.hover)
-            .child(icons::ic(icon, 13.0, pal.text_muted))
-            .child(text(label).font(T::CHROME_SMALL).color(pal.text_muted)),
-    )
+    row()
+        .key("sync-status")
+        .size(28.0, 28.0)
+        .center()
+        .radius(6.0)
+        .hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .role("button")
+        .label(sync_title(s, shown))
+        .no_window_drag()
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(|s: &mut AppState, tx| {
+            s.sync_info = !s.sync_info;
+            tx.instant();
+        })
+        // Keyed by state so a change cross-fades in place.
+        .child(row().key(format!("sync-glyph-{shown:?}")).size(14.0, 14.0).center().child(glyph))
+}
+
+fn sync_title(s: &AppState, shown: SyncShown) -> String {
+    match shown {
+        SyncShown::Synced => "All changes synced".into(),
+        SyncShown::Syncing if s.wq.pending > 0 => format!("Syncing {} change{}…", s.wq.pending, if s.wq.pending == 1 { "" } else { "s" }),
+        SyncShown::Syncing => "Checking for updates…".into(),
+        SyncShown::Offline => "Offline".into(),
+        SyncShown::LoggedOut => "Logged out".into(),
+        SyncShown::Error => "Sync paused".into(),
+    }
+}
+
+fn ago(at: std::time::SystemTime) -> String {
+    let secs = at.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+    match secs {
+        0..=9 => "just now".into(),
+        10..=59 => format!("{secs} s ago"),
+        60..=3599 => format!("{} min ago", secs / 60),
+        _ => format!("{} h ago", secs / 3600),
+    }
+}
+
+/// Details behind the sync indicator.
+fn sync_info(s: &AppState, pal: &'static Pal) -> El {
+    let shown = sync_shown(s);
+    let mut lines: Vec<String> = Vec::new();
+    match shown {
+        SyncShown::Synced => lines.push("Everything is saved to Notion.".into()),
+        SyncShown::Syncing => {
+            if s.wq.pending > 0 {
+                lines.push(format!("{} change{} waiting to be saved.", s.wq.pending, if s.wq.pending == 1 { "" } else { "s" }));
+            } else {
+                lines.push("This page is being checked for changes from Notion.".into());
+            }
+        }
+        SyncShown::Offline => lines.push(if s.wq.pending > 0 {
+            format!("No connection. {} change{} will be saved when you are back online.", s.wq.pending, if s.wq.pending == 1 { "" } else { "s" })
+        } else {
+            "No connection to Notion.".into()
+        }),
+        SyncShown::LoggedOut => lines.push("The session expired. Log in again; pending changes are kept.".into()),
+        SyncShown::Error => lines.push("Saving was paused after repeated errors. Your changes are kept locally.".into()),
+    }
+    lines.push("Pages refresh from Notion every few seconds.".into());
+    if let Some(at) = s.last_synced_at {
+        lines.push(format!("Last synced {}.", ago(at)));
+    }
+    let mut body = col()
+        .w(260.0)
+        .gap(6.0)
+        .padding(12.0)
+        .child(text(sync_title(s, shown)).font(T::CHROME_MEDIUM).color(pal.text));
+    for line in lines {
+        body = body.child(text(line).font(T::CHROME_SMALL).color(pal.text_muted).wrap());
+    }
+    widgets::popover(pal).key("sync-info").child(body)
 }
 
 fn action_is_undo(action: &crate::toasts::ToastAction) -> bool {
