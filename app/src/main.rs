@@ -53,7 +53,7 @@ fn main() {
             rune::MenuItem::new("Quick Find", menu_quick_find)
                 .id("quick-find")
                 .menu("File")
-                .key_equivalent(shortcut("cmd+p"))
+                .key_equivalent(shortcut("cmd+k"))
                 .keys_first(),
         )
         .menu_item(
@@ -165,7 +165,7 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.phase != state::Phase::Ready {
         return false;
     }
-    if event.is_command('p') {
+    if event.is_command('k') || event.is_command('p') {
         menu_quick_find(s, tx);
         true
     } else if event.is_command('\\') {

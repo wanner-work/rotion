@@ -278,7 +278,9 @@ fn read_only_blocks_gutter_clipboard_and_format_mutations() {
     );
 }
 #[test]
-fn command_k_at_caret_inserts_link() {
+fn command_k_at_caret_is_left_to_the_host_for_search() {
+    // Like Notion: ⌘K with a bare caret opens search (handled by the app), only
+    // ⌘K over selected text creates a link.
     let mut rt = setup();
     send(&mut rt, Key::End, Mods::default());
     send(
@@ -289,25 +291,7 @@ fn command_k_at_caret_inserts_link() {
             ..Mods::default()
         },
     );
-    assert!(rt.find("editor-link-input").is_some());
-    send(
-        &mut rt,
-        Key::Text("https://example.org".into()),
-        Mods::default(),
-    );
-    send(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(value(&rt.state, "block"), "abchttps://example.org");
-    assert!(
-        rt.state
-            .records
-            .block("block")
-            .unwrap()
-            .crdt()
-            .unwrap()
-            .spans()
-            .iter()
-            .any(|s| matches!(&s.mark,notion_model::Mark::Link(url) if url=="https://example.org"))
-    );
+    assert!(rt.find("editor-link-input").is_none());
 }
 #[test]
 fn gutter_drag_at_edge_autoscrolls() {

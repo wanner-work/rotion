@@ -491,7 +491,9 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     let body = text(&state, &id);
     let a = boundary(&body, anchor);
     let b = boundary(&body, focus);
-    if ev.is_command('k') && !state.env.read_only {
+    // ⌘K with selected text = link (like Notion); with a bare caret it is left to the
+    // host, which opens search.
+    if ev.is_command('k') && !state.env.read_only && a != b {
         open_link(&mut state, &id, a.min(b)..a.max(b));
         return true;
     }

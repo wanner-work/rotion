@@ -49,6 +49,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
             col()
                 .w_full()
                 .px(8.0)
+                .gap(8.0)
                 .child(workspace_switcher(s, pal))
                 .child(quick_find_row(pal)),
         )
@@ -161,7 +162,7 @@ fn quick_find_row(pal: &'static Pal) -> El {
                 .color(pal.text_faint)
                 .grow(1.0),
         )
-        .child(widgets::kbd(pal, "⌘P"))
+        .child(widgets::kbd(pal, "⌘K"))
 }
 
 fn section_header(pal: &'static Pal, kind: SectionKind) -> El {

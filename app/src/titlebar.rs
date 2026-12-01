@@ -37,7 +37,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     .no_window_drag();
     let search = widgets::icon_button(
         pal,
-        "Quick find (⌘P)",
+        "Quick find (⌘K)",
         icons::ic(&icons::SEARCH, 16.0, pal.text_muted),
         |s: &mut AppState, tx| crate::menu_quick_find(s, tx),
     )
