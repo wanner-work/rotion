@@ -170,7 +170,8 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
         .key(format!("section-{:?}", kind.label()))
         .w_full()
         .h(SECTION_H)
-        .px(8.0)
+        // The label starts on the search field's outer edge.
+        .pr(8.0)
         .center_y()
         .child(
             text(kind.label())
