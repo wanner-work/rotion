@@ -48,8 +48,8 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .key("titlebar-nav")
         .gap(2.0)
         .center_y()
-        .child(toggle)
-        .child(search);
+        .child(search)
+        .child(toggle);
 
     let count = s.tabs.tabs.len();
     let available = cx
@@ -138,14 +138,19 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     // left edge. With the sidebar hidden, tabs follow the icons directly.
     let gutter = notion_ui::style::SHELL_GUTTER;
     let panel_left = gutter + crate::sidebar::SIDEBAR_W + gutter;
+    // Icons sit right-aligned in the zone, next to the tabs.
     let mut zone = row()
         .key("titlebar-zone")
         .h(TAB_H)
         .pl(leading)
+        .pr(8.0)
         .center_y()
         .motion(rune::Spring::new(0.24, 0.0))
+        .child(row().grow(1.0))
         .child(nav);
-    zone = if s.sidebar_hidden { zone.pr(8.0) } else { zone.w(panel_left).min_w(panel_left) };
+    if !s.sidebar_hidden {
+        zone = zone.w(panel_left).min_w(panel_left);
+    }
     row()
         .key("titlebar")
         .w_full()
