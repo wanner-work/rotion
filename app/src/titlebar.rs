@@ -203,13 +203,16 @@ fn tab(
             Color::TRANSPARENT
         })
         .hover_fill(if active { pal.active } else { pal.hover })
+        // The active tab carries the page panel's hairline border; inactive tabs keep a
+        // transparent one so nothing shifts when switching.
+        .border(1.0, if active { pal.border } else { Color::TRANSPARENT })
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .focusable(true)
         .press_on_return()
         .focus_selected(active)
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
         .cursor(Cursor::Pointer)
-        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
+        .on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
                 s.tabs.save_active_scroll();
                 s.tabs.active = index;
