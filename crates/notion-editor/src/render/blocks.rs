@@ -308,61 +308,26 @@ pub(super) fn block_view<S: 'static>(
     };
     if let Some(menu) = slash.as_ref().filter(|menu| menu.block == r.id) {
         let options = crate::menus::matches(&menu.query);
-        let mut panel = col()
-            .key("slash-menu")
-            .absolute(0.0, 29.0)
-            .w(330.0)
-            .padding(5.0)
-            .radius(6.0)
-            .fill(p.bg)
-            .border(1.0, p.border)
-            .shadow(3.0, 12.0, p.shadow)
-            .raise();
-        panel = panel.child(
-            text("Basic blocks")
-                .font(T::CHROME_SMALL)
-                .color(p.text_muted)
-                .px(8.0)
-                .py(5.0),
-        );
-        let start = menu.selected.saturating_sub(5);
-        for (index, item) in options.iter().enumerate().skip(start).take(7) {
+        // Compact menu like Notion's: one line per block type, muted icon + title, a
+        // rounded highlight on the selected row, no section header or descriptions.
+        let mut list = col().w_full();
+        let visible = 12;
+        let start = menu.selected.saturating_sub(visible - 1);
+        for (index, item) in options.iter().enumerate().skip(start).take(visible) {
             let selected = index == menu.selected;
-            let (icon, description) = item.presentation();
-            panel = panel.child(
+            let (icon, _) = item.presentation();
+            list = list.child(
                 row()
                     .key(format!("slash-item-{}", item.kind))
                     .w_full()
-                    .px(8.0)
-                    .py(5.0)
-                    .items_center()
-                    .radius(4.0)
-                    .fill(if selected {
-                        p.hover
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .child(
-                        row()
-                            .size(42.0, 42.0)
-                            .center()
-                            .radius(4.0)
-                            .border(1.0, p.border)
-                            .fill(p.surface)
-                            .child(notion_ui::icons::ic(icon, 16.0, p.text)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .pl(10.0)
-                            .child(text(item.title).font(T::CHROME_MEDIUM).color(p.text))
-                            .child(
-                                text(description)
-                                    .font(T::CHROME_SMALL)
-                                    .color(p.text_muted)
-                                    .wrap(),
-                            ),
-                    )
+                    .h(30.0)
+                    .px(10.0)
+                    .gap(10.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(if selected { p.hover } else { rune::Color::TRANSPARENT })
+                    .child(row().size(18.0, 18.0).center().child(notion_ui::icons::ic(icon, 16.0, p.text_muted)))
+                    .child(text(item.title).font(T::CHROME_LARGE).color(p.text).truncate())
                     .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         crate::input::accept_slash(lens(s), index, tx.clock());
                         if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
@@ -370,6 +335,15 @@ pub(super) fn block_view<S: 'static>(
                     }),
             );
         }
+        if options.is_empty() {
+            list = list.child(text("No results").font(T::CHROME).color(p.text_muted).px(10.0).py(6.0));
+        }
+        let panel = notion_ui::widgets::floating(p, col().padding(5.0).radius(10.0))
+            .key("slash-menu")
+            .absolute(0.0, 29.0)
+            .w(230.0)
+            .raise()
+            .child(list);
         col().w_full().child(result).child(panel)
     } else {
         result

@@ -31,7 +31,13 @@ pub(crate) fn pick_block<S: 'static>(
                 ids.iter().any(|id| id == key) && *key != source && *key != state.editor.page_id()
             })
         {
-            let side = if point[0] > rect[0] + M::LIST_INDENT + 20.0 {
+            // Nesting only into containers (lists, to-dos, toggles), and only when the
+            // pointer is clearly right of the target's text start; anywhere else the drop
+            // goes between blocks, as in Notion.
+            let container = state.records.block(target).is_some_and(|b| {
+                matches!(b.block_type(), "bulleted_list" | "numbered_list" | "to_do" | "toggle")
+            });
+            let side = if container && point[0] > rect[0] + M::LIST_INDENT + 20.0 {
                 DropSide::Child
             } else if point[1] < rect[1] + rect[3] / 2.0 {
                 DropSide::Before

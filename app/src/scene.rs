@@ -14,6 +14,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("many-tabs", many_tabs),
         ("workspaces", workspaces),
         ("sync-info", sync_info),
+        ("slash", slash),
         ("loading", loading),
         ("refreshing", refreshing),
         ("quick-find", quick_find),
@@ -105,6 +106,13 @@ fn workspaces(s: &mut AppState) {
         SpaceInfo { id: "space-4".into(), name: "Built-in icon".into(), icon: Some("/icons/music_gray.svg".into()), space_view_id: None },
     ]);
     s.workspace_menu = true;
+}
+
+fn slash(s: &mut AppState) {
+    install_world(s);
+    if let Some(tab) = s.tabs.active_tab_mut() {
+        tab.editor.open_slash_for_scene("b-intro");
+    }
 }
 
 fn sync_info(s: &mut AppState) {

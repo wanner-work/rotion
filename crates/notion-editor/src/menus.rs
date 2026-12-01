@@ -22,6 +22,7 @@ impl Command {
             "header" => (&i::HEADING_1, "Big section heading.  ⌘⌥1"),
             "sub_header" => (&i::HEADING_2, "Medium section heading.  ⌘⌥2"),
             "sub_sub_header" => (&i::HEADING_3, "Small section heading.  ⌘⌥3"),
+            "header_4" => (&i::TYPE, "Smallest section heading."),
             "bulleted_list" => (&i::LIST, "Create a simple bulleted list."),
             "numbered_list" => (&i::LIST_ORDERED, "Create a numbered list."),
             "to_do" => (&i::SQUARE_CHECK, "Track tasks with a to-do list."),
@@ -37,7 +38,6 @@ impl Command {
     }
 }
 pub(crate) const COMMANDS: &[Command] = &[
-    Command { title: "Table", kind: "table", aliases: "table grid simple" },
     Command {
         title: "Text",
         kind: "text",
@@ -108,6 +108,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         kind: "page",
         aliases: "page subpage",
     },
+    Command { title: "Table", kind: "table", aliases: "table grid simple" },
 ];
 pub(crate) fn matches(query: &str) -> Vec<Command> {
     let query = query.to_lowercase();

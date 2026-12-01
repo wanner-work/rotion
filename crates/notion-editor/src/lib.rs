@@ -228,6 +228,10 @@ impl Editor {
             }
         }
     }
+    /// Headless scenes: show the slash menu on `block` with nothing typed yet.
+    pub fn open_slash_for_scene(&mut self, block: &str) {
+        self.slash = Some(menus::Slash { block: block.into(), start: 0, end: 0, query: String::new(), selected: 0 });
+    }
     pub fn focus_title(&mut self) {
         self.selection = Some(input::Selection::caret(self.page_id.clone(), 0));
         self.pending_focus.set(true);
