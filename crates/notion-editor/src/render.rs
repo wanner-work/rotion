@@ -659,6 +659,9 @@ pub(crate) fn view<S: 'static>(
     col()
         .key(document_key)
         .focusable(true)
+        // The caret shows where the focus is; the default keyboard focus ring would draw
+        // a blue line along the top of the page panel after arrow keys.
+        .no_focus_ring()
         .on_layout_tx(move |s: &mut S, rect, tx| {
             let editor = lens(s).editor;
             let height_changed = (editor.viewport[3] - rect[3]).abs() > 0.5 || (editor.viewport[2] - rect[2]).abs() > 0.5;
