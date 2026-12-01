@@ -42,7 +42,7 @@ fn spec() -> AppSpec<AppState> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Notion Rune", (1280.0, 800.0), AppState::new, shell::root_view)
+        ..AppSpec::new("Notion (Rune)", (1280.0, 800.0), AppState::new, shell::root_view)
     }
 }
 

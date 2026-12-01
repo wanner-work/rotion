@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
-NAME="Notion Rune"
+NAME="Notion (Rune)"
 ID="com.wanner.notionrune"
 
 echo "==> cargo build --release -p notion-rune"
@@ -18,5 +18,6 @@ exec "$ROOT/vendor/rune/scripts/mac-app" \
   --id "$ID" \
   --exe notion-rune \
   --bin "$ROOT/target/release/notion-rune" \
+  --icon "$ROOT/app/icon/notion-rune.icns" \
   --no-rune-ready \
   "$@"

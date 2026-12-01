@@ -569,7 +569,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                             ),
                     )
                     .child(
-                        text("Notion Rune")
+                        text("Notion (Rune)")
                             .font(notion_ui::TextStyles::CHROME_TITLE)
                             .color(p.text),
                     )
@@ -591,7 +591,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
     col().w_full().h_full().center().fill(p.sidebar_bg).child(
-        text("Notion Rune")
+        text("Notion (Rune)")
             .font(notion_ui::TextStyles::CHROME_LARGE)
             .color(p.text_faint),
     )
