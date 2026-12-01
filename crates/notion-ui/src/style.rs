@@ -71,9 +71,16 @@ impl EditorMetrics {
     pub const PLUS_X: f32 = -46.0;
     pub const PLUS_SIZE: f32 = 20.0;
     /// Heading margins measured in body ems (2, 1.4 and 1).
-    pub const H1_MARGIN_TOP: f32 = 32.0;
-    pub const H2_MARGIN_TOP: f32 = 22.4;
-    pub const H3_MARGIN_TOP: f32 = 16.0;
+    // Heading rhythm: one consistent scale, larger headings get more air.
+    // top : bottom ≈ 3 : 1, stepping down by 8 / 2 pt per level.
+    pub const H1_MARGIN_TOP: f32 = 40.0;
+    pub const H1_MARGIN_BOTTOM: f32 = 12.0;
+    pub const H2_MARGIN_TOP: f32 = 32.0;
+    pub const H2_MARGIN_BOTTOM: f32 = 10.0;
+    pub const H3_MARGIN_TOP: f32 = 24.0;
+    pub const H3_MARGIN_BOTTOM: f32 = 8.0;
+    pub const H4_MARGIN_TOP: f32 = 16.0;
+    pub const H4_MARGIN_BOTTOM: f32 = 6.0;
     pub const DIVIDER_HEIGHT: f32 = 13.0;
     pub const CODE_PADDING_X: f32 = 32.0;
     pub const CODE_PADDING_Y: f32 = 16.0;

@@ -55,7 +55,15 @@ pub(super) fn block_view<S: 'static>(
     let margin_top = match r.kind.as_str() {
         "header" => M::H1_MARGIN_TOP,
         "sub_header" => M::H2_MARGIN_TOP,
-        "sub_sub_header" | "header_4" => M::H3_MARGIN_TOP,
+        "sub_sub_header" => M::H3_MARGIN_TOP,
+        "header_4" => M::H4_MARGIN_TOP,
+        _ => 0.0,
+    };
+    let margin_bottom = match r.kind.as_str() {
+        "header" => M::H1_MARGIN_BOTTOM,
+        "sub_header" => M::H2_MARGIN_BOTTOM,
+        "sub_sub_header" => M::H3_MARGIN_BOTTOM,
+        "header_4" => M::H4_MARGIN_BOTTOM,
         _ => 0.0,
     };
     let content = editable_text(
@@ -74,7 +82,8 @@ pub(super) fn block_view<S: 'static>(
         .min_h(30.0)
         .py(M::BLOCK_PADDING_Y)
         .pl(r.depth as f32 * M::LIST_INDENT)
-        .pt(margin_top + M::BLOCK_PADDING_Y);
+        .pt(margin_top + M::BLOCK_PADDING_Y)
+        .pb(margin_bottom + M::BLOCK_PADDING_Y);
     if r.block_color.ends_with("_background") && r.kind != "callout" {
         line = line.fill(p.notion_color(&r.block_color)).radius(3.0);
     }
