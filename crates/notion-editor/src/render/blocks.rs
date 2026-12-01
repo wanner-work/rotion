@@ -73,18 +73,30 @@ pub(super) fn block_view<S: 'static>(
     if r.block_color.ends_with("_background") && r.kind != "callout" {
         line = line.fill(p.notion_color(&r.block_color)).radius(3.0);
     }
-    use notion_ui::icons as icons;
+    use notion_ui::icons;
     let marker = match r.kind.as_str() {
         "bulleted_list" => Some(el().size(5.0, 5.0).radius(2.5).fill(p.text_muted)),
-        "numbered_list" => Some(text(number_label(r.number, r.depth)).font(T::BODY).color(p.text)),
+        "numbered_list" => Some(
+            text(number_label(r.number, r.depth))
+                .font(T::BODY)
+                .color(p.text),
+        ),
         "to_do" => Some(icons::ic(
-            if r.checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
+            if r.checked {
+                &icons::SQUARE_CHECK
+            } else {
+                &icons::SQUARE
+            },
             16.0,
             if r.checked { p.accent } else { p.text_muted },
         )),
-        "toggle" => Some(icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted).rotate(
-            if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 },
-        )),
+        "toggle" => Some(
+            icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted).rotate(if r.open {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                0.0
+            }),
+        ),
         _ => None,
     };
     if let Some(marker) = marker {
@@ -228,9 +240,9 @@ pub(super) fn block_view<S: 'static>(
                             .clone()
                             .filter(|icon| !icon.starts_with("http") && !icon.starts_with('/'))
                         {
-                            Some(emoji) => row()
-                                .w(M::MARKER_WIDTH)
-                                .child(text(emoji).font(T::BODY)),
+                            Some(emoji) => {
+                                row().w(M::MARKER_WIDTH).child(text(emoji).font(T::BODY))
+                            }
                             None => row().w(M::MARKER_WIDTH).child(notion_ui::icons::ic(
                                 &notion_ui::icons::FILE_TEXT,
                                 16.0,

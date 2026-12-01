@@ -62,7 +62,7 @@ pub(super) fn wrap<S: 'static>(
         .border(1.0, p.border)
         .shadow(3.0, 10.0, p.shadow)
         .raise();
-    use notion_ui::icons as icons;
+    use notion_ui::icons;
     let turn_id = id.clone();
     toolbar = toolbar.child(
         button("toolbar-turn", p)
@@ -79,11 +79,7 @@ pub(super) fn wrap<S: 'static>(
         (&icons::BOLD, "toolbar-bold", Mark::Bold),
         (&icons::ITALIC, "toolbar-italic", Mark::Italic),
         (&icons::UNDERLINE, "toolbar-underline", Mark::Underline),
-        (
-            &icons::STRIKETHROUGH,
-            "toolbar-strike",
-            Mark::Strikethrough,
-        ),
+        (&icons::STRIKETHROUGH, "toolbar-strike", Mark::Strikethrough),
         (&icons::CODE, "toolbar-code", Mark::Code),
     ] {
         let id = id.clone();

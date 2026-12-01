@@ -81,6 +81,9 @@ impl Tab {
     /// ⌘[ / ⌘]: move in history, rebinding the editor. Returns the new entry
     /// when the move happened.
     pub fn go(&mut self, forward: bool) -> Option<&Entry> {
+        if self.entries.is_empty() {
+            return None;
+        }
         let target = if forward {
             (self.cursor + 1).min(self.entries.len() - 1)
         } else {
@@ -185,6 +188,9 @@ impl Tabs {
     pub fn recent_locations(&self, limit: usize) -> Vec<Location> {
         let mut seen = Vec::new();
         for tab in self.tabs.iter().rev() {
+            if tab.entries.is_empty() {
+                continue;
+            }
             for entry in tab.entries[..=tab.cursor].iter().rev() {
                 if !seen.contains(&entry.location) {
                     seen.push(entry.location.clone());

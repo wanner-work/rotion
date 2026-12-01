@@ -10,15 +10,11 @@ pub(super) fn wrap<S: 'static>(
     let Some(menu) = mention.as_ref().filter(|m| m.block == r.id) else {
         return content;
     };
-    let mut panel = col()
+    let mut panel = notion_ui::widgets::popover(p)
         .key("mention-menu")
-        .absolute(0.0, 30.0)
+        .absolute(0.0, 4.0)
         .w(300.0)
-        .padding(5.0)
-        .radius(6.0)
-        .fill(p.bg)
-        .border(1.0, p.border)
-        .shadow(3.0, 12.0, p.shadow)
+        .radius(10.0)
         .raise()
         .child(
             text("Mention a page, person, or date")
@@ -34,7 +30,7 @@ pub(super) fn wrap<S: 'static>(
         .skip(menu.selected.saturating_sub(5))
         .take(7)
     {
-        use notion_ui::icons as icons;
+        use notion_ui::icons;
         let fallback = match result.kind {
             crate::MentionKind::Page => &icons::FILE_TEXT,
             crate::MentionKind::User => &icons::USER,
@@ -48,9 +44,11 @@ pub(super) fn wrap<S: 'static>(
             row()
                 .key(format!("mention-result-{index}"))
                 .w_full()
+                .h(32.0)
                 .px(8.0)
-                .py(6.0)
+                .items_center()
                 .radius(4.0)
+                .hover_fill(p.hover)
                 .fill(if index == menu.selected {
                     p.hover
                 } else {
@@ -64,5 +62,11 @@ pub(super) fn wrap<S: 'static>(
                 }),
         );
     }
-    col().w_full().child(content).child(panel)
+    // Anchor to the bottom of the entire row, not a fixed first-line offset:
+    // wrapped text and its caret must never be covered by the popup.
+    col().w_full().child(content).child(
+        el().pin(Some(0.0), None, None, Some(0.0))
+            .h(0.0)
+            .child(panel),
+    )
 }

@@ -111,6 +111,16 @@ fn recent_locations_dedupe_across_tabs() {
 }
 
 #[test]
+fn empty_tab_can_search_recent_and_navigate_history() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.new_tab();
+    assert_eq!(tabs.recent_locations(5), vec![page("a")]);
+    assert!(tabs.active_tab_mut().unwrap().go(true).is_none());
+    assert!(tabs.active_tab_mut().unwrap().go(false).is_none());
+}
+
+#[test]
 fn snapshot_round_trips() {
     let mut tabs = Tabs::default();
     tabs.open(page("a"));

@@ -76,15 +76,19 @@ pub(super) fn wrap<S: 'static>(
         let plus_root = root.clone();
         let plus = row()
             .key(format!("gutter-plus-{id}"))
-            .absolute(M::PLUS_X, 3.0)
             .size(M::PLUS_SIZE, M::HANDLE_HEIGHT)
             .center()
             .radius(4.0)
             .hover_fill(p.hover)
             .cursor(rune::Cursor::Pointer)
             .child(
-                notion_ui::icons::ic(&notion_ui::icons::PLUS, 16.0, p.text_muted)
-                    .group_opacity(0.0, 1.0),
+                row()
+                    .hover_group_shared(group.clone())
+                    .hover_group_pointer()
+                    .child(
+                        notion_ui::icons::ic(&notion_ui::icons::PLUS, 16.0, p.text_muted)
+                            .group_opacity(0.0, 1.0),
+                    ),
             )
             .on_press_tx(move |s: &mut S, tx| {
                 gutter::insert_below(lens(s), &plus_id, tx.clock());
@@ -95,15 +99,19 @@ pub(super) fn wrap<S: 'static>(
         let handle_root = root.clone();
         let handle = row()
             .key(format!("gutter-handle-{id}"))
-            .absolute(M::HANDLE_X, 3.0)
             .size(M::HANDLE_WIDTH, M::HANDLE_HEIGHT)
             .center()
             .radius(4.0)
             .hover_fill(p.hover)
             .cursor(rune::Cursor::Pointer)
             .child(
-                notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL, 16.0, p.text_muted)
-                    .group_opacity(0.0, 1.0),
+                row()
+                    .hover_group_shared(group.clone())
+                    .hover_group_pointer()
+                    .child(
+                        notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL, 16.0, p.text_muted)
+                            .group_opacity(0.0, 1.0),
+                    ),
             )
             .drag_threshold(0.0)
             .on_drag(move |s: &mut S, event, tx| {
@@ -143,7 +151,21 @@ pub(super) fn wrap<S: 'static>(
                     }
                 }
             });
-        wrapper = wrapper.child(plus).child(handle);
+        wrapper = wrapper
+            .child(
+                row()
+                    .absolute(M::PLUS_X, 3.0)
+                    .hover_group_shared(group.clone())
+                    .hover_group_pointer()
+                    .child(plus),
+            )
+            .child(
+                row()
+                    .absolute(M::HANDLE_X, 3.0)
+                    .hover_group_shared(group)
+                    .hover_group_pointer()
+                    .child(handle),
+            );
     }
     if let Some(drag) = drag
         .as_ref()
@@ -180,7 +202,7 @@ fn block_menu<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     menu: &BlockMenu,
 ) -> El {
-    use notion_ui::icons as icons;
+    use notion_ui::icons;
     let mut panel = notion_ui::widgets::popover(p)
         .key("block-menu")
         .absolute(M::HANDLE_X, 29.0)
@@ -258,19 +280,28 @@ fn block_menu<S: 'static>(
                 let kind = command.kind;
                 let (icon, _) = command.presentation();
                 panel = panel.child(
-                    menu_item(p, Some(icons::ic(icon, 15.0, p.text_muted)), command.title, None, None)
-                        .key(format!("block-turn-{kind}"))
-                        .on_press_tx(move |s: &mut S, tx| {
-                            gutter::turn(lens(s), &id, kind, tx.clock());
-                            tx.instant();
-                        }),
+                    menu_item(
+                        p,
+                        Some(icons::ic(icon, 15.0, p.text_muted)),
+                        command.title,
+                        None,
+                        None,
+                    )
+                    .key(format!("block-turn-{kind}"))
+                    .on_press_tx(move |s: &mut S, tx| {
+                        gutter::turn(lens(s), &id, kind, tx.clock());
+                        tx.instant();
+                    }),
                 );
             }
         }
         MenuSection::Color => {
             for color in notion_ui::NOTION_COLORS {
                 let id = r.id.clone();
-                let swatch = el().size(12.0, 12.0).radius(6.0).fill(p.notion_color(color));
+                let swatch = el()
+                    .size(12.0, 12.0)
+                    .radius(6.0)
+                    .fill(p.notion_color(color));
                 panel = panel.child(
                     menu_item(p, Some(swatch), color, None, None)
                         .key(format!("block-color-{color}"))
@@ -294,7 +325,10 @@ fn block_menu<S: 'static>(
                 let id = r.id.clone();
                 let value = format!("{color}_background");
                 let key = format!("block-color-{value}");
-                let swatch = el().size(12.0, 12.0).radius(6.0).fill(p.notion_color(&value));
+                let swatch = el()
+                    .size(12.0, 12.0)
+                    .radius(6.0)
+                    .fill(p.notion_color(&value));
                 panel = panel.child(
                     menu_item(p, Some(swatch), &format!("{color} background"), None, None)
                         .key(key)
@@ -306,14 +340,20 @@ fn block_menu<S: 'static>(
             }
         }
     }
-    panel
-        .max_h(400.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+    panel.max_h(400.0).scroll(ScrollSpec {
+        stick_bottom: false,
+    })
 }
 
 /// One menu row: leading icon or swatch, label, right-aligned muted hint or a
 /// trailing submenu chevron.
-fn menu_item(p: &Pal, icon: Option<El>, label: &str, hint: Option<&str>, trailing: Option<El>) -> El {
+fn menu_item(
+    p: &Pal,
+    icon: Option<El>,
+    label: &str,
+    hint: Option<&str>,
+    trailing: Option<El>,
+) -> El {
     let mut item = row()
         .w_full()
         .h(30.0)
@@ -327,9 +367,10 @@ fn menu_item(p: &Pal, icon: Option<El>, label: &str, hint: Option<&str>, trailin
     }
     item = item.child(text(label).font(T::CHROME).color(p.text));
     item = item.child(match (hint, trailing) {
-        (Some(hint), _) => row().grow(1.0).justify_end().child(
-            text(hint).font(T::CHROME_SMALL).color(p.text_faint),
-        ),
+        (Some(hint), _) => row()
+            .grow(1.0)
+            .justify_end()
+            .child(text(hint).font(T::CHROME_SMALL).color(p.text_faint)),
         (None, Some(chevron)) => row().grow(1.0).justify_end().child(chevron),
         (None, None) => row().grow(1.0),
     });

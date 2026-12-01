@@ -26,18 +26,14 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         pal,
         "Quick find (⌘P)",
         icons::ic(&icons::SEARCH, 16.0, pal.text_muted),
-        |s: &mut AppState, tx| {
-            s.row_menu = None;
-            s.workspace_menu = false;
-            s.quick_find.open(false);
-        },
+        |s: &mut AppState, tx| crate::menu_quick_find(s, tx),
     )
     .key("quick-find-button")
     .no_window_drag();
 
     let count = s.tabs.tabs.len();
     let tab_w = if count > 6 { 112.0 } else if count > 3 { 136.0 } else { 164.0 };
-    let mut strip = row().key("tab-strip").grow(1.0).min_w(0.0).h(TAB_H).center_y();
+    let mut strip = row().key("tab-strip").min_w(0.0).h(TAB_H).center_y();
     for index in 0..count {
         let active = index == s.tabs.active;
         let title = tab_title(s, index);
@@ -61,7 +57,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         icons::ic(&icons::PLUS, 16.0, pal.text_muted),
         |s: &mut AppState, tx| {
             s.tabs.new_tab();
-            s.quick_find.open(true);
+            crate::menu_quick_find(s, tx);
             s.persist_tabs();
             tx.instant();
         },
@@ -86,6 +82,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(row().w(8.0))
         .child(strip.no_window_drag())
         .child(new_tab)
+        .child(row().grow(1.0))
 }
 
 fn tab(

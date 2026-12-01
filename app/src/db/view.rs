@@ -223,8 +223,8 @@ pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
     col()
         .key("db-root")
         .w_full()
-        .h_full()
-        .fill(pal.bg)
+        .grow(1.0)
+        .min_h(0.0)
         .child(
             col()
                 .w_full()

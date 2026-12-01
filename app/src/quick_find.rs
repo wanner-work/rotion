@@ -53,6 +53,7 @@ impl QuickFind {
     pub fn open(&mut self, new_tab: bool) {
         self.open = true;
         self.new_tab = new_tab;
+        self.query.replace_text("");
         self.hits = Vec::new();
         self.selected = 0;
     }

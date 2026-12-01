@@ -33,6 +33,7 @@ fn dialog(s: &AppState, pal: &'static Pal) -> El {
         .key("quick-find-input")
         .label("Search pages")
         .single_line()
+        .align_y(rune::Align::Center)
         .grow(1.0)
         .shrink()
         .min_w(0.0)

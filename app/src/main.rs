@@ -22,6 +22,8 @@ mod toasts;
 mod writes;
 
 mod sync;
+#[cfg(test)]
+mod shell_tests;
 
 use rune::{App, AppSpec, KeyEvent, Titlebar, Tx, Waker};
 use state::{AppEvent, AppState};
@@ -186,10 +188,12 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
+pub fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
     s.row_menu = None;
     s.workspace_menu = false;
     s.quick_find.open(false);
+    s.quick_find_changed();
+    tx.focus_when_shown("quick-find-input", false);
     tx.instant();
 }
 
@@ -202,7 +206,7 @@ pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
 
 fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
     s.tabs.new_tab();
-    s.quick_find.open(true);
+    menu_quick_find(s, tx);
     s.persist_tabs();
     tx.instant();
 }
@@ -225,4 +229,3 @@ fn menu_back(s: &mut AppState, tx: &mut Tx) {
 fn menu_forward(s: &mut AppState, tx: &mut Tx) {
     s.go_history(true, tx);
 }
-

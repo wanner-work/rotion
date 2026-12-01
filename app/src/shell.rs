@@ -6,7 +6,7 @@ use crate::state::{AppState, Phase, RowMenu};
 use crate::tabs::Location;
 use crate::{palette, session, sidebar, titlebar};
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
-use rune::{Color, Cx, El, Tx, col, row, text};
+use rune::{Cx, El, col, row, text};
 
 pub use crate::titlebar::TITLEBAR_H;
 
@@ -35,6 +35,11 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
         .key("root")
         .w_full()
         .h_full()
+        .on_paste_content(|s: &mut AppState, content, tx| {
+            if matches!(s.tabs.active_tab().and_then(|tab| tab.current()).map(|entry| &entry.location), Some(Location::Page(_))) {
+                AppState::editor_lens(s).on_paste(content, tx);
+            }
+        })
         .fill(pal.sidebar_bg)
         .child(titlebar::titlebar_view(s, cx, pal))
         .child(body);
@@ -142,14 +147,19 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
         .map(|space| space.name.clone());
     let last = chain.len().saturating_sub(1);
     let mut crumbs = row().key("breadcrumbs").min_w(0.0).h(30.0).center_y().child(icon);
+    let crumbs_has_workspace = workspace.is_some();
     if let Some(workspace) = workspace {
-        crumbs = crumbs.child(slash(pal)).child(
-            text(workspace).font(T::CHROME).color(pal.text_faint).truncate().max_w(150.0),
+        crumbs = crumbs.child(
+            text(workspace).font(T::CHROME).color(pal.text_faint).truncate().max_w(150.0).pl(6.0),
         );
     }
+    let has_workspace = crumbs_has_workspace;
     for (index, (block_id, title)) in chain.into_iter().enumerate() {
         let active = index == last;
-        crumbs = crumbs.child(slash(pal)).child(
+        if index > 0 || has_workspace {
+            crumbs = crumbs.child(slash(pal));
+        }
+        crumbs = crumbs.child(
             row()
                 .key(format!("crumb-{block_id}"))
                 .h(28.0)

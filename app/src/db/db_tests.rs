@@ -12,6 +12,7 @@ fn map_json(value: serde_json::Value) -> RecordMap {
     map
 }
 
+#[allow(dead_code)]
 fn page(id: &str, title: &str) -> serde_json::Value {
     json!({ "value": { "value": {
         "id": id, "type": "page", "alive": true, "version": 2,

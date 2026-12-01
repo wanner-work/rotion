@@ -1,0 +1,6 @@
+[
+ {"t":0.15,"type":"tap","key":"text-p"},
+ {"t":0.25,"type":"key","name":"End"},
+ {"t":0.35,"type":"type","text":" @To","every":0.01},
+ {"t":0.8,"type":"mark","name":"menu"}
+]

@@ -22,13 +22,15 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         }
         let mut section = col().w_full().child(section_header(pal, kind));
         for (index, item) in rows.iter().enumerate() {
-            let selected = s.current_page() == Some(item.page_id.as_str());
+            let selected = s.tabs.active_tab().and_then(|tab| tab.current())
+                .is_some_and(|entry| entry.location.page_id() == item.page_id);
             let version = s.records.get("block", &item.page_id).map(|r| r.version).unwrap_or(0);
-            let item = item.clone();
+            let mut item = item.clone();
+            item.key = format!("sb-{}-{index}-{}", kind.label(), item.key);
             let expanded = s.sidebar.is_expanded(&item.page_id);
             let dark = pal.dark;
             section = section.child(rune::memo(
-                format!("sb-{}-{index}", item.key),
+                item.key.clone(),
                 (version, selected, expanded, dark, item.children_known, item.has_children, item.depth, item.title.clone()),
                 move || sidebar_row_el(s, &item, selected, pal),
             ));
@@ -124,9 +126,7 @@ fn quick_find_row(pal: &'static Pal) -> El {
         .press_on_return()
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
         .on_press_tx(|s: &mut AppState, tx| {
-            s.quick_find.open(false);
-            s.workspace_menu = false;
-            tx.request_poll();
+            crate::menu_quick_find(s, tx);
         })
         .child(icons::ic(&icons::SEARCH, 15.0, pal.text_faint))
         .child(text("Search").font(T::CHROME).color(pal.text_muted).grow(1.0))
@@ -203,6 +203,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
             }
         },
     )
+    .key(item.key.clone())
     .on_hover_change(move |s: &mut AppState, hovered, _tx| {
         if hovered && !is_team { s.prefetch_page(&prefetch); }
     })
