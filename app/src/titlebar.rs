@@ -133,18 +133,29 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(viewport)
         .child(new_tab);
 
+    // With the sidebar shown, the left zone (traffic lights + toggle + search) is as
+    // wide as the sidebar column, so the first tab starts exactly at the page panel's
+    // left edge. With the sidebar hidden, tabs follow the icons directly.
+    let gutter = notion_ui::style::SHELL_GUTTER;
+    let panel_left = gutter + crate::sidebar::SIDEBAR_W + gutter;
+    let mut zone = row()
+        .key("titlebar-zone")
+        .h(TAB_H)
+        .pl(leading)
+        .center_y()
+        .motion(rune::Spring::new(0.24, 0.0))
+        .child(nav);
+    zone = if s.sidebar_hidden { zone.pr(8.0) } else { zone.w(panel_left).min_w(panel_left) };
     row()
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_H)
-        .pl(leading)
         .pr(10.0)
         .pt(TITLEBAR_H - TAB_H)
-        .gap(8.0)
         .center_y()
         .fill(pal.sidebar_bg)
         .window_drag()
-        .child(nav)
+        .child(zone)
         .child(strip)
         .children(measurements)
 }
