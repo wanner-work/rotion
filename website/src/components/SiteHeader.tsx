@@ -7,7 +7,7 @@ interface Props {
 
 export default function SiteHeader({ sections }: Props) {
   return (
-    <header className="relative z-40 md:sticky md:top-0 border-b border-line bg-bg/80 backdrop-blur-md">
+    <header className="relative z-40">
       <div className="mx-auto flex h-16 max-w-page items-center justify-between gap-6 px-4 sm:px-6">
         <a href="#top" className="flex items-center gap-2.5">
           <img src="./icon.png" alt="" width={24} height={24} />
