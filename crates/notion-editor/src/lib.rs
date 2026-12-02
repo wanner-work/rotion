@@ -108,6 +108,10 @@ pub struct Editor {
     /// The toggle the user just opened: its newly mounted children play the
     /// reveal transition even in an instant commit. Cleared by the next key.
     revealed: Option<String>,
+    /// The last text press (block, time, window point, run length): counts double and
+    /// triple clicks across re-renders (the selection toolbar wraps the text after a
+    /// double click, which restarts the runtime's own click count).
+    last_press: Option<(String, f64, [f32; 2], u32)>,
     effects: Vec<EditorEffect>,
     scroll_y: std::rc::Rc<std::cell::Cell<f32>>,
     pending_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
@@ -160,6 +164,7 @@ impl Editor {
         Self {
             page_id: page_id.into(),
             revealed: None,
+            last_press: None,
             effects: Vec::new(),
             input_log: std::collections::VecDeque::new(),
             scroll_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),

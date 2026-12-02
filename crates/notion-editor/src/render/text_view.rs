@@ -152,8 +152,22 @@ pub(super) fn editable_text<S: 'static>(
                 let point = drag.window_point();
                 lens(s).editor.drag_point = Some(point);
                 tx.wake_after(std::time::Duration::from_millis(16));
-                let clicks = drag.clicks;
                 let phase = drag.phase;
+                let mut clicks = drag.clicks;
+                if phase == rune::Phase::Down {
+                    let now = tx.clock();
+                    let editor = &mut lens(s).editor;
+                    let run = match &editor.last_press {
+                        Some((block, at, p, n))
+                            if block == &id
+                                && now - at < 0.5
+                                && (p[0] - point[0]).abs() < 5.0
+                                && (p[1] - point[1]).abs() < 5.0 => n + 1,
+                        _ => 1,
+                    };
+                    editor.last_press = Some((id.clone(), now, point, run));
+                    clicks = clicks.max(run);
+                }
                 if phase == rune::Phase::Move
                     && (drag.y < 0.0 || drag.y > drag.h || drag.x < 0.0 || drag.x > drag.w)
                 {
