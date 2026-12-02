@@ -23,6 +23,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("searching", searching),
         ("db", db),
         ("db-menu", db_menu),
+        ("db-dates", db_dates),
         ("db-new-tab", db_new_tab),
         ("db-props", crate::db::properties_scene::install),
         ("db-props-expanded", crate::db::properties_scene::expanded),
@@ -169,6 +170,17 @@ fn db(s: &mut AppState) {
     s.db.insert("page-db".into(), state);
 }
 
+fn db_dates(s: &mut AppState) {
+    db(s);
+    use notion_model::{Operation, Pointer};
+    s.records.apply_operations(&[
+        Operation::new(Pointer::new("collection", "col-1", None), &["schema"], "update", json!({"created":{"name":"Created","type":"created_time"},"edited":{"name":"Edited","type":"last_edited_time"}})),
+        Operation::new(Pointer::new("collection_view", "view-1", None), &["format"], "update", json!({"table_properties":[{"property":"due","visible":true,"width":190},{"property":"created","visible":true,"width":230},{"property":"edited","visible":true,"width":230}]})),
+        Operation::update(Pointer::block("row-1", "space-1"), json!({"created_time":1796194343932_u64,"last_edited_time":1796201543932_u64})),
+        Operation::update(Pointer::block("row-2", "space-1"), json!({"created_time":1796194343932_u64,"properties":{"title":[["Polish the sidebar"]],"due":[["‣",[["d",{"start_date":"2026-12-02","start_time":"09:30","end_date":"2026-12-03","end_time":"10:00"}]]]]}})),
+    ]).unwrap();
+}
+
 fn db_menu(s: &mut AppState) {
     db(s);
     s.db_menu = Some(crate::db::interactions::Menu { page: "row-1".into(), block: "page-db".into() });
@@ -216,6 +228,7 @@ fn world() -> serde_json::Value {
             "collection": {
                 "col-1": { "value": { "value": {
                     "id": "col-1", "version": 4, "name": [["Tasks"]],
+                    "parent_id": "page-db", "parent_table": "block",
                     "schema": {
                         "title": { "name": "Name", "type": "title" },
                         "St:a": { "name": "Status", "type": "select", "options": [
@@ -239,7 +252,7 @@ fn world() -> serde_json::Value {
                     "format": { "table_properties": [
                         { "property": "St:a", "visible": true, "width": 130.0 },
                         { "property": "tgs", "visible": true, "width": 150.0 },
-                        { "property": "due", "visible": true, "width": 110.0 },
+                        { "property": "due", "visible": true, "width": 160.0 },
                         { "property": "ok", "visible": true, "width": 80.0 },
                         { "property": "pts", "visible": true, "width": 80.0 },
                     ] },

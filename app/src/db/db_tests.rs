@@ -114,7 +114,7 @@ fn cells_render_by_type() {
         cell(&records, "row-1", status),
         Cell::Pills(vec![("In progress".into(), "blue".into())])
     );
-    assert_eq!(cell(&records, "row-1", date), Cell::Date("2026-11-26".into()));
+    assert_eq!(cell(&records, "row-1", date), Cell::Date("November 26, 2026".into()));
     assert_eq!(cell(&records, "row-1", done), Cell::Checkbox(true));
     assert_eq!(cell(&records, "row-2", done), Cell::Checkbox(false));
     assert_eq!(cell(&records, "row-1", score), Cell::Number("42".into()));
@@ -164,4 +164,19 @@ fn optimistic_order_empties_last_page_sort_ties_and_hidden_sort_properties() {
     // A missing checkbox is false, not an empty value after true.
     records.apply_operations(&[notion_model::Operation::update(view, json!({"query2":{"sort":[{"property":"done","direction":"ascending"}]}})), notion_model::Operation::update(notion_model::Pointer::new("block", "row-3", None),json!({"alive":false}))]).unwrap();
     assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), vec!["row-2","row-1"]);
+}
+
+#[test]
+fn table_dates_and_system_times_share_page_property_formatting() {
+    let mut records = db_records();
+    let date = json!({"start_date":"2026-12-02","start_time":"09:30","end_date":"2026-12-03","end_time":"10:00"});
+    records.apply_operations(&[notion_model::Operation::update(notion_model::Pointer::new("block","row-1",None), json!({"created_time":1796194343932_u64,"last_edited_time":1796201543932_u64,"properties":{"d":[["‣",[["d",date]]]]}}))]).unwrap();
+    let date_column = columns(&records,"db-1","view-1")[2].clone();
+    assert_eq!(cell(&records,"row-1",&date_column), Cell::Date("December 2, 2026 9:30 AM → December 3, 2026 10:00 AM".into()));
+    for (name,kind) in [("created_time",ColumnKind::CreatedTime),("last_edited_time",ColumnKind::LastEditedTime)] {
+        let mut column = date_column.clone(); column.id = name.into(); column.kind = kind;
+        assert_eq!(cell(&records,"row-1",&column),properties::property_cell(&records,"row-1",&column,&json!({"type":name})));
+        assert!(matches!(cell(&records,"row-1",&column),Cell::Date(s) if s.starts_with("December 2, 2026 ") && s.ends_with("AM")));
+        assert_eq!(cell(&records,"row-2",&column),Cell::Date(String::new()));
+    }
 }

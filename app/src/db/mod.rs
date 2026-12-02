@@ -31,6 +31,8 @@ pub enum ColumnKind {
     MultiSelect,
     Status,
     Date,
+    CreatedTime,
+    LastEditedTime,
     Checkbox,
     Url,
     Person,
@@ -152,6 +154,8 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
             "multi_select" => ColumnKind::MultiSelect,
             "status" => ColumnKind::Status,
             "date" => ColumnKind::Date,
+            "created_time" => ColumnKind::CreatedTime,
+            "last_edited_time" => ColumnKind::LastEditedTime,
             "checkbox" => ColumnKind::Checkbox,
             "url" => ColumnKind::Url,
             "person" => ColumnKind::Person,
@@ -207,12 +211,14 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
             for segment in &segments {
                 for annotation in segment[1].as_array().into_iter().flatten() {
                     if annotation[0].as_str() == Some("d") {
-                        date = annotation[1]["start_date"].as_str().unwrap_or_default().to_owned();
+                        date = properties::format_date(&annotation[1]);
                     }
                 }
             }
             Cell::Date(date)
         }
+        ColumnKind::CreatedTime => Cell::Date(properties::timestamp(&row.value["created_time"])),
+        ColumnKind::LastEditedTime => Cell::Date(properties::timestamp(&row.value["last_edited_time"])),
         ColumnKind::Url => {
             let mut url = String::new();
             for segment in &segments {

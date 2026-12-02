@@ -161,7 +161,7 @@ fn recent_hits(s: &AppState) -> Vec<FindHit> {
                 icon: icon_of(&record.value),
                 breadcrumb: breadcrumb_of(s, &id),
                 page_id: id,
-                title: if title.is_empty() { "Untitled".to_owned() } else { title },
+                title: if title.is_empty() { "New page".to_owned() } else { title },
                 ranges: Vec::new(),
             })
         })
@@ -182,7 +182,7 @@ pub fn parse_remote(response: &Value) -> Vec<FindHit> {
             let breadcrumb = result["highlight"]["pathText"].as_str().map(str::to_owned);
             Some(FindHit {
                 page_id,
-                title: if title.is_empty() { "Untitled".to_owned() } else { title },
+                title: if title.is_empty() { "New page".to_owned() } else { title },
                 icon: icon_of(record),
                 breadcrumb,
                 ranges: Vec::new(),

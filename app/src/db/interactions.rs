@@ -191,6 +191,12 @@ mod tests {
         assert_eq!(rt.state.tabs.tabs.len(), tabs + 1);
         let page = rt.state.current_page().unwrap().to_owned();
         assert_eq!(rt.state.records.block(&page).unwrap().title(), "");
+        assert_eq!(crate::titlebar::tab_title(&rt.state, rt.state.tabs.active), "New page");
+        assert_eq!(crate::shell::breadcrumb_chain(&rt.state, &page).iter().map(|(_, title)| title.as_str()).collect::<Vec<_>>(), ["Tasks", "New page"]);
+        assert_eq!(rt.presented_focus_key(), Some(format!("editor-scroll-{page}").as_str()));
+        let (caret, opacity) = rt.presented(&format!("caret-blink-{page}-1")).expect("visible title caret");
+        assert!(opacity > 0.0 && caret[3] > 20.0 && caret[3] < 60.0);
+
         rt.key(KeyEvent {
             key: Key::Text("Focused title".into()),
             mods: Mods::default(),
@@ -206,6 +212,8 @@ mod tests {
                 .visible_text(),
             "Focused title"
         );
+        assert_eq!(crate::titlebar::tab_title(&rt.state, rt.state.tabs.active), "Focused title");
+        assert_eq!(crate::shell::breadcrumb_chain(&rt.state, &page).last().unwrap().1, "Focused title");
         let mut rt = runtime();
         rt.update(|s, tx| s.add_db_page("page-db", "view-1", true, tx));
         rt.frame(0.1);

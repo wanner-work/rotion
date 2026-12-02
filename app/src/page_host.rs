@@ -80,7 +80,7 @@ pub fn entry_properties(s: &AppState, page_id: &str) -> Option<El> {
 /// Database title like Notion: the collection's name (database blocks carry no title of their own).
 fn db_title(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
     let name = s.records.display_title(block_id);
-    let name = if name.is_empty() { "Untitled".to_owned() } else { name };
+    let name = if name.is_empty() { "New page".to_owned() } else { name };
     row().w_full().child(
         text(name)
             .font(rune::TextStyle::new(size, 700.0).lh(size * 1.25))
@@ -221,7 +221,7 @@ fn fallback_page(s: &AppState, page_id: &str, pal: &'static Pal) -> El {
         );
     };
     let title = plain(&page.value);
-    let title = if title.is_empty() { "Untitled".to_owned() } else { title };
+    let title = if title.is_empty() { "New page".to_owned() } else { title };
     let icon = page
         .value
         .get("format")
@@ -472,7 +472,7 @@ fn marker_row(marker: El, value: &serde_json::Value, pal: &'static Pal) -> El {
 /// A child page row: clickable.
 fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El {
     let title = plain(value);
-    let title = if title.is_empty() { "Untitled".to_owned() } else { title };
+    let title = if title.is_empty() { "New page".to_owned() } else { title };
     let icon = value["format"]["page_icon"].as_str().map(str::to_owned);
     let owned = id.to_owned();
     row()

@@ -965,7 +965,7 @@ fn parse_mention_results(value: &Value) -> Vec<notion_editor::MentionResult> {
                         .filter_map(|segment| segment[0].as_str())
                         .collect::<String>()
                 })
-                .unwrap_or_else(|| "Untitled".to_owned());
+                .unwrap_or_else(|| "New page".to_owned());
             Some(MentionResult {
                 kind: MentionKind::Page,
                 id,

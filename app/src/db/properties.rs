@@ -47,6 +47,8 @@ pub fn column_kind(kind: &str) -> ColumnKind {
         "multi_select" => ColumnKind::MultiSelect,
         "status" => ColumnKind::Status,
         "date" => ColumnKind::Date,
+        "created_time" => ColumnKind::CreatedTime,
+        "last_edited_time" => ColumnKind::LastEditedTime,
         "checkbox" => ColumnKind::Checkbox,
         "url" => ColumnKind::Url,
         "person" => ColumnKind::Person,
@@ -166,7 +168,7 @@ fn user_name(records: &RecordMap, id: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn timestamp(value: &Value) -> String {
+pub(super) fn timestamp(value: &Value) -> String {
     timestamp_in(value, *TIMEZONE.get().unwrap_or(&chrono_tz::UTC))
 }
 
@@ -458,9 +460,23 @@ impl AppState {
         if self
             .records
             .get("collection", collection_id)
-            .is_none_or(|record| !record.value["schema"].is_object())
+            .is_none_or(|record| !record.value["schema"].is_object() || !record.value["parent_id"].is_string())
         {
             missing.push(("collection", collection_id.to_owned()));
+        }
+        // Breadcrumb dependencies use the same background worker and deduplication as schema.
+        let mut ancestor = self.records.get("collection", collection_id)
+            .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned));
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = ancestor {
+            if !visited.insert(id.clone()) || visited.len() > 20 { break; }
+            let Some(block) = self.records.get("block", &id) else {
+                missing.push(("block", id));
+                break;
+            };
+            ancestor = if block.value["parent_table"].as_str().is_none_or(|t| t == "block") {
+                block.value["parent_id"].as_str().map(str::to_owned)
+            } else { None };
         }
         let mut users: Vec<_> = ["created_by_id", "last_edited_by_id"]
             .iter()

@@ -135,6 +135,35 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
     header
 }
 
+/// Follow database rows through their collection back to the owning database block.
+pub(crate) fn breadcrumb_chain(s: &AppState, id: &str) -> Vec<(String, String)> {
+    let mut chain = Vec::new();
+    let mut current = Some(id.to_owned());
+    let mut visited = std::collections::HashSet::new();
+    while let Some(block_id) = current {
+        if !visited.insert(block_id.clone()) || visited.len() > 20 { break; }
+        let Some(record) = s.records.get("block", &block_id) else { break };
+        let title = s.records.display_title(&block_id);
+        chain.push((block_id, if title.is_empty() { "New page".into() } else { title }));
+        let parent = record.value["parent_id"].as_str();
+        current = if record.value["parent_table"] == "collection" {
+            parent.and_then(|id| {
+                s.records.get("collection", id)
+                    .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned))
+                    // Older caches can omit collection parent metadata. Use a known DB
+                    // reference until the background collection fetch fills it in.
+                    .or_else(|| s.records.iter().find_map(|(table, block, _)| {
+                        (table == "block" && crate::db::collection_id(&s.records, block).as_deref() == Some(id)).then(|| block.to_owned())
+                    }))
+            })
+        } else if record.value["parent_table"].as_str().is_none_or(|t| t == "block") {
+            parent.map(str::to_owned)
+        } else { None };
+    }
+    chain.reverse();
+    chain
+}
+
 fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current().cloned()) else {
         return row().key("breadcrumbs").h(28.0).center_y();
@@ -142,24 +171,7 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     let location = entry.location.clone();
     let id = location.page_id().to_owned();
 
-    let mut chain: Vec<(String, String)> = Vec::new();
-    let mut current = Some(id);
-    let mut guard = 0;
-    while let Some(block_id) = current && guard < 10 {
-        guard += 1;
-        let Some(record) = s.records.get("block", &block_id) else { break };
-        let title = s.records.display_title(&block_id);
-        chain.push((block_id.clone(), if title.is_empty() { "Untitled".into() } else { title }));
-        current = record.value["parent_id"].as_str().map(str::to_owned);
-        // A database entry's parent is its collection: show the database block that
-        // holds it (like Notion) and continue from there.
-        if record.value["parent_table"].as_str() == Some("collection") {
-            current = current
-                .and_then(|collection| s.records.get("collection", &collection))
-                .and_then(|collection| collection.value["parent_id"].as_str().map(str::to_owned));
-        }
-    }
-    chain.reverse();
+    let chain = breadcrumb_chain(s, &id);
     let last = chain.len().saturating_sub(1);
     let mut crumbs = row().key("breadcrumbs").min_w(0.0).h(30.0).center_y();
     let mut first = true;

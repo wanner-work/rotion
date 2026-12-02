@@ -348,7 +348,7 @@ pub fn tab_title(s: &AppState, index: usize) -> String {
         if entry.location.is_db() {
             "Database".into()
         } else {
-            "Untitled".into()
+            "New page".into()
         }
     } else {
         title

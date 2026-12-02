@@ -63,3 +63,15 @@ fn root_paste_reaches_focused_page_editor() {
     let text = rt.state.records.block("b-intro").unwrap().crdt().unwrap().visible_text();
     assert!(text.contains(" pasted"), "{text}");
 }
+
+#[test]
+fn database_row_breadcrumb_follows_collection_and_database_ancestors() {
+    let mut s = AppState::new();
+    scene::install_world(&mut s);
+    s.records.apply_operations(&[
+        notion_model::Operation::update(notion_model::Pointer::new("block","page-db",None),serde_json::json!({"parent_id":"page-projects","parent_table":"block"})),
+        notion_model::Operation::update(notion_model::Pointer::new("block","row-1",None),serde_json::json!({"properties":{"title":[[""]]}})),
+    ]).unwrap();
+    let chain = shell::breadcrumb_chain(&s,"row-1");
+    assert_eq!(chain, vec![("page-projects".into(),"Projects".into()),("page-db".into(),"Tasks".into()),("row-1".into(),"New page".into())]);
+}
