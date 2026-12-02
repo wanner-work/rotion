@@ -7,17 +7,12 @@ interface Props {
 
 export default function SiteHeader({ sections }: Props) {
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-bg/80 backdrop-blur-md">
+    <header className="relative z-40 md:sticky md:top-0 border-b border-line bg-bg/80 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-page items-center justify-between gap-6 px-4 sm:px-6">
         <a href="#top" className="flex items-center gap-2.5">
           <img src="./icon.png" alt="" width={24} height={24} />
-          <span className="flex flex-col">
-            <span className="text-caption leading-tight font-semibold tracking-tight">
-              Rotion
-            </span>
-            <span className="text-[11px] leading-tight text-fg-3">
-              not affiliated with Notion
-            </span>
+          <span className="text-caption leading-tight font-semibold tracking-tight">
+            Rotion
           </span>
         </a>
         <div className="flex items-center gap-4">
