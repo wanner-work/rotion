@@ -2,9 +2,8 @@
 //! while the flattened rows retain original block IDs for CRDT edits and navigation.
 use super::*;
 
-/// Toggle reveal: children fade and slide in quickly, and leave a little faster.
+/// Toggle reveal: children fade and slide in quickly (collapsing is instant).
 pub(super) const TOGGLE_IN: f32 = 0.14;
-pub(super) const TOGGLE_OUT: f32 = 0.09;
 /// How fast a toggle's children grow open and shrink away.
 const TOGGLE_SPRING: rune::Spring = rune::Spring::new(0.22, 0.0);
 

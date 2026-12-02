@@ -42,6 +42,11 @@ rm -rf "$APP" "$ZIP" "$DMG"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/notion-rune "$APP/Contents/MacOS/notion-rune"
 cp app/icon/notion-rune.icns "$APP/Contents/Resources/icon.icns"
+# The About panel shows Credits.rtf under the version (Rune, OpenCode Rune, not affiliated with Notion).
+cp app/bundle/Credits.rtf "$APP/Contents/Resources/Credits.rtf"
+# The build number: commits on this branch (the About panel shows "Version 0.2.0 (123)").
+BUILD="$(git rev-list --count HEAD 2>/dev/null || echo "$VERSION")"
+YEAR="$(date +%Y)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,7 +59,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>NSHumanReadableCopyright</key><string>© $YEAR Jonas Wanner. Not affiliated with Notion Labs, Inc.</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
@@ -88,6 +94,7 @@ fi
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 # The disk image: Finder window with the app, an Applications link and the background arrow.
+export PIP_DISABLE_PIP_VERSION_CHECK=1
 VENV="$ROOT/target/dmgbuild-venv"
 if [ ! -x "$VENV/bin/dmgbuild" ]; then
   python3 -m venv "$VENV" >&2

@@ -25,7 +25,7 @@ write_patches() { # $1: output dir
   rm -rf "$out"
   mkdir -p "$out"
   echo "$base" > "$out/BASE"
-  git -C "$RUNE" format-patch --quiet --zero-commit --no-signature --no-stat -o "$out" "$base..HEAD"
+  git -C "$RUNE" format-patch --quiet --no-numbered --zero-commit --no-signature --no-stat -o "$out" "$base..HEAD"
 }
 
 case "${1:-}" in

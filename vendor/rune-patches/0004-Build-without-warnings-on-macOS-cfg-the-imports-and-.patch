@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jonas Wanner <jonas@wanner.com>
+Date: Wed, 2 Dec 2026 13:45:56 +0100
+Subject: [PATCH] Build without warnings on macOS: cfg the imports and helpers
+ only other platforms use; tiny-skia-path lints; parley_engine unreachable
+ fallthrough
+
+
+diff --git a/crates/rune/src/app/requests.rs b/crates/rune/src/app/requests.rs
+index f0c853e39..d89e568f0 100644
+--- a/crates/rune/src/app/requests.rs
++++ b/crates/rune/src/app/requests.rs
+@@ -261,6 +261,7 @@ impl SharedCore {
+     }
+ 
+     #[cfg(not(target_arch = "wasm32"))]
++    #[cfg_attr(target_os = "macos", allow(dead_code))] // read by the CPU-first warm path, off macOS
+     pub(crate) fn gpu_loss_latch(&self) -> Option<Arc<crate::render::loss_latch::GpuLossLatch>> {
+         self.gpu_loss_latch.lock().unwrap_or_else(|e| e.into_inner()).clone()
+     }
+diff --git a/crates/rune/src/window/host/gpu_loss.rs b/crates/rune/src/window/host/gpu_loss.rs
+index 459e7cde0..ed8074525 100644
+--- a/crates/rune/src/window/host/gpu_loss.rs
++++ b/crates/rune/src/window/host/gpu_loss.rs
+@@ -494,6 +494,7 @@ pub(in crate::window) fn classify_latched_wake_event(event: &crate::window::Wake
+ 
+ /// Pure policy decision for a Windows/Linux CPU-first background GPU handover failure.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[cfg_attr(target_os = "macos", allow(dead_code))] // macOS has no CPU-first handover
+ pub(in crate::window) enum HandoverFailureAction {
+     /// `GpuLossPolicy::Recover`: retry up to `max_tries` times on CPU, then stay on CPU.
+     RetryOrStayOnCpu { retry: bool },
+@@ -501,6 +502,7 @@ pub(in crate::window) enum HandoverFailureAction {
+     LatchTerminal,
+ }
+ 
++#[cfg_attr(target_os = "macos", allow(dead_code))]
+ pub(in crate::window) const fn decide_handover_failure(
+     policy: GpuLossPolicy,
+     tries: u8,
+diff --git a/crates/rune/src/window/host/lifecycle.rs b/crates/rune/src/window/host/lifecycle.rs
+index 4d5173085..141ac754b 100644
+--- a/crates/rune/src/window/host/lifecycle.rs
++++ b/crates/rune/src/window/host/lifecycle.rs
+@@ -3,6 +3,7 @@
+ 
+ use std::sync::atomic::Ordering;
+ 
++#[cfg(not(target_os = "macos"))]
+ use winit::dpi::PhysicalPosition;
+ use winit::event_loop::ActiveEventLoop;
+ use winit::keyboard::ModifiersState;
+diff --git a/crates/rune/src/window/mod.rs b/crates/rune/src/window/mod.rs
+index 66573599a..6f7547db4 100644
+--- a/crates/rune/src/window/mod.rs
++++ b/crates/rune/src/window/mod.rs
+@@ -138,9 +138,12 @@ pub(crate) use state::{Life, Minimize, MinimizeEvent, Sight};
+ #[cfg(not(target_arch = "wasm32"))]
+ pub(crate) use surface::{
+     Backoff, BackoffEffect, BackoffEvent, ConfigureError, HiddenPace, acquire_checked, blend_target, configure,
+-    frame_latency, is_wide_color_config, pacing_for_present_mode, reblend_core, poll_timer_deadline_core,
++    frame_latency, is_wide_color_config, reblend_core, poll_timer_deadline_core,
+     timer_deadline_core, timer_wants_frame_core,
+ };
++// Overlays pace off the present mode only off macOS (macOS paces on its display link).
++#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
++pub(crate) use surface::pacing_for_present_mode;
+ #[cfg(any(target_vendor = "apple", target_os = "android"))]
+ pub(crate) use surface::surface_config;
+ #[cfg(all(test, target_os = "macos"))]
+@@ -165,6 +168,7 @@ use surface::acquire;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub(crate) use driver_bridge::DriverBridge;
+ #[cfg(not(target_arch = "wasm32"))]
++#[cfg_attr(target_os = "macos", allow(unused_imports))]
+ pub(crate) use surface::poll_pace;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub(crate) use surface::{SurfaceParams, alpha_pass, build_renderer, configure_surface, drawable_size, max_surface_dim};
+diff --git a/vendor/parley_engine/src/shape/shaped_text.rs b/vendor/parley_engine/src/shape/shaped_text.rs
+index 1ec9ddcb1..75cfc5db6 100644
+--- a/vendor/parley_engine/src/shape/shaped_text.rs
++++ b/vendor/parley_engine/src/shape/shaped_text.rs
+@@ -105,6 +105,7 @@ impl FontMetrics {
+             });
+             return metrics;
+         }
++        #[cfg(not(feature = "std"))]
+         Self::compute_from_font_instance(font, font_size, variations)
+     }
+ 
+diff --git a/vendor/tiny-skia-path/src/path.rs b/vendor/tiny-skia-path/src/path.rs
+index 89695d955..52491dfb1 100644
+--- a/vendor/tiny-skia-path/src/path.rs
++++ b/vendor/tiny-skia-path/src/path.rs
+@@ -149,7 +149,7 @@ impl Path {
+     }
+ 
+     /// Returns an iterator over path's segments.
+-    pub fn segments(&self) -> PathSegmentsIter {
++    pub fn segments(&self) -> PathSegmentsIter<'_> {
+         PathSegmentsIter {
+             path: self,
+             verb_index: 0,
+diff --git a/vendor/tiny-skia-path/src/path_builder.rs b/vendor/tiny-skia-path/src/path_builder.rs
+index 619962fbf..0d1c9e011 100644
+--- a/vendor/tiny-skia-path/src/path_builder.rs
++++ b/vendor/tiny-skia-path/src/path_builder.rs
+@@ -203,8 +203,8 @@ impl PathBuilder {
+         self.quad_to(p1.x, p1.y, p.x, p.y);
+     }
+ 
+-    // We do not support conic segments, but Skia still relies on them from time to time.
+-    // This method will simply convert the input data into quad segments.
++    /// Adds a conic curve, approximated with quads (tiny-skia has no conic segments, but Skia
++    /// still relies on them from time to time).
+     pub fn conic_to(&mut self, x1: f32, y1: f32, x: f32, y: f32, weight: f32) {
+         // check for <= 0 or NaN with this test
+         if !(weight > 0.0) {
+diff --git a/vendor/tiny-skia-path/src/path_geometry.rs b/vendor/tiny-skia-path/src/path_geometry.rs
+index 3132f5c02..d0e3f2713 100644
+--- a/vendor/tiny-skia-path/src/path_geometry.rs
++++ b/vendor/tiny-skia-path/src/path_geometry.rs
+@@ -864,6 +864,7 @@ fn between(a: f32, b: f32, c: f32) -> bool {
+     (a - b) * (c - b) <= 0.0
+ }
+ 
++#[derive(Debug)]
+ pub struct AutoConicToQuads {
+     pub points: [Point; 64],
+     pub len: u8, // the number of quads
+diff --git a/vendor/tiny-skia-path/src/stroker.rs b/vendor/tiny-skia-path/src/stroker.rs
+index 9ee46d376..ceccc0514 100644
+--- a/vendor/tiny-skia-path/src/stroker.rs
++++ b/vendor/tiny-skia-path/src/stroker.rs
+@@ -446,7 +446,7 @@ impl PathStroker {
+         self.finish(last_segment_is_line)
+     }
+ 
+-    fn builders(&mut self) -> SwappableBuilders {
++    fn builders(&mut self) -> SwappableBuilders<'_> {
+         SwappableBuilders {
+             inner: &mut self.inner,
+             outer: &mut self.outer,

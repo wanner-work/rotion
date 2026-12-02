@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: dev <dev@local>
 Date: Mon, 30 Nov 2026 12:34:14 +0100
-Subject: [PATCH 2/3] Read a keyed rich text layout and hit-test origin from
- the presented frame
+Subject: [PATCH] Read a keyed rich text layout and hit-test origin from the
+ presented frame
 
 
 diff --git a/crates/rune/src/el.rs b/crates/rune/src/el.rs

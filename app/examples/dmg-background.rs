@@ -9,7 +9,7 @@
 //! ```
 
 use notion_ui::{TextStyles as T, icons};
-use rune::{AppSpec, Color, Cx, El, col, oklch, row, text};
+use rune::{AppSpec, Cx, El, col, oklch, row, text};
 
 fn view(_: &(), _: &mut Cx<()>) -> El {
     let dot = |alpha: f32| row().size(7.0, 7.0).radius(4.0).fill(oklch(0.55, 0.05, 265.0).alpha(alpha));
