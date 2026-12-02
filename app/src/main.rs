@@ -18,6 +18,7 @@ mod quick_find;
 mod scene;
 mod session;
 mod shell;
+mod showcase_scene;
 mod sidebar;
 mod sidebar_tree;
 mod state;

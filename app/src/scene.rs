@@ -30,6 +30,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("cached", cached),
         ("blocks", crate::blocks_scene::install),
         ("move-prompt", move_prompt),
+        ("showcase", crate::showcase_scene::page),
+        ("showcase-db", crate::showcase_scene::database),
         ("move-prompt-dark-error", move_prompt_error),
     ]
 }

@@ -1,0 +1,59 @@
+#!/bin/zsh
+# Measures the official Notion app against Notion (Rune) on this Mac and writes
+# website/src/data/benchmark.json, which the website renders.
+#
+#   scripts/benchmark                 5 runs per app (plus one warm-up)
+#   RUNS=10 scripts/benchmark
+#   NOTION=/Applications/Notion.app RUNE="/Applications/Notion (Rune).app" scripts/benchmark
+#
+# Both apps get launched and quit repeatedly; quit them first and stay off the
+# keyboard while it runs. Both should be signed in, so "ready" means a loaded page.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+RUNS="${RUNS:-5}"
+NOTION="${NOTION:-/Applications/Notion.app}"
+RUNE="${RUNE:-/Applications/Notion (Rune).app}"
+OUT="website/src/data/benchmark.json"
+BIN="target/benchmark/bench"
+
+for app in "$NOTION" "$RUNE"; do
+  [[ -d "$app" ]] || { echo "missing: $app" >&2; exit 1; }
+done
+
+mkdir -p target/benchmark "$(dirname "$OUT")"
+if [[ ! -x "$BIN" || scripts/benchmark.swift -nt "$BIN" ]]; then
+  echo "compiling scripts/benchmark.swift"
+  swiftc -O scripts/benchmark.swift -o "$BIN"
+fi
+
+runtime="target/benchmark/runtime.json"
+"$BIN" "$RUNS" "$runtime" notion="$NOTION" rune="$RUNE"
+
+# Size on disk (bundle) and download size of today's Apple Silicon .dmg of each app.
+# Notion's comes from its own update feed (arm64-mac.yml); notion.com serves a larger
+# universal .dmg, so this is the fair, smaller number.
+disk_mb() { du -sk "$1" | awk '{printf "%.1f", $1/1024}'; }
+head_mb() { curl -sIL "$1" | tr -d '\r' | awk 'tolower($1)=="content-length:" && $2>0 {n=$2} END{if(n) printf "%.2f", n/1048576; else printf "null"}' | awk '{ if ($1=="null") print; else printf "%.1f", $1 }'; }
+
+rune_tag="$(curl -sI https://github.com/wanner-work/notion-rune/releases/latest | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r' | sed 's#.*/tag/##')"
+rune_dmg="https://github.com/wanner-work/notion-rune/releases/download/${rune_tag}/Notion-Rune-${rune_tag#v}-macos-arm64.dmg"
+notion_feed="https://desktop-release.notion-static.com/arm64-mac.yml"
+notion_dmg="https://desktop-release.notion-static.com/$(curl -sL "$notion_feed" | awk '/url: .*arm64\.dmg/{print $3; exit}')"
+
+python3 -I - "$runtime" "$OUT" <<PY
+import json, sys, platform, subprocess, datetime
+rt = json.load(open(sys.argv[1]))
+def sh(*a): return subprocess.run(a, capture_output=True, text=True).stdout.strip()
+rt["notion"].update(diskMB=$(disk_mb "$NOTION"), downloadMB=$(head_mb "$notion_dmg"))
+rt["rune"].update(diskMB=$(disk_mb "$RUNE"), downloadMB=$(head_mb "$rune_dmg"))
+rt["machine"] = {
+    "chip": sh("sysctl", "-n", "machdep.cpu.brand_string"),
+    "memoryGB": round(int(sh("sysctl", "-n", "hw.memsize")) / 2**30),
+    "macos": sh("sw_vers", "-productVersion"),
+}
+rt["measuredAt"] = datetime.date.today().isoformat()
+json.dump(rt, open(sys.argv[2], "w"), indent=2, sort_keys=True)
+print(json.dumps({k: {x: v[x] for x in ("windowMs","readyMs","memoryMB","processes","diskMB","downloadMB")} for k, v in rt.items() if k in ("notion","rune")}, indent=2))
+PY
+echo "wrote $OUT"
