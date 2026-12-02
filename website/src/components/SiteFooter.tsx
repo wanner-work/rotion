@@ -59,9 +59,9 @@ export default function SiteFooter({ version, measuredAt }: Props) {
       </div>
       <div className="flex max-w-[760px] flex-col gap-2 text-caption text-fg-3 md:col-span-12">
         <p>
-          Provided as is, without warranty of any kind. You use Rotion
-          entirely at your own risk; we take no responsibility for lost data,
-          damage or any other consequences of using it.
+          Provided as is, without warranty of any kind. You use Rotion entirely
+          at your own risk; we take no responsibility for lost data, damage or
+          any other consequences of using it.
         </p>
         <p>
           Independent project. Not affiliated with, endorsed by or sponsored by
