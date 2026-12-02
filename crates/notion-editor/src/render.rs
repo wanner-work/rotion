@@ -532,6 +532,7 @@ pub(crate) fn view<S: 'static>(
     cx: &mut rune::Cx<S>,
     lens: fn(&mut S) -> EditorMut<'_>,
     embed: Option<fn(&S, &str) -> Option<El>>,
+    properties: Option<fn(&S, &str) -> Option<El>>,
 ) -> El {
     let mut data = document(editor, records, env.toggles_open);
     let mut painted_selection = editor.selection.clone();
@@ -785,7 +786,7 @@ pub(crate) fn view<S: 'static>(
                             geometry,
                             scale.to_bits(),
                         );
-                        rune::memo(
+                        let rendered = rune::memo(
                             format!("{root_key}:row:{}", build[i].id),
                             row_version,
                             || {
@@ -831,7 +832,13 @@ pub(crate) fn view<S: 'static>(
                                     &block_drag,
                                 )
                             },
-                        )
+                        );
+                        if i == 0 {
+                            if let Some(properties) = properties.and_then(|f| f(state, &build[i].id)) {
+                                return col().w_full().child(rendered).child(properties);
+                            }
+                        }
+                        rendered
                     },
                 )
                 .virtual_rows_version(version),

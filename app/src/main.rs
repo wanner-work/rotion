@@ -138,6 +138,7 @@ fn setup(s: &mut AppState, waker: Waker) {
     s.events = Some(rx);
     s.quick_find.remote.set_waker(waker.clone());
     s.icons.setup(waker.clone());
+    crate::db::properties::init_timezone(waker.clone());
     s.waker = Some(waker);
 }
 

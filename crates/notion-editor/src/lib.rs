@@ -196,7 +196,7 @@ impl Editor {
         cx: &mut rune::Cx<S>,
         lens: fn(&mut S) -> EditorMut<'_>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, None)
+        render::view(self, records, env, pal, cx, lens, None, None)
     }
     /// Like [`Editor::view`], but inline database blocks (`collection_view`) are rendered by the
     /// host through `embed` (called with the app state and the block id while the row is built).
@@ -209,7 +209,21 @@ impl Editor {
         lens: fn(&mut S) -> EditorMut<'_>,
         embed: fn(&S, &str) -> Option<rune::El>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, Some(embed))
+        render::view(self, records, env, pal, cx, lens, Some(embed), None)
+    }
+    /// Host-supplied read-only page properties, mounted directly below the title.
+    /// Used by database entry pages opened in normal page tabs.
+    pub fn view_with_page_properties<S: 'static>(
+        &self,
+        records: &RecordMap,
+        env: &EditorEnv<'_>,
+        pal: &notion_ui::Pal,
+        cx: &mut rune::Cx<S>,
+        lens: fn(&mut S) -> EditorMut<'_>,
+        embed: fn(&S, &str) -> Option<rune::El>,
+        properties: fn(&S, &str) -> Option<rune::El>,
+    ) -> rune::El {
+        render::view(self, records, env, pal, cx, lens, Some(embed), Some(properties))
     }
     pub fn drain_effects(&mut self) -> Vec<EditorEffect> {
         std::mem::take(&mut self.effects)

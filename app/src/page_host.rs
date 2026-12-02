@@ -52,7 +52,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                     read_only: s.read_only(),
                 };
                 INLINE_PAL.with(|cell| cell.set(Some(pal)));
-                tab.editor.view_with_embed(records, &env, pal, cx, AppState::editor_lens, inline_db)
+                tab.editor.view_with_page_properties(records, &env, pal, cx, AppState::editor_lens, inline_db, entry_properties)
             } else {
                 fallback_page(s, page_id, pal)
             }
@@ -69,6 +69,12 @@ thread_local! {
     /// The palette of the frame being built, for the editor's inline-database embed hook
     /// (a plain fn pointer cannot capture it).
     static INLINE_PAL: std::cell::Cell<Option<&'static Pal>> = const { std::cell::Cell::new(None) };
+}
+
+/// Editor header hook for database entry pages opened in normal tabs.
+pub fn entry_properties(s: &AppState, page_id: &str) -> Option<El> {
+    let pal = INLINE_PAL.with(|cell| cell.get())?;
+    crate::db::properties::page_properties(s, page_id, pal)
 }
 
 /// Database title like Notion: the collection's name (database blocks carry no title of their own).

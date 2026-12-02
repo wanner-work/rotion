@@ -364,12 +364,16 @@ impl AppState {
             }
             crate::sync::JobKind::SidebarSections | crate::sync::JobKind::SidebarRecords(_) => {
                 let merged = self.merge_records(&value);
+                if let Some(page_id) = self.current_page().map(str::to_owned) {
+                    self.ensure_page_property_records(&page_id);
+                }
                 self.fetch_missing_sidebar_records();
                 merged > 0
             }
             crate::sync::JobKind::LoadPage(page_id) => {
                 self.page_errors.remove(&page_id);
                 let merged = self.merge_records(&value);
+                self.ensure_page_property_records(&page_id);
                 if self.records.get("block", &page_id).is_none() {
                     self.page_errors
                         .insert(page_id.clone(), "Page not found or unavailable".into());
@@ -650,6 +654,7 @@ impl AppState {
                     self.sync.submit_load_page(page_id);
                 }
                 let page_id = page_id.clone();
+                self.ensure_page_property_records(&page_id);
                 self.ensure_inline_dbs(&page_id);
             }
             Location::Db(block_id) => {

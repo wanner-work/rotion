@@ -73,3 +73,13 @@ editor agent creates the stub signatures FIRST (within its first steps) so the a
 
 - `App::on_ime(|s, ev, tx| AppState::editor_lens(s).on_ime(ev, tx))` — IME goes to the active editor.
 - In `AppSpec::poll`: `tab.editor.poll(tx, AppState::editor_lens)` — drives drag-selection autoscroll.
+
+## Database page property hook
+
+`Editor::view_with_page_properties` keeps `view` and `view_with_embed` compatible,
+adding a host callback `fn(&S, page_id: &str) -> Option<El>`. Its element is mounted
+immediately after the title, within the editor scroll/content column. The callback
+is outside the title's memo so local visibility expansion and collection/user
+record updates render without changing the editable title. The app uses
+`db::properties::page_properties` (read-only, all schema fields except title) via
+`page_host::entry_properties`; `None` leaves ordinary pages unchanged.

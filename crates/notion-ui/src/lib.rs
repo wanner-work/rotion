@@ -12,3 +12,5 @@ pub mod text_layout {}
 
 #[cfg(test)]
 mod tests;
+
+pub mod property_icons;

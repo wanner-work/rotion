@@ -86,6 +86,8 @@ pub struct AppState {
     pub client_id: Option<ClientId>,
     /// Locally stored open toggles (persisted per user).
     pub toggles_open: FxHashSet<String>,
+    /// Local-only expansion of hidden database page properties.
+    pub expanded_page_properties: FxHashSet<String>,
     pub spaces: Vec<SpaceInfo>,
     pub active_space: Option<String>,
     pub sidebar: Sidebar,

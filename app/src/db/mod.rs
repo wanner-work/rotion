@@ -2,6 +2,8 @@
 //! rows from queryCollection, local sort, colored pills, new entries.
 
 pub mod view;
+pub mod properties;
+pub mod properties_scene;
 
 use notion_model::RecordMap;
 use rustc_hash::FxHashMap;
@@ -255,7 +257,7 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
 
 fn option_label(raw: &str, column: &Column) -> (String, String) {
     for (id, color, value) in &column.options {
-        if id == raw {
+        if id == raw || value == raw {
             return (value.clone(), color.clone());
         }
     }

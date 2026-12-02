@@ -1,0 +1,227 @@
+use super::*;
+use serde_json::json;
+
+fn fixture() -> Value {
+    super::super::properties_scene::fixture()
+}
+fn properties(value: Value) -> Vec<PageProperty> {
+    page_property_values(&RecordMap::from_response(value), "property-page").unwrap()
+}
+
+#[test]
+fn all_eleven_non_title_fields_are_returned_in_page_order() {
+    let properties = properties(fixture());
+    assert_eq!(properties.len(), 11);
+    assert_eq!(
+        properties
+            .iter()
+            .map(|p| p.column.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Amount", "Assignee", "Choice", "Computed", "Created", "Done", "Notes", "Progress",
+            "Tags", "Website", "When"
+        ]
+    );
+    assert_eq!(properties.iter().filter(|p| p.hidden).count(), 2);
+}
+
+#[test]
+fn no_visibility_configuration_shows_every_field_alphabetically() {
+    let mut value = fixture();
+    value["recordMap"]["collection"]["property-lab"]["value"]["format"] = json!({});
+    let properties = properties(value);
+    assert_eq!(properties.len(), 11);
+    assert!(properties.iter().all(|p| !p.hidden));
+    assert_eq!(properties.first().unwrap().column.name, "Amount");
+    assert_eq!(properties.last().unwrap().column.name, "When");
+}
+
+#[test]
+fn explicit_order_precedes_unlisted_alphabetical_properties_not_table_columns() {
+    let mut value = fixture();
+    value["recordMap"]["collection"]["property-lab"]["value"]["format"] = json!({
+        "property_visibility":[{"property":"when","visibility":"show"},{"property":"notes","visibility":"hide"}],
+        "table_properties":[{"property":"website","visible":true}]
+    });
+    let properties = properties(value);
+    assert_eq!(
+        &properties
+            .iter()
+            .take(4)
+            .map(|p| p.column.name.as_str())
+            .collect::<Vec<_>>(),
+        &["When", "Notes", "Amount", "Assignee"]
+    );
+    assert!(properties[1].hidden);
+    assert_eq!(properties.len(), 11);
+}
+
+#[test]
+fn empty_hidden_properties_are_counted_and_filled_hide_if_empty_stays_visible() {
+    let mut value = fixture();
+    let filled = properties(value.clone());
+    assert!(
+        !filled
+            .iter()
+            .find(|p| p.column.id == "notes")
+            .unwrap()
+            .hidden
+    );
+    value["recordMap"]["block"]["property-page"]["value"]["properties"]["notes"] = json!([]);
+    let properties = properties(value);
+    assert_eq!(properties.iter().filter(|p| p.hidden).count(), 3);
+}
+
+#[test]
+fn schema_default_status_and_unchecked_checkbox_are_real_values() {
+    let properties = properties(fixture());
+    assert_eq!(
+        properties
+            .iter()
+            .find(|p| p.column.id == "progress")
+            .unwrap()
+            .value,
+        Cell::Pills(vec![("Not started".into(), "default".into())])
+    );
+    assert_eq!(
+        properties
+            .iter()
+            .find(|p| p.column.id == "done")
+            .unwrap()
+            .value,
+        Cell::Checkbox(false)
+    );
+    assert!(empty(&Cell::Checkbox(false)));
+}
+
+#[test]
+fn date_annotations_have_notion_month_names_and_optional_time_ranges() {
+    assert_eq!(
+        format_date(&json!({"start_date":"2026-11-26"})),
+        "November 26, 2026"
+    );
+    assert_eq!(
+        format_date(
+            &json!({"start_date":"2026-11-26", "start_time":"09:30", "end_date":"2026-11-27", "end_time":"14:00"})
+        ),
+        "November 26, 2026 9:30 AM → November 27, 2026 2:00 PM"
+    );
+    let properties = properties(fixture());
+    assert_eq!(
+        properties
+            .iter()
+            .find(|p| p.column.id == "when")
+            .unwrap()
+            .value,
+        Cell::Date("November 26, 2026".into())
+    );
+}
+
+#[test]
+fn system_dates_use_local_zone_and_historical_daylight_saving() {
+    assert_eq!(
+        timestamp_in(&json!(1796194620000i64), chrono_tz::Europe::Zurich),
+        "December 2, 2026 7:57 AM"
+    );
+    let summer = DateTime::parse_from_rfc3339("2026-07-02T06:57:00Z")
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(
+        timestamp_in(&json!(summer), chrono_tz::Europe::Zurich),
+        "July 2, 2026 8:57 AM"
+    );
+}
+
+#[test]
+fn users_relations_multiselect_and_system_authors_resolve_without_invented_names() {
+    let mut value = fixture();
+    let schema = &mut value["recordMap"]["collection"]["property-lab"]["value"]["schema"];
+    schema["author"] = json!({"name":"Author","type":"created_by"});
+    schema["related"] = json!({"name":"Related","type":"relation"});
+    let raw = &mut value["recordMap"]["block"]["property-page"]["value"]["properties"];
+    raw["assignee"] = json!([
+        ["‣", [["u", "property-user"]]],
+        ["‣", [["u", "missing-user"]]]
+    ]);
+    raw["related"] = json!([
+        ["‣", [["p", "property-page"]]],
+        ["‣", [["p", "missing-page"]]]
+    ]);
+    raw["tags"] = json!([["Work,Home"]]);
+    let properties = properties(value);
+    let get = |id: &str| &properties.iter().find(|p| p.column.id == id).unwrap().value;
+    assert_eq!(get("assignee"), &Cell::Text("Alex Example".into()));
+    assert_eq!(get("author"), &Cell::Text("Alex Example".into()));
+    assert_eq!(get("related"), &Cell::Text("L6 All Properties".into()));
+    assert_eq!(
+        get("tags"),
+        &Cell::Pills(vec![
+            ("Work".into(), "blue".into()),
+            ("Home".into(), "purple".into())
+        ])
+    );
+}
+
+#[test]
+fn ordinary_pages_do_not_get_properties() {
+    assert!(page_property_values(&RecordMap::from_response(fixture()), "property-body").is_none());
+}
+
+#[test]
+fn expansion_is_local_and_restores_hidden_fields_in_place() {
+    let mut state = AppState::new();
+    super::super::properties_scene::install(&mut state);
+    let page = state
+        .records
+        .get("block", "property-page")
+        .unwrap()
+        .value
+        .clone();
+    let collection = state
+        .records
+        .get("collection", "property-lab")
+        .unwrap()
+        .value
+        .clone();
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::shell::root_view,
+        (1280.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("page-property-amount").is_none());
+    let (x, y) = rt
+        .find("page-properties-toggle-property-page")
+        .expect("more properties toggle");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert!(rt.state.expanded_page_properties.contains("property-page"));
+    assert!(rt.find("page-property-amount").is_some());
+    assert!(rt.find("page-property-website").is_some());
+    let (x, y) = rt
+        .find("page-properties-toggle-property-page")
+        .expect("hide properties toggle");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert!(!rt.state.expanded_page_properties.contains("property-page"));
+    assert!(rt.find("page-property-amount").is_none());
+    assert_eq!(
+        rt.state
+            .records
+            .get("block", "property-page")
+            .unwrap()
+            .value,
+        page
+    );
+    assert_eq!(
+        rt.state
+            .records
+            .get("collection", "property-lab")
+            .unwrap()
+            .value,
+        collection
+    );
+}

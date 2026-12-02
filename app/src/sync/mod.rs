@@ -142,6 +142,24 @@ impl SyncEngine {
         self.submit(JobKind::SidebarRecords(ids), Box::new(move |c| c.sync_record_values_for_space(&space_id, &requests)))
     }
 
+    /// Property dependencies share the record-result path; user records use Main,
+    /// collection/schema records use the space endpoint, all on a worker.
+    pub fn submit_property_records(&mut self, space_id: String, requests: Vec<SyncRecordRequest>) -> Option<u64> {
+        let ids = requests.iter().map(|r| (r.table.clone(), r.id.clone())).collect();
+        self.submit(JobKind::SidebarRecords(ids), Box::new(move |c| {
+            let (users, space): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| r.table == "notion_user");
+            let mut map = notion_model::RecordMap::new();
+            if !space.is_empty() { map.merge_response(c.sync_record_values_for_space(&space_id, &space)?); }
+            if !users.is_empty() { map.merge_response(c.sync_record_values_main(&users)?); }
+            let mut records = serde_json::Map::new();
+            for (table, id, record) in map.iter() {
+                records.entry(table.to_owned()).or_insert_with(|| serde_json::json!({}))
+                    [id] = serde_json::json!({"value": record.value, "role": record.role});
+            }
+            Ok(serde_json::json!({"recordMap": records}))
+        }))
+    }
+
     pub fn submit_sidebar_sections(&mut self, space_id: &str) -> Option<u64> {
         self.client.as_ref()?;
         let space_id = space_id.to_owned();

@@ -22,6 +22,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("quick-find", quick_find),
         ("searching", searching),
         ("db", db),
+        ("db-props", crate::db::properties_scene::install),
+        ("db-props-expanded", crate::db::properties_scene::expanded),
         ("cached", cached),
     ]
 }
