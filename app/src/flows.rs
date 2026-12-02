@@ -374,6 +374,11 @@ impl AppState {
                 let merged = self.merge_records(&value);
                 if let Some(page_id) = self.current_page().map(str::to_owned) {
                     self.ensure_page_property_records(&page_id);
+                    if merged > 0 {
+                        // Synced originals arrive here level by level; show them and fetch the next.
+                        self.ensure_inline_dbs(&page_id);
+                        self.notify_editor_records_changed();
+                    }
                 }
                 self.fetch_missing_sidebar_records();
                 merged > 0
@@ -633,6 +638,18 @@ impl AppState {
                 .collect();
             if !requests.is_empty() {
                 missing.push((space_id, requests));
+            }
+        }
+        // Synced block references render their original's content: fetch what's missing.
+        for (id, space) in crate::sidebar_tree::missing_synced_records(&self.records, page_id) {
+            let Some(space_id) = space.or_else(|| self.active_space.clone()) else { continue };
+            if !self.sidebar_requested.insert(format!("{space_id}:block:{id}")) {
+                continue;
+            }
+            let request = SyncRecordRequest::new("block", id, Some(space_id.clone()), -1);
+            match missing.iter_mut().find(|(space, _)| space == &space_id) {
+                Some((_, requests)) => requests.push(request),
+                None => missing.push((space_id, vec![request])),
             }
         }
         for (space_id, requests) in missing {

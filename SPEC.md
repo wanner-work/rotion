@@ -203,17 +203,17 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
   - `-`, `*`, `+` + Leerzeichen → Bullet
   - `1.`, `a.`, `i.` + Leerzeichen → Numbered (`format.list_start_index:null`)
   - `[]` → To-do
-  - `>` + Leerzeichen → **Toggle**
+  - `>` + Leerzeichen → **Toggle**; in einer Überschrift H1–H4 macht `>` + Leerzeichen daraus eine **Toggle-Überschrift** (`format.toggleable`)
   - `"` + Leerzeichen → Quote (der Smart Quote kommt zuerst)
   - `---` → Divider (`--` wird zuvor zu `—`). Danach wird automatisch ein leerer Textblock angelegt.
   - `\`\`\`` → Code (Sprachwahl)
 - **Inline:** `**x**` fett, `*x*` bzw. `_x_` kursiv, `\`x\`` Code, `~x~` durchgestrichen. Ein ⌘Z direkt danach macht nur die Umwandlung rückgängig.
-- **Typografie:** `--` → `—`, gerade → typografische Anführungszeichen (wie beobachtet).
+- **Typografie:** `<-` → `←`, `->` → `→`, `<-` + `>` → `↔`, `=>` → `⇒`, `<=` → `≤`, `>=` → `≥`, `!=` → `≠`, `--` → `—`, `...` → `…`, gerade → typografische Anführungszeichen (wie beobachtet, N4). `(c)`, `(r)`, `(tm)` und `~=` bleiben stehen. Nicht in Code-Blöcken und Inline-Code. ⌘Z direkt danach stellt die getippten Zeichen wieder her.
 
 ### 7.7 Slash-Menü
 - `/` öffnet das Menü am Caret, es filtert fuzzy (inkl. Aliasse wie `/h2`, `/todo`, `/bullet` …). Navigation mit ↑/↓, Enter oder Tab übernimmt, Esc lässt `/` stehen. Ohne Treffer nach einigen Zeichen schliesst es sich.
 - **Auf einem leeren Block:** `deleteText`, dann ein **neuer Block mit neuer ID**; der alte bekommt `alive:false` (wie beobachtet).
-- **Einträge:** Text, H1–H3, Bullet, Numbered, To-do, Toggle, Quote, Code, Callout, Divider, **Page**. Nach `/page` navigiert die App in die neue Unterseite.
+- **Einträge:** Text, H1–H4, Bullet, Numbered, To-do, Toggle, Toggle heading 1–4, Synced block, Quote, Code, Callout, Divider, **Page**. Nach `/page` navigiert die App in die neue Unterseite.
 - **⌘⌥0–9** wandelt den Typ um: 0 Text, 1–3 H1–H3, 4 To-do, 5 Bullet, 6 Numbered, 7 Toggle, 8 Code, 9 Page.
 
 ### 7.8 Inline-Formatierung
@@ -264,7 +264,9 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
 - **Einfache Tabellen** (`table`): read-only.
 - **Bookmarks und Embeds:** als Karte (Titel, URL, Favicon). Ein Klick öffnet sie im Browser.
 - **Dateien, PDF, Video:** als Karte. Ein Klick öffnet sie im Browser bzw. mit dem System.
-- **Spalten** (`column_list`), **Synced Blocks** und **Equations** (Block und inline): Platzhalter „Open in Notion“.
+- **Spalten** (`column_list`) und **Equations** (Block und inline): Platzhalter „Open in Notion“.
+- **Callout** (N1): Radius 10 px, Padding 12 px, Icon-Box 24 px (Emoji 21.6 px, 7.5 px nach unten versetzt), 8 px bis zum Text. Standard-Callout (grau) im helleren Notion-Grau, farbige mit der Hintergrundfarbe, textfarbige transparent mit 1-px-Rahmen. `/callout` legt wie Notion `callout_version: 2` mit leerem Kind-Textblock, `💡` und `gray_background` an.
+- **Synced Blocks** (N2): Original = `transclusion_container` (Kinder im `content`), Kopie = `transclusion_reference` mit `format.transclusion_reference_pointer`. Die App lädt das Original und seine Kinder per `syncRecordValues` nach und zeigt sie in der Kopie an. Bearbeiten wirkt immer auf die Blöcke des Originals. Beim Hovern oder Bearbeiten: orangefarbener 2-px-Rahmen mit Label „Original“ bzw. „Synced“. `/synced` legt ein Original mit leerem Textblock an. „Copy and sync“ und „Unsync“ fehlen noch.
 
 ### 7.16 Nicht unterstützte Inhalte
 - Unbekannte Blocktypen erscheinen als Platzhalter mit „Open in Notion“ (Link auf `app.notion.com`).
@@ -291,4 +293,4 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
   - `<R>` steht für die User-ID **oder** einen kurzen Literalwert, den browse redigiert hat.
 
 ## 11. Nicht in V1
-Board-, Kalender- und Gallery-Ansichten · Bearbeiten von DB-Properties · Bearbeiten von Icon und Cover · Kommentare · Spalten-Layout · Synced Blocks · Equations · Seitenformat (Font, Small text, Full width) · Spalten per Drag · ⌥-Drag zum Duplizieren · ⌘/-Aktionsmenü · Marquee-Select vom Rand · ⌘⌥T · Reminder-Mentions · WebSocket-Echtzeit (P3) · Sidebar-Bereich „Shared“ · Rechtschreibprüfung · Text-Kontextmenü · VoiceOver · RTL · Signierung, Notarisierung, Auto-Update · AI-Funktionen.
+Board-, Kalender- und Gallery-Ansichten · Bearbeiten von DB-Properties · Bearbeiten von Icon und Cover · Kommentare · Spalten-Layout · Equations · Seitenformat (Font, Small text, Full width) · Spalten per Drag · ⌥-Drag zum Duplizieren · ⌘/-Aktionsmenü · Marquee-Select vom Rand · ⌘⌥T · Reminder-Mentions · WebSocket-Echtzeit (P3) · Sidebar-Bereich „Shared“ · Rechtschreibprüfung · Text-Kontextmenü · VoiceOver · RTL · Signierung, Notarisierung, Auto-Update · AI-Funktionen.

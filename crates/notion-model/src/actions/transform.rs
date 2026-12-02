@@ -6,12 +6,18 @@ use crate::Mark;
 const FILTER: &str = "textFilterActions.runAllFiltersAfterTransaction";
 
 pub fn turn_into(map: &RecordMap, context: &EditContext, id: &str, kind: &str) -> Result<Action> {
+    let (kind, toggleable) = command_kind(kind);
     let current = block(map, context, id)?;
     if !supported_kind(kind) || !current.alive() {
         return Err(ModelError::Unavailable("unsupported conversion"));
     }
     let pointer = context.block(id);
     let mut ops = vec![Operation::update(pointer.clone(), json!({ "type": kind }))];
+    if toggleable {
+        ops.push(Operation::new(pointer.clone(), &["format"], "update", json!({"toggleable": true})));
+    } else if is_heading(current.block_type()) {
+        ops.push(Operation::new(pointer.clone(), &["format"], "update", json!({"toggleable": null})));
+    }
     if kind == "numbered_list" {
         ops.push(clear_list_start(pointer));
     }
@@ -25,8 +31,19 @@ pub fn turn_into(map: &RecordMap, context: &EditContext, id: &str, kind: &str) -
     )
 }
 
+/// Menu identifiers are local; Notion stores the normal heading type plus format.toggleable.
+fn command_kind(kind: &str) -> (&str, bool) {
+    match kind {
+        "toggle_header" => ("header", true),
+        "toggle_sub_header" => ("sub_header", true),
+        "toggle_sub_sub_header" => ("sub_sub_header", true),
+        "toggle_header_4" => ("header_4", true),
+        _ => (kind, false),
+    }
+}
+
 fn supported_kind(kind: &str) -> bool {
-    is_text(kind) || kind == "divider"
+    is_text(kind) || matches!(kind, "divider" | "transclusion_container")
 }
 
 fn clear_list_start(pointer: Pointer) -> Operation {
@@ -70,12 +87,21 @@ pub fn markdown_shortcut(
     id: &str,
 ) -> Result<Option<Action>> {
     let current = block(map, context, id)?;
-    if current.block_type() != "text" {
+    if current.block_type() == "code" || !is_text(current.block_type()) {
         return Ok(None);
     }
     let mut text = editable_text(map, current)?;
     let visible = text.visible_text();
     let pointer = context.block(id);
+    if is_heading(current.block_type()) && visible == "> " {
+        let mut edits = vec![Operation::update(pointer.clone(), json!({"type": current.block_type()})),
+            Operation::new(pointer.clone(), &["format"], "update", json!({"toggleable": true}))];
+        edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..visible.len())?));
+        return build(map, context, FILTER, edits, &[id], CaretHint::text(id, 0)).map(Some);
+    }
+    if current.block_type() != "text" {
+        return typography_or_inline(map, context, id, &mut text, &visible);
+    }
     let kind = match visible.as_str() {
         "# " => "header",
         "## " => "sub_header",
@@ -151,7 +177,9 @@ fn typography_or_inline(
     text: &mut CrdtText,
     visible: &str,
 ) -> Result<Option<Action>> {
-    if let Some((range, content)) = typography(visible) {
+    if let Some((range, content)) = typography(visible)
+        .filter(|(range, _)| !text.spans().iter().any(|span| span.mark == Mark::Code && span.range.start < range.end && range.start < span.range.end))
+    {
         let caret = CaretHint::text(id, range.start + content.len());
         let start = range.start;
         let pointer = context.block(id);
@@ -208,8 +236,10 @@ fn typography_or_inline(
 
 fn typography(visible: &str) -> Option<(Range<usize>, &'static str)> {
     let last = visible.len();
-    if visible.ends_with("--") {
-        return Some((last - 2..last, "—"));
+    // As observed in Notion (N4): "<-" then ">" becomes "↔"; (c), (r), (tm), ~= stay as typed.
+    for (raw, replacement) in [("←>", "↔"), ("<->", "↔"), ("<-", "←"), ("->", "→"),
+        ("=>", "⇒"), ("<=", "≤"), (">=", "≥"), ("!=", "≠"), ("--", "—"), ("...", "…")] {
+        if visible.ends_with(raw) { return Some((last - raw.len()..last, replacement)); }
     }
     let (start, last_char) = visible.char_indices().next_back()?;
     let prior = &visible[..start];
@@ -235,6 +265,7 @@ pub fn slash_replace(
     range: Range<usize>,
     kind: &str,
 ) -> Result<Action> {
+    let (kind, toggleable) = command_kind(kind);
     if !supported_kind(kind) {
         return Err(ModelError::Unavailable("unsupported slash action"));
     }
@@ -267,6 +298,23 @@ pub fn slash_replace(
         set_parent(context, &new_id, parent.id),
         position,
     ];
+    if toggleable {
+        ops.push(Operation::new(context.block(&new_id), &["format"], "update", json!({"toggleable": true})));
+    }
+    let mut child = None;
+    if matches!(kind, "callout" | "transclusion_container") {
+        let child_id = context.new_block_id()?;
+        ops.extend([
+            create_block(context, &child_id, "text", &CrdtText::for_block_property(&child_id, "title"), Some(json!({})), true),
+            set_parent(context, &child_id, &new_id),
+            list(context, &new_id, "listBefore", &child_id, None),
+        ]);
+        if kind == "callout" {
+            ops.push(Operation::new(context.block(&new_id), &["format"], "update",
+                json!({"callout_version":2,"page_icon":"💡","block_color":"gray_background"})));
+        }
+        child = Some(child_id);
+    }
     ops.extend(remove(context, id, parent.id));
     let mut edited = vec![new_id.clone()];
     if kind == "divider" {
@@ -285,6 +333,7 @@ pub fn slash_replace(
         ]);
         edited.push(empty);
     }
+    edited.extend(child);
     let mut touched: Vec<_> = edited.iter().map(String::as_str).collect();
     if kind == "page" {
         touched.push(parent.id);

@@ -89,7 +89,10 @@ fn insert(state: &mut EditorMut<'_>, id: &str, a: usize, b: usize, value: &str, 
                 let prior = is_inline
                     .then(|| state.records.block(id).and_then(|block| block.crdt().ok()))
                     .flatten();
+                let opens_toggle = filter.transactions().flat_map(|tx| &tx.operations)
+                    .any(|op| op.args["toggleable"].as_bool() == Some(true));
                 if apply(state, filter, true, now) {
+                    if opens_toggle { state.editor.effects.push(EditorEffect::SetToggle { block_id: id.to_owned(), open: true }); }
                     if let Some(prior) = prior {
                         match self::filter::inline_inverse(
                             state.records,
@@ -146,7 +149,7 @@ fn update_slash(state: &mut EditorMut<'_>) {
         return;
     };
     let query = &prefix[start + 1..];
-    if query.chars().any(char::is_whitespace)
+    if query.contains('\n')
         || (start > 0
             && !prefix[..start]
                 .chars()
@@ -589,7 +592,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                         let action = actions::toggle_todo(state.records, &state.env.ctx, &id);
                         run(&mut state, action, true, now);
                     }
-                    "toggle" => {
+                    _ if block.block_type() == "toggle" || block.format()["toggleable"].as_bool() == Some(true) => {
                         let open = !state.env.toggles_open.contains(&id);
                         state
                             .editor

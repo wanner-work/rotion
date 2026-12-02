@@ -1,5 +1,6 @@
 //! Flatten the visible document and render its mounted rows.
 mod blocks;
+mod containers;
 mod gutter_view;
 mod mention_view;
 mod table_view;
@@ -69,6 +70,8 @@ struct Row {
     block_color: String,
     language: String,
     page_target: Option<String>,
+    /// Exclusive flattened end for callout-v2 and synced container occurrences.
+    container_end: Option<usize>,
 }
 pub(crate) struct DocumentCache {
     rows: Rc<Vec<Rc<Row>>>,
@@ -77,7 +80,8 @@ pub(crate) struct DocumentCache {
 }
 fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -> Rc<Vec<Rc<Row>>> {
     let mut cache = editor.document.borrow_mut();
-    let rebuild = editor.dirty_structure.replace(false)
+    let rebuild = (!editor.dirty_rows.borrow().is_empty() && cache.as_ref().is_some_and(|c| c.rows.iter().any(|r| r.container_end.is_some())))
+        || editor.dirty_structure.replace(false)
         || cache.as_ref().is_none_or(|c| &c.toggles != toggles);
     if rebuild {
         let mut rows = flatten(records, &editor.page_id, toggles);
@@ -217,6 +221,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .unwrap_or("Plain text")
             .to_owned(),
         page_target: target,
+        container_end: None,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -252,12 +257,27 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 0
             };
             let open = toggles.contains(id);
+            let start = out.len();
             out.push(row_data(block, records, depth, number, open));
+            let container = matches!(kind, "transclusion_container" | "transclusion_reference")
+                || (kind == "callout" && block.format()["callout_version"].as_u64() == Some(2));
+            if container {
+                let source = if kind == "transclusion_reference" {
+                    block.format()["transclusion_reference_pointer"]["id"].as_str().and_then(|id| records.block(id))
+                } else { Some(block) };
+                if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
+                    let added = visited.insert(source.id.to_owned());
+                    children(records, source, depth, toggles, visited, out);
+                    if added { visited.remove(source.id); }
+                }
+                out[start].container_end = Some(out.len());
+                visited.remove(id);
+                continue;
+            }
             // Nested pages and special container blocks are not part of this page's visible text.
             if kind != "page" && kind != "link_to_page"
                 && kind != "table"
                 && kind != "column_list"
-                && kind != "transclusion_container"
                 && ((kind != "toggle" && block.format()["toggleable"].as_bool() != Some(true)) || open)
             {
                 children(
@@ -269,6 +289,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     out,
                 );
             }
+            visited.remove(id);
         }
     }
     children(records, page, 0, toggles, &mut visited, &mut rows);
@@ -281,6 +302,7 @@ pub(crate) fn visible_ids(
 ) -> Vec<String> {
     flatten(records, page_id, toggles)
         .into_iter()
+        .filter(|r| r.container_end.is_none())
         .map(|r| r.id)
         .collect()
 }
@@ -651,6 +673,8 @@ pub(crate) fn view<S: 'static>(
     let pending_for_watch = pending_scroll.clone();
     let pending_focus = editor.pending_focus.clone();
     let rows = data;
+    let groups = containers::groups(&rows);
+    let key_groups = groups.clone();
     let keys = rows.clone();
     let build = rows.clone();
     let p = Pal::new(pal.dark);
@@ -728,10 +752,12 @@ pub(crate) fn view<S: 'static>(
                 .px(M::SIDE_PADDING)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
-                    rows.len() + 1,
+                    groups.len() + 1,
                     30.0,
-                    move |_: &S, i| keys.get(i).map(|r| r.id.clone()).unwrap_or_else(|| "editor-bottom-space".into()).into(),
-                    move |state: &S, i| {
+                    move |_: &S, i| key_groups.get(i).and_then(|&j| keys.get(j)).map(|r| r.id.clone()).unwrap_or_else(|| "editor-bottom-space".into()).into(),
+                    move |state: &S, group| {
+                        let i = groups.get(group).copied().unwrap_or(build.len());
+                        let render_one = |i: usize| {
                         if i < build.len() && build[i].kind == "collection_view" {
                             if let Some(embedded) = embed.and_then(|f| f(state, &build[i].id)) {
                                 return rune::el()
@@ -787,7 +813,7 @@ pub(crate) fn view<S: 'static>(
                             scale.to_bits(),
                         );
                         let rendered = rune::memo(
-                            format!("{root_key}:row:{}", build[i].id),
+                            format!("{root_key}:row:{i}:{}", build[i].id),
                             row_version,
                             || {
                                 let content = block_view(
@@ -839,6 +865,10 @@ pub(crate) fn view<S: 'static>(
                             }
                         }
                         rendered
+                        };
+                        if i < build.len() && build[i].container_end.is_some() {
+                            containers::render(&build, i, &render_one, p, &selection)
+                        } else { render_one(i) }
                     },
                 )
                 .virtual_rows_version(version),

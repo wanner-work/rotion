@@ -743,3 +743,78 @@ fn typing_restarts_the_blink_cooldown() {
     assert!(after.is_some());
     assert_ne!(before, after);
 }
+
+#[test]
+fn arrow_autoreplace_like_notion_and_undo_restores_raw() {
+    let mut rt = setup();
+    rt.update(|s, _| {
+        s.records.insert(
+            Pointer::block("block", "space"),
+            editable("block", "text", "", &[]),
+        );
+        s.editor.selection = Some(input::Selection::caret("block".into(), 0));
+    });
+    rt.frame(0.0);
+    for c in "a <- b -> c => d <= e >= f != g <-> h... (c)".chars() {
+        send(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    assert_eq!(value(&rt.state, "block"), "a ← b → c ⇒ d ≤ e ≥ f ≠ g ↔ h… (c)");
+    send(&mut rt, Key::Text(" ".into()), Mods::default());
+    for c in "<-".chars() {
+        send(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    assert!(value(&rt.state, "block").ends_with(" ←"));
+    send(&mut rt, Key::Command('z'), Mods { cmd: true, ..Mods::default() });
+    assert!(value(&rt.state, "block").ends_with(" <-"), "{}", value(&rt.state, "block"));
+}
+#[test]
+fn arrow_autoreplace_skips_code_blocks() {
+    let mut rt = setup();
+    rt.update(|s, _| {
+        s.records.insert(
+            Pointer::block("block", "space"),
+            editable("block", "code", "", &[]),
+        );
+        s.editor.selection = Some(input::Selection::caret("block".into(), 0));
+    });
+    rt.frame(0.0);
+    for c in "a <- b -> c".chars() {
+        send(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    assert_eq!(value(&rt.state, "block"), "a <- b -> c");
+}
+
+#[test]
+fn toggle_headings_from_markdown_and_slash_for_all_levels() {
+    for (prefix, kind) in [("# ", "header"), ("## ", "sub_header"), ("### ", "sub_sub_header"), ("#### ", "header_4")] {
+        let mut rt = setup();
+        rt.update(|s, _| {
+            s.records.insert(Pointer::block("block", "space"), editable("block", "text", "", &[]));
+            s.editor.selection = Some(input::Selection::caret("block".into(), 0));
+        });
+        rt.frame(0.0);
+        for c in format!("{prefix}> Title").chars() {
+            send(&mut rt, Key::Text(c.to_string()), Mods::default());
+        }
+        let block = rt.state.records.block("block").unwrap();
+        assert_eq!(block.block_type(), kind, "{prefix}");
+        assert_eq!(block.format()["toggleable"].as_bool(), Some(true), "{prefix}");
+        assert_eq!(value(&rt.state, "block"), "Title");
+    }
+    for (query, kind) in [("/toggle heading 1", "header"), ("/toggle heading 4", "header_4")] {
+        let mut rt = setup();
+        rt.update(|s, _| {
+            s.records.insert(Pointer::block("block", "space"), editable("block", "text", "", &[]));
+            s.editor.selection = Some(input::Selection::caret("block".into(), 0));
+        });
+        rt.frame(0.0);
+        for c in query.chars() {
+            send(&mut rt, Key::Text(c.to_string()), Mods::default());
+        }
+        send(&mut rt, Key::Enter, Mods::default());
+        let id = rt.state.records.block("page").unwrap().content_ids().next().unwrap().to_owned();
+        let block = rt.state.records.block(&id).unwrap();
+        assert_eq!(block.block_type(), kind, "{query}");
+        assert_eq!(block.format()["toggleable"].as_bool(), Some(true), "{query}");
+    }
+}

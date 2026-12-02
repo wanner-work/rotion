@@ -78,5 +78,10 @@ impl EditorMetrics {
     pub const CODE_PADDING_Y: f32 = 16.0;
     pub const QUOTE_PADDING_LEFT: f32 = 16.0;
     pub const QUOTE_BORDER: f32 = 3.0;
-    pub const CALLOUT_PADDING: f32 = 16.0;
+    pub const CALLOUT_PADDING: f32 = 12.0;
+    pub const CALLOUT_RADIUS: f32 = 10.0;
+    pub const CALLOUT_ICON: f32 = 24.0;
+    pub const CALLOUT_ICON_FONT: f32 = 21.6;
+    pub const CALLOUT_ICON_TOP: f32 = 7.5;
+    pub const CALLOUT_GUTTER: f32 = 8.0;
 }

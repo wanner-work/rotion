@@ -26,6 +26,8 @@ impl Command {
             "bulleted_list" => (&i::LIST, "Create a simple bulleted list."),
             "numbered_list" => (&i::LIST_ORDERED, "Create a numbered list."),
             "to_do" => (&i::SQUARE_CHECK, "Track tasks with a to-do list."),
+            "toggle_header" | "toggle_sub_header" | "toggle_sub_sub_header" | "toggle_header_4" => (&i::CHEVRON_RIGHT, "Hide content inside a heading."),
+            "transclusion_container" => (&i::COPY, "Sync content across pages."),
             "toggle" => (&i::CHEVRON_RIGHT, "Hide content inside a toggle."),
             "quote" => (&i::QUOTE, "Capture a quote."),
             "code" => (&i::CODE, "Capture a code snippet."),
@@ -83,6 +85,11 @@ pub(crate) const COMMANDS: &[Command] = &[
         kind: "toggle",
         aliases: "toggle disclosure",
     },
+    Command { title: "Toggle heading 1", kind: "toggle_header", aliases: "toggle heading 1 toggleh1" },
+    Command { title: "Toggle heading 2", kind: "toggle_sub_header", aliases: "toggle heading 2 toggleh2" },
+    Command { title: "Toggle heading 3", kind: "toggle_sub_sub_header", aliases: "toggle heading 3 toggleh3" },
+    Command { title: "Toggle heading 4", kind: "toggle_header_4", aliases: "toggle heading 4 toggleh4" },
+    Command { title: "Synced block", kind: "transclusion_container", aliases: "synced sync transclusion" },
     Command {
         title: "Quote",
         kind: "quote",
@@ -119,6 +126,7 @@ pub(crate) fn matches(query: &str) -> Vec<Command> {
             if query.is_empty() {
                 return true;
             }
+            if query.contains(' ') { return query.split_whitespace().all(|q| format!("{} {}", command.title.to_lowercase(), command.aliases).contains(q)); }
             command.aliases.split_whitespace().any(|word| {
                 let mut chars = word.chars();
                 query.chars().all(|c| chars.by_ref().any(|w| w == c))

@@ -179,28 +179,8 @@ pub(super) fn block_view<S: 'static>(
                 )
                 .child(content),
         ),
-        "callout" => {
-            let color = if r.block_color == "default" {
-                "gray_background".to_string()
-            } else if r.block_color.ends_with("_background") {
-                r.block_color.clone()
-            } else {
-                format!("{}_background", r.block_color)
-            };
-            line.child(
-                row()
-                    .w_full()
-                    .padding(M::CALLOUT_PADDING)
-                    .radius(4.0)
-                    .fill(p.notion_color(&color))
-                    .child(
-                        text(r.icon.clone().unwrap_or_else(|| "💡".into()))
-                            .font(T::BODY)
-                            .pr(12.0),
-                    )
-                    .child(content),
-            )
-        }
+        // Legacy callouts keep their text on the callout itself; same look as callout v2.
+        "callout" => line.child(super::containers::callout(r, content, p)),
         "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_cell, table_menu, table_range, (content_width - r.depth as f32 * M::LIST_INDENT).max(0.0))),
         "bookmark" | "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };

@@ -28,6 +28,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("db-props", crate::db::properties_scene::install),
         ("db-props-expanded", crate::db::properties_scene::expanded),
         ("cached", cached),
+        ("blocks", crate::blocks_scene::install),
     ]
 }
 

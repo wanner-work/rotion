@@ -282,6 +282,50 @@ pub fn page_tree_incomplete(map: &RecordMap, page_id: &str) -> bool {
     false
 }
 
+/// Records a page's synced block references need but the record map lacks: the
+/// original `transclusion_container` a reference points at and any block of the
+/// original's content tree. Returns (block id, space id). Bounded walk.
+pub fn missing_synced_records(map: &RecordMap, page_id: &str) -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut visited: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    // (block id, space id hint, reached through a synced original)
+    let mut stack: Vec<(String, Option<String>, bool)> = vec![(page_id.to_owned(), None, false)];
+    while let Some((id, space, synced)) = stack.pop() {
+        if visited.len() > 5000 || !visited.insert(id.clone()) {
+            continue;
+        }
+        let Some(record) = map.get("block", &id) else {
+            if synced && !out.iter().any(|(missing, _)| missing == &id) {
+                out.push((id, space));
+            }
+            continue;
+        };
+        let value = &record.value;
+        let kind = value["type"].as_str().unwrap_or_default();
+        if id != page_id && matches!(kind, "page" | "collection_view_page" | "collection_view") {
+            continue;
+        }
+        let space = record.space_id().map(str::to_owned).or(space);
+        if kind == "transclusion_reference" {
+            let pointer = &value["format"]["transclusion_reference_pointer"];
+            if let Some(source) = pointer["id"].as_str() {
+                let source_space = pointer["spaceId"].as_str().map(str::to_owned).or_else(|| space.clone());
+                stack.push((source.to_owned(), source_space, true));
+            }
+            continue;
+        }
+        if let Some(children) = value["content"].as_array() {
+            stack.extend(
+                children
+                    .iter()
+                    .filter_map(|c| c.as_str())
+                    .map(|c| (c.to_owned(), space.clone(), synced)),
+            );
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "sidebar_tree_tests.rs"]
 mod tests;

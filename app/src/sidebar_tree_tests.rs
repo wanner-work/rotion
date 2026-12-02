@@ -179,3 +179,26 @@ fn team_expansion_shows_team_pages() {
     assert_eq!(expanded[1].title, "Journey");
     assert_eq!(expanded[1].depth, 1);
 }
+
+#[test]
+fn synced_references_request_their_original_and_its_missing_children() {
+    let block = |id: &str, kind: &str, content: &[&str], format: serde_json::Value| json!({ "value": { "value": {
+        "id": id, "type": kind, "alive": true, "version": 1, "space_id": "sp",
+        "content": content, "format": format,
+    } } });
+    let mut records = map_json(json!({ "block": {
+        "p": page("p", "Page", &["ref", "local"]),
+        "ref": block("ref", "transclusion_reference", &[], json!({
+            "transclusion_reference_pointer": { "table": "block", "id": "orig", "spaceId": "sp" }
+        })),
+        "local": block("local", "text", &[], json!({})),
+    } }));
+    assert_eq!(missing_synced_records(&records, "p"), vec![("orig".to_owned(), Some("sp".to_owned()))]);
+    records.merge_response(&json!({ "block": { "orig": block("orig", "transclusion_container", &["a", "b"], json!({})) } }));
+    let mut next: Vec<_> = missing_synced_records(&records, "p").into_iter().map(|(id, _)| id).collect();
+    next.sort();
+    assert_eq!(next, vec!["a", "b"]);
+    // Missing blocks of the page's own tree are the page load's job, not this one.
+    records.merge_response(&json!({ "block": { "p": page("p", "Page", &["ref", "gone"]) } }));
+    assert!(!missing_synced_records(&records, "p").iter().any(|(id, _)| id == "gone"));
+}

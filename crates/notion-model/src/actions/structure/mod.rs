@@ -28,7 +28,7 @@ pub fn enter(
         return Err(ModelError::InvalidRange);
     }
 
-    let child = kind == "page" || (kind == "toggle" && toggle_open);
+    let child = kind == "page" || ((kind == "toggle" || current.format()["toggleable"].as_bool() == Some(true)) && toggle_open);
     let parent = if child {
         current
     } else {
