@@ -1,3 +1,4 @@
+import { Analytics } from '@vercel/analytics/react'
 import Closing from '@/components/Closing'
 import Hero from '@/components/Hero'
 import Numbers from '@/components/Numbers'
@@ -31,6 +32,7 @@ export default function Application() {
           measuredAt={benchmark.measuredAt}
         />
       </main>
+      <Analytics />
     </>
   )
 }
