@@ -261,3 +261,133 @@ mod tests {
         );
     }
 }
+
+/// Edit a value of an existing, editable schema field. Option creation is the
+/// only permitted schema mutation (M1/L6); property definitions stay untouched.
+pub fn edit_database_property(
+    map: &RecordMap, ctx: &EditContext, page: &str, property: &str,
+    primitive: &str, args: Value, new_option: Option<Value>,
+) -> Result<Action> {
+    let b = block(map, ctx, page)?;
+    if b.parent_table() != Some("collection") { return Err(ModelError::Unavailable("not a database row")); }
+    let collection = b.parent_id().ok_or(ModelError::Unavailable("missing collection"))?;
+    let record = map.get("collection", collection).ok_or(ModelError::Unavailable("missing schema"))?;
+    let kind = record.value["schema"][property]["type"].as_str().unwrap_or_default();
+    let suffix = match kind {
+        "text" => "Text.handleMutation",
+        "number" => "BlockPropertyValueOverlay.handleNumberValueChange",
+        "url" => "BlockPropertyValueOverlay.handleURLValueChange",
+        "checkbox" => "BlockPropertyValue.handleEditButtonClick",
+        "select" | "multi_select" | "status" => "BlockPropertyValueOverlay.handleSelectPropertyMenuUpdate",
+        "date" => "BlockPropertyValueOverlay.handleDatePropertyValueChange",
+        "person" => "BlockPropertyValueOverlay.handlePersonPropertyMenuUpdate",
+        _ => return Err(ModelError::Unavailable("read-only property")),
+    };
+    let allowed = match kind {
+        "select" | "status" => matches!(primitive, "set" | "removeSelectOption"),
+        "multi_select" => matches!(primitive, "addSelectOptionAfter" | "removeSelectOption"),
+        "person" => matches!(primitive, "addPersonAfter" | "removePerson"),
+        _ => primitive == "set",
+    };
+    if !allowed { return Err(ModelError::Unavailable("invalid value operation")); }
+    let mut ops = Vec::new();
+    if let Some(option) = new_option.as_ref() {
+        if !matches!(kind, "select" | "multi_select") || option["value"].as_str().is_none_or(|s| s.trim().is_empty()) {
+            return Err(ModelError::Unavailable("invalid option"));
+        }
+        let pointer = Pointer::new("collection", collection, Some(ctx.space_id.clone()));
+        let mut op = Operation::new(pointer.clone(), &["schema", property, "options"], "updateCollectionPropertySchema",
+            json!({"primitiveOp":{"command":"keyedObjectListAfter","args":{"value":option}}}));
+        op.additional_updated_pointers.push(pointer);
+        ops.push(op);
+    }
+    let mut op = Operation::new(ctx.block(page), &["properties", property], "updateBlockPropertyValue",
+        json!({"primitiveOp":{"command":primitive,"args":args}}));
+    op.block_property_value_expected_versions = Some(json!({}));
+    op.additional_updated_pointers.push(ctx.block(page));
+    ops.push(op);
+    if new_option.is_some() {
+        ops.push(Operation::touch(Pointer::new("collection", collection, Some(ctx.space_id.clone())), &ctx.user_id, ctx.time_ms));
+        if let Some(db) = record.value["parent_id"].as_str().filter(|id| map.get("block", id).is_some()) {
+            ops.push(Operation::touch(ctx.block(db), &ctx.user_id, ctx.time_ms));
+        }
+    }
+    let mut action = build(map, ctx, suffix, ops, &[page], CaretHint::Keep)?;
+    for op in &mut action.inverse {
+        if op.command == "updateBlockPropertyValue" && op.args["primitiveOp"]["args"].is_null() {
+            op.args["primitiveOp"]["args"] = json!([]);
+        }
+    }
+    Ok(action)
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    const PAGE: &str = "42afd86d-e1ea-802b-8024-f82dd2beea20";
+    const COLLECTION: &str = "42afd86d-e1ea-803b-b973-000b99e359f6";
+    const DB: &str = "42afd86d-e1ea-80ed-80a9-f9f2529355ee";
+    fn fixture() -> RecordMap {
+        let mut map = RecordMap::new();
+        let mut schema = serde_json::Map::new();
+        for (id, kind) in [("<r[j","checkbox"),("?kJ^","number"),("hVNa","url"),("Vdd{","select"),("JvY@","status"),(":[`z","multi_select"),("d~yZ","person"),("Wj>}","date"),("text","text"),("computed","formula")] {
+            schema.insert(id.into(), json!({"name":id,"type":kind,"options":[]}));
+        }
+        map.merge_response(&json!({
+            "collection": {COLLECTION:{"value":{"id":COLLECTION,"space_id":"<SPACE_ID>","parent_id":DB,"schema":schema}}},
+            "block": {
+                PAGE:{"value":{"id":PAGE,"space_id":"<SPACE_ID>","type":"page","alive":true,"parent_id":COLLECTION,"parent_table":"collection","properties":{}}},
+                DB:{"value":{"id":DB,"space_id":"<SPACE_ID>","type":"collection_view","alive":true}}
+            }
+        }));
+        map
+    }
+    #[test]
+    fn builders_match_all_m1_captured_operations_and_apply_undo() {
+        let captures: Value = serde_json::from_str(include_str!("../../../../fixtures/notion-capture/M1-property-values.json")).unwrap();
+        let mut map = fixture();
+        let ctx = EditContext::new("<SPACE_ID>","<R>",ClientId::new(),123);
+        let mut count = 0;
+        for request in captures.as_array().unwrap() {
+            for txn in request["body"]["transactions"].as_array().unwrap() {
+                let ops = txn["operations"].as_array().unwrap();
+                let value = ops.iter().find(|op| op["command"] == "updateBlockPropertyValue").unwrap();
+                let option = ops.iter().find(|op| op["command"] == "updateCollectionPropertySchema")
+                    .map(|op| op["args"]["primitiveOp"]["args"]["value"].clone());
+                let action = edit_database_property(&map, &ctx, PAGE, value["path"][1].as_str().unwrap(),
+                    value["args"]["primitiveOp"]["command"].as_str().unwrap(),value["args"]["primitiveOp"]["args"].clone(),option).unwrap();
+                assert_eq!(action.transaction.debug.user_action, txn["debug"]["userAction"]);
+                let emitted: Vec<_> = action.transaction.operations.iter().filter(|op| !op.path.is_empty()).collect();
+                let captured: Vec<_> = ops.iter().filter(|op| !op["path"].as_array().unwrap().is_empty()).collect();
+                assert_eq!(emitted.len(),captured.len());
+                for (a,b) in emitted.iter().zip(captured) {
+                    assert_eq!(a.command,b["command"]);
+                    assert_eq!(serde_json::to_value(&a.path).unwrap(),b["path"]);
+                    assert_eq!(a.args,b["args"]);
+                    assert_eq!(serde_json::to_value(&a.additional_updated_pointers).unwrap(), b["additionalUpdatedPointers"]);
+                    if a.command == "updateBlockPropertyValue" { assert_eq!(a.block_property_value_expected_versions,Some(json!({}))); }
+                }
+                let before = map.get("block",PAGE).unwrap().value["properties"].clone();
+                let mut undone = map.clone();
+                action.apply(&mut undone).unwrap();
+                undone.apply_operations(&action.inverse).unwrap();
+                let prop = value["path"][1].as_str().unwrap();
+                let restored = &undone.get("block",PAGE).unwrap().value["properties"][prop];
+                assert!(restored == &before[prop] || (before[prop].is_null() && restored == &json!([])));
+                action.apply(&mut map).unwrap();
+                count += 1;
+            }
+        }
+        assert!(count >= 16);
+    }
+    #[test]
+    fn read_only_unknown_and_invalid_primitives_cannot_mutate_schema() {
+        let map = fixture();
+        let ctx = EditContext::new("<SPACE_ID>","<R>",ClientId::new(),123);
+        for prop in ["computed","missing"] {
+            assert!(edit_database_property(&map,&ctx,PAGE,prop,"set",json!([["x"]]),None).is_err());
+        }
+        assert!(edit_database_property(&map,&ctx,PAGE,"JvY@","set",json!([["New"]]),Some(json!({"value":"New"}))).is_err());
+        assert!(edit_database_property(&map,&ctx,PAGE,"d~yZ","set",json!([]),None).is_err());
+    }
+}

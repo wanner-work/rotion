@@ -156,8 +156,49 @@ impl<'a> Staged<'a> {
             return Ok(inverse);
         }
 
+        let option_names: std::collections::HashMap<String, String> = if matches!(command, "addSelectOptionAfter" | "removeSelectOption") {
+            self.base.record(&op.pointer)
+                .and_then(|r| r.value["parent_id"].as_str())
+                .and_then(|id| self.base.get("collection", id))
+                .and_then(|r| r.value["schema"][op.path.last().map(String::as_str).unwrap_or_default()]["options"].as_array())
+                .into_iter().flatten().filter_map(|o| Some((o["id"].as_str()?.to_owned(), o["value"].as_str()?.to_owned()))).collect()
+        } else { std::collections::HashMap::new() };
         let record = self.edit(&op.pointer)?;
         let old = at_path(&record.value, &op.path);
+        // Database value primitives preserve the captured wire operation while
+        // reducing to a whole-value set in the local record map and undo.
+        let reduced = match command {
+            "addSelectOptionAfter" | "removeSelectOption" => {
+                let mut options: Vec<String> = old.as_array().into_iter().flatten()
+                    .filter_map(|s| s[0].as_str()).flat_map(|s| s.split(','))
+                    .map(str::trim).filter(|s| !s.is_empty()).map(|s| option_names.get(s).cloned().unwrap_or_else(|| s.to_owned())).collect();
+                let option = args["option"].as_str().ok_or_else(|| invalid(op))?;
+                options.retain(|s| s != option);
+                if command == "addSelectOptionAfter" {
+                    let index = args["after"].as_str().and_then(|a| options.iter().position(|s| s == a)).map(|i| i+1).unwrap_or(options.len());
+                    options.insert(index, option.into());
+                }
+                Some(if options.is_empty() { json!([]) } else { json!([[options.join(",")]]) })
+            }
+            "addPersonAfter" | "removePerson" => {
+                let id = args["pointer"]["id"].as_str().ok_or_else(|| invalid(op))?;
+                let mut people: Vec<Value> = old.as_array().into_iter().flatten().filter(|s| s[1][0][1] != id).cloned().collect();
+                if command == "addPersonAfter" {
+                    if !people.is_empty() { people.push(json!([","])); }
+                    people.push(json!(["‣", [["u", id]]]));
+                }
+                people.retain(|s| s[0] != ",");
+                Some(Value::Array(people))
+            }
+            "keyedObjectListAfter" if op.command == "updateCollectionPropertySchema" => {
+                let mut list = old.as_array().cloned().unwrap_or_default();
+                list.retain(|v| v["id"] != args["value"]["id"]);
+                list.push(args["value"].clone());
+                Some(Value::Array(list))
+            }
+            _ => None,
+        };
+        let (command, args) = if let Some(value) = &reduced { ("set", value) } else { (command, args) };
         // Touches are inverted too: captured undo transactions first restore
         // the pre-transaction last_edited values, then replay the content inverse.
         let inverse = if track {

@@ -1,6 +1,7 @@
 //! Database tables: saved server views with optimistic row edits.
 
 pub mod view;
+pub mod edit;
 pub mod interactions;
 pub mod menu;
 pub mod properties;

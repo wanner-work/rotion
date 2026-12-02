@@ -60,7 +60,7 @@ pub fn fixture() -> Value {
             "property-body":{"value":{
                 "id":"property-body","type":"text","version":1,"alive":true,"space_id":"space-1",
                 "parent_id":"property-page","parent_table":"block",
-                "properties":{"title":[["Read-only database properties appear above the page content."]]}
+                "properties":{"title":[["Edit database property values above the page content."]]}
             }}
         },
         "notion_user":{"property-user":{"value":{"id":"property-user","version":1,"name":"Alex Example"}}}

@@ -1,0 +1,12 @@
+[
+  {
+    "t": 0.1,
+    "type": "tap",
+    "key": "db-cell-row-1-St:a"
+  },
+  {
+    "t": 0.4,
+    "type": "mark",
+    "name": "select"
+  }
+]

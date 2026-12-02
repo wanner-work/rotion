@@ -1,0 +1,18 @@
+[
+  {
+    "t": 0.1,
+    "type": "tap",
+    "key": "page-property-value-amount"
+  },
+  {
+    "t": 0.2,
+    "type": "type",
+    "text": "42.5",
+    "every": 0.03
+  },
+  {
+    "t": 0.5,
+    "type": "mark",
+    "name": "number"
+  }
+]

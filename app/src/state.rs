@@ -115,6 +115,7 @@ pub struct AppState {
     /// Database view state per collection_view block id.
     pub db: FxHashMap<String, DbState>,
     pub db_menu: Option<crate::db::interactions::Menu>,
+    pub db_value_edit: Option<crate::db::edit::ValueEditor>,
     pub db_undo: Option<Vec<notion_model::Operation>>,
     /// Last known rows per database view ("block:view"), persisted, so a database shows its
     /// rows at once after a restart while the query refreshes them.

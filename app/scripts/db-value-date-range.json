@@ -1,0 +1,22 @@
+[
+  {
+    "t": 0.1,
+    "type": "tap",
+    "key": "page-property-value-when"
+  },
+  {
+    "t": 0.2,
+    "type": "tap",
+    "key": "db-date-time"
+  },
+  {
+    "t": 0.3,
+    "type": "tap",
+    "key": "db-date-end"
+  },
+  {
+    "t": 0.5,
+    "type": "mark",
+    "name": "range"
+  }
+]

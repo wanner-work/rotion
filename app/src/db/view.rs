@@ -347,12 +347,16 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
         }
         (Cell::Text(text_value), _) => text(text_value.clone()).font(T::CHROME).color(pal.text_muted).truncate(),
     };
+    let page = row_id.to_owned();
+    let column_edit = column.clone();
+    let anchor = format!("db-cell-{}-{}", row_id, column.id);
     row()
-        .key(format!("db-cell-{}-{}", row_id, column.id))
+        .key(anchor.clone())
         .w(column.width)
         .h(32.0)
         .px(8.0)
         .center_y()
+        .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column_edit.clone(), anchor.clone(), tx))
         .child(body)
 }
 

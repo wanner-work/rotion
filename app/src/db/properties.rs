@@ -1,5 +1,5 @@
-//! Read-only database entry headers. Collection property_visibility is independent
-//! of the view's table_properties; opening/expanding this list never writes records.
+//! Database entry headers. Collection property_visibility is independent of the
+//! view's table_properties; values use the same editors as table cells.
 use super::{Cell, Column, ColumnKind};
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -314,8 +314,7 @@ fn property_icon(kind: &str, pal: &Pal) -> El {
 }
 
 /// Reusable database-page header, rendered BETWEEN the title and body in full
-/// page tabs. It reads AppState only; the sole interaction is a
-/// local expansion toggle (expanded_page_properties), never a property write.
+/// page tabs. Expansion is local; editable values mount the shared value editor.
 pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option<El> {
     let properties = page_property_values(&s.records, page_id)?;
     let expanded = s.expanded_page_properties.contains(page_id);
@@ -365,6 +364,12 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
                 .wrap()
             }
         };
+        let page = page_id.to_owned();
+        let column = property.column.clone();
+        let anchor = format!("page-property-value-{}", property.column.id);
+        let value_row = row().key(anchor.clone()).grow(1.0).min_w(0.0).min_h(30.0).center_y().radius(4.0)
+            .hover_fill(if super::edit::editable(column.kind) { pal.hover } else { rune::Color::TRANSPARENT })
+            .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column.clone(), anchor.clone(), tx)).child(value);
         list = list.child(
             row()
                 .key(format!("page-property-{}", property.column.id))
@@ -386,7 +391,7 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
                                 .truncate(),
                         ),
                 )
-                .child(row().grow(1.0).min_w(0.0).center_y().child(value)),
+                .child(value_row),
         );
     }
     if hidden > 0 {
