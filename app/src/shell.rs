@@ -79,7 +79,8 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     }
     if let Some(edit) = &s.db_value_edit {
         root = root.child(crate::db::edit::popover(s, pal)
-            .anchored(edit.anchor.clone(), rune::Side::Bottom, rune::Align::Start, 0.0)
+            .anchored_fit(edit.anchor.clone(), rune::Side::Bottom, rune::Align::Start, 4.0)
+            .anchored_unscaled()
             .modal_tx(true, |s: &mut AppState, tx| s.finish_db_value(tx)));
     }
     if s.quick_find.open {

@@ -24,6 +24,57 @@ pub struct ValueEditor {
     pub time_input: TextEdit,
     pub end_time_input: TextEdit,
     pub error: bool,
+    pub monday_first: bool,
+}
+
+fn parse_date_input(input: &str) -> Option<NaiveDate> {
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    [
+        "%Y-%m-%d",
+        "%b %e, %Y",
+        "%B %e, %Y",
+        "%b %e %Y",
+        "%B %e %Y",
+        "%m/%d/%Y",
+    ]
+    .iter()
+    .find_map(|format| NaiveDate::parse_from_str(&input, format).ok())
+}
+
+fn display_date(input: &str) -> String {
+    parse_date_input(input)
+        .map(|d| d.format("%b %-d, %Y").to_string())
+        .unwrap_or_else(|| input.into())
+}
+
+fn parse_time_input(input: &str) -> Option<chrono::NaiveTime> {
+    let input = input.trim().to_uppercase();
+    ["%I:%M %p", "%I:%M%p", "%I %p", "%I%p", "%H:%M"]
+        .iter()
+        .find_map(|format| chrono::NaiveTime::parse_from_str(&input, format).ok())
+}
+
+fn display_time(input: &str) -> String {
+    parse_time_input(input)
+        .map(|t| t.format("%-I:%M %p").to_string())
+        .unwrap_or_else(|| input.into())
+}
+
+fn monday_first(s: &AppState) -> bool {
+    let Some(settings) = s
+        .user_id()
+        .and_then(|id| s.records.get("user_settings", id))
+        .map(|r| &r.value["settings"])
+    else {
+        return false;
+    };
+    settings["start_calendar_week_on_monday"]
+        .as_bool()
+        .unwrap_or(false)
+        || settings["start_day_of_week"]
+            .as_str()
+            .is_some_and(|day| day.eq_ignore_ascii_case("monday"))
+        || settings["start_day_of_week"].as_u64() == Some(1)
 }
 
 pub fn editable(kind: ColumnKind) -> bool {
@@ -152,7 +203,7 @@ impl AppState {
             .map(|a| a[1].clone())
             .unwrap_or(json!({}));
         let input = if column.kind == ColumnKind::Date {
-            date["start_date"].as_str().unwrap_or_default().into()
+            display_date(date["start_date"].as_str().unwrap_or_default())
         } else if matches!(
             column.kind,
             ColumnKind::Text | ColumnKind::Number | ColumnKind::Url
@@ -176,9 +227,12 @@ impl AppState {
             })
             .with_day(1)
             .unwrap();
-        let end_input = TextEdit::new(date["end_date"].as_str().unwrap_or_default());
-        let time_input = TextEdit::new(date["start_time"].as_str().unwrap_or("09:00"));
-        let end_time_input = TextEdit::new(date["end_time"].as_str().unwrap_or("09:00"));
+        let end_input = TextEdit::new(display_date(date["end_date"].as_str().unwrap_or_default()));
+        let time_input =
+            TextEdit::new(display_time(date["start_time"].as_str().unwrap_or("09:00")));
+        let end_time_input =
+            TextEdit::new(display_time(date["end_time"].as_str().unwrap_or("09:00")));
+        let monday_first = monday_first(self);
         self.db_value_edit = Some(ValueEditor {
             page: page.into(),
             column,
@@ -191,6 +245,7 @@ impl AppState {
             time_input,
             end_time_input,
             error: false,
+            monday_first,
         });
         tx.focus_when_shown("db-value-input", false);
         tx.instant();
@@ -254,14 +309,26 @@ impl AppState {
                 }
             }
         } else if edit.column.kind == ColumnKind::Date && !edit.input.text.trim().is_empty() {
-            let input = edit.input.text.trim();
-            if edit.date["start_date"].as_str() != Some(input) {
-                if NaiveDate::parse_from_str(input, "%Y-%m-%d").is_err() {
-                    self.db_value_edit.as_mut().unwrap().error = true;
-                    tx.instant();
-                    return;
+            let Some(day) = parse_date_input(&edit.input.text) else {
+                self.db_value_edit.as_mut().unwrap().error = true;
+                tx.instant();
+                return;
+            };
+            let iso = day.to_string();
+            if edit.date["start_date"].as_str() != Some(&iso) {
+                self.set_db_date(iso, tx);
+            }
+            // Modal dismissal can remove the field before its blur handler runs.
+            // Commit every visible secondary field here as well (unchanged values
+            // are ignored), so clicking outside never drops a typed time/end date.
+            if edit.date["end_date"].is_string() {
+                self.db_date_field_changed(0, tx);
+            }
+            if edit.date["start_time"].is_string() {
+                self.db_date_field_changed(1, tx);
+                if edit.date["end_date"].is_string() {
+                    self.db_date_field_changed(2, tx);
                 }
-                self.set_db_date(input.to_owned(), tx);
             }
         }
         self.db_value_edit = None;
@@ -319,7 +386,7 @@ impl AppState {
         if edit.date["type"].is_null() {
             edit.date["type"] = json!("date");
         }
-        edit.input = TextEdit::new(day);
+        edit.input = TextEdit::new(display_date(&day));
         let (page, property, date) = (edit.page.clone(), edit.column.id.clone(), edit.date.clone());
         self.write_db_value(
             &page,
@@ -360,7 +427,7 @@ impl AppState {
                     .date_naive()
                     .to_string();
             edit.date["start_date"] = json!(today);
-            edit.input = TextEdit::new(today);
+            edit.input = TextEdit::new(display_date(&today));
         }
         if time {
             if edit.date["start_time"].is_null() {
@@ -412,14 +479,16 @@ impl AppState {
             1 => ("start_time", &edit.time_input.text, false),
             _ => ("end_time", &edit.end_time_input.text, false),
         };
-        let valid = if date {
-            NaiveDate::parse_from_str(input, "%Y-%m-%d").is_ok()
+        let value = if date {
+            parse_date_input(input).map(|d| d.to_string())
         } else {
-            chrono::NaiveTime::parse_from_str(input, "%H:%M").is_ok()
+            parse_time_input(input).map(|t| t.format("%H:%M").to_string())
         };
-        if valid {
-            edit.date[key] = json!(input);
-            self.publish_db_date(tx);
+        if let Some(value) = value {
+            if edit.date[key].as_str() != Some(&value) {
+                edit.date[key] = json!(value);
+                self.publish_db_date(tx);
+            }
         }
     }
 }
@@ -498,6 +567,11 @@ pub fn popover(s: &AppState, pal: &'static Pal) -> El {
         .w(300.0)
         .padding(6.0)
         .gap(4.0)
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .on_key(|s: &mut AppState, key, tx| {
             if key.is_command('z') && s.db_undo.is_some() {
                 let ops = s.db_undo.take().unwrap();
@@ -518,16 +592,18 @@ pub fn popover(s: &AppState, pal: &'static Pal) -> El {
             ) {
                 "Search for an option..."
             } else if edit.column.kind == ColumnKind::Date {
-                "YYYY-MM-DD"
+                "Nov 26, 2026"
             } else {
                 "Empty"
             },
             pal.text_faint,
         )
         .single_line()
+        .align_y(rune::Align::Center)
         .w_full()
         .h(30.0)
-        .px(6.0)
+        .px(8.0)
+        .py(4.0)
         .radius(4.0)
         .border(1.0, if edit.error { pal.danger } else { pal.border })
         .color(pal.text)
@@ -705,16 +781,29 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
             );
         }
     }
-    calendar = calendar.child(heading).child(row().w_full().children(
-        ["S", "M", "T", "W", "T", "F", "S"].iter().map(|day| {
-            row()
-                .w(40.0)
-                .h(24.0)
-                .center()
-                .child(text(*day).font(T::CHROME_SMALL).color(pal.text_faint))
-        }),
-    ));
-    let start = edit.month - Duration::days(edit.month.weekday().num_days_from_sunday() as i64);
+    calendar = calendar.child(heading).child(
+        row().w_full().children(
+            (if edit.monday_first {
+                ["M", "T", "W", "T", "F", "S", "S"]
+            } else {
+                ["S", "M", "T", "W", "T", "F", "S"]
+            })
+            .iter()
+            .map(|day| {
+                row()
+                    .w(40.0)
+                    .h(24.0)
+                    .center()
+                    .child(text(*day).font(T::CHROME_SMALL).color(pal.text_faint))
+            }),
+        ),
+    );
+    let offset = if edit.monday_first {
+        edit.month.weekday().num_days_from_monday()
+    } else {
+        edit.month.weekday().num_days_from_sunday()
+    };
+    let start = edit.month - Duration::days(offset as i64);
     for week in 0..6 {
         let mut days = row().w_full();
         for day in 0..7 {
@@ -741,12 +830,13 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
                             if iso.as_str() < start {
                                 edit.date["end_date"] = edit.date["start_date"].clone();
                                 edit.date["start_date"] = json!(iso);
-                                edit.input = TextEdit::new(iso.clone());
+                                edit.input = TextEdit::new(display_date(&iso));
                             } else {
                                 edit.date["end_date"] = json!(iso);
                             }
-                            edit.end_input =
-                                TextEdit::new(edit.date["end_date"].as_str().unwrap_or_default());
+                            edit.end_input = TextEdit::new(display_date(
+                                edit.date["end_date"].as_str().unwrap_or_default(),
+                            ));
                             s.publish_db_date(tx);
                         } else {
                             s.set_db_date(iso.clone(), tx);
@@ -835,9 +925,11 @@ fn date_field(edit: &ValueEditor, field: usize, pal: &'static Pal) -> El {
                 .key(format!("db-date-field-{field}"))
                 .label(label)
                 .single_line()
+                .align_y(rune::Align::Center)
                 .grow(1.0)
                 .h(28.0)
-                .px(6.0)
+                .px(8.0)
+                .py(4.0)
                 .radius(4.0)
                 .border(1.0, pal.border)
                 .color(pal.text)
@@ -850,9 +942,29 @@ fn date_field(edit: &ValueEditor, field: usize, pal: &'static Pal) -> El {
                         _ => &mut e.end_time_input,
                     }
                 })
-                .on_input_change(move |s: &mut AppState, tx| s.db_date_field_changed(field, tx))
-                .on_input_key(|s: &mut AppState, key, tx| {
+                .on_input_change(|_: &mut AppState, tx| tx.instant())
+                .on_focus_change(move |s: &mut AppState, focused, tx| {
+                    if !focused {
+                        s.db_date_field_changed(field, tx);
+                        if let Some(edit) = s.db_value_edit.as_mut() {
+                            let input = match field {
+                                0 => &mut edit.end_input,
+                                1 => &mut edit.time_input,
+                                _ => &mut edit.end_time_input,
+                            };
+                            let value = if field == 0 {
+                                display_date(&input.text)
+                            } else {
+                                display_time(&input.text)
+                            };
+                            *input = TextEdit::new(value);
+                            tx.instant();
+                        }
+                    }
+                })
+                .on_input_key(move |s: &mut AppState, key, tx| {
                     if matches!(key.key, Key::Enter | Key::Escape) {
+                        s.db_date_field_changed(field, tx);
                         s.finish_db_value(tx);
                         true
                     } else {
