@@ -22,6 +22,20 @@ pnpm lint && pnpm format
 - **Download button** resolves the newest `.dmg` of the latest GitHub release
   at runtime and falls back to the releases page.
 
+## Images
+
+`pnpm images` renders the social image (`public/og.png`, 1200 × 630) and the
+repository's README image (`../docs/assets/readme.png`) from the HTML templates
+in `social/`, with the numbers from `src/data/benchmark.json`. Run it after a
+new benchmark or new screenshots.
+
+## Deployment
+
+Vercel project `wanner-work/notion-rune`, connected to this repository,
+Root Directory `website`, domain notion-rune.wanner.work. Pushes to `main`
+that touch `website/` or `Cargo.toml` deploy to production (`vercel.json`
+holds the build settings and cache headers).
+
 ## Components
 
 Button and Input from beUI, Card and Dialog from shadcn/ui, Nav from Rare UI,

@@ -4,3 +4,5 @@
 /dist
 /fixtures/notion-capture/
 /vendor/rune/
+.vercel
+.env*

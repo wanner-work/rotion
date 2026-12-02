@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    {{BASE}}
+    <style>
+      .text {
+        position: absolute;
+        left: 64px;
+        top: 60px;
+        width: 560px;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+      h1 {
+        font-size: 72px;
+      }
+      .sub {
+        font-size: 22px;
+        line-height: 1.45;
+      }
+      .frame {
+        left: 650px;
+        top: 120px;
+        width: 900px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+    <div
+      class="glow"
+      style="width: 900px; height: 500px; left: 600px; top: 330px"
+    ></div>
+    <div class="text">
+      <div class="brand">
+        <img src="../public/icon.png" />
+        <div><b>Notion (Rune)</b><small>not affiliated with Notion</small></div>
+      </div>
+      <h1>Notion, without the jumping around.</h1>
+      <p class="sub">
+        An unofficial Notion client for macOS, written in Rust. No Electron, no
+        layout shifts, no AI in your way.
+      </p>
+      <div class="facts">
+        <span><em>{{download}}</em> download</span
+        ><span><em>{{memory}}</em> memory</span
+        ><span><em>{{processes}}</em> process</span>
+      </div>
+    </div>
+    <div class="frame">
+      <img src="../public/screens/showcase.webp" /><span class="lights"
+        ><i style="background: #ff5f57"></i><i style="background: #febc2e"></i
+        ><i style="background: #28c840"></i
+      ></span>
+    </div>
+  </body>
+</html>

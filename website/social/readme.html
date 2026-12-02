@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    {{BASE}}
+    <style>
+      .text {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 64px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 22px;
+      }
+      h1 {
+        font-size: 76px;
+      }
+      .sub {
+        font-size: 22px;
+        line-height: 1.45;
+        max-width: 760px;
+      }
+      .frame {
+        left: 120px;
+        right: 120px;
+        top: 380px;
+      }
+      .brand {
+        justify-content: center;
+      }
+      .brand div {
+        text-align: left;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+    <div
+      class="glow"
+      style="width: 1300px; height: 600px; left: -10px; top: 300px"
+    ></div>
+    <div class="text">
+      <div class="brand">
+        <img src="../public/icon.png" />
+        <div><b>Notion (Rune)</b><small>not affiliated with Notion</small></div>
+      </div>
+      <h1>Notion, without the jumping around.</h1>
+      <p class="sub">
+        An unofficial Notion client for macOS, written in Rust.<br />No
+        Electron, no layout shifts, no AI in your way.
+      </p>
+      <div class="facts">
+        <span><em>{{download}}</em> download</span
+        ><span><em>{{memory}}</em> memory</span
+        ><span><em>{{processes}}</em> process</span
+        ><span><em>{{ready}}</em> to ready</span>
+      </div>
+    </div>
+    <div class="frame">
+      <img src="../public/screens/showcase.webp" /><span class="lights"
+        ><i style="background: #ff5f57"></i><i style="background: #febc2e"></i
+        ><i style="background: #28c840"></i
+      ></span>
+    </div>
+  </body>
+</html>
