@@ -136,10 +136,10 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .key(format!("{kp}db-col-{}", column.id))
                 .w(column.width)
                 .h(30.0)
-                .px(8.0)
-                .gap(4.0)
-                .center_y()
-                .radius(4.0)
+                .px(2.0)
+                .py(1.0)
+                .child(row().w_full().h_full().px(6.0).gap(4.0).center_y()
+                .radius(6.0)
                 .hover_fill(pal.hover)
                 .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                 .child(
@@ -147,7 +147,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         .font(T::CHROME_SMALL)
                         .color(pal.text_muted)
                         .truncate(),
-                )
+                ))
 
         }))
         .collect();
@@ -172,6 +172,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         .w_full()
                         .h(32.0)
                         .py(1.0)
+                        .px(4.0)
                         .border_sides([0.0, 0.0, 1.0, 0.0], pal.border)
                         .children(header),
                 )
@@ -207,10 +208,12 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 })
                 .child({
                     let block = block_id.to_owned(); let view = view_id.clone();
-                    row().key(format!("{kp}db-new-page")).w_full().h(32.0).px(26.0).gap(8.0).center_y().hover_fill(pal.hover)
+                    row().w_full().h(32.0).px(4.0).py(1.0).child(
+                    row().key(format!("{kp}db-new-page")).w_full().h(30.0).px(26.0).gap(8.0).center_y().radius(6.0).hover_fill(pal.hover)
+                        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                         .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
                         .child(icons::ic(&icons::PLUS, 14.0, pal.text_faint))
-                        .child(text("New page").font(T::CHROME).color(pal.text_faint))
+                        .child(text("New page").font(T::CHROME).color(pal.text_faint)))
                 })
                 .children(loading.then(|| {
                     row().w_full().py(12.0).center().child(
@@ -267,10 +270,14 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let columns = super::columns(&s.records, block_id, &view_id);
     let owned = row_id.to_owned(); let menu_block = block_id.to_owned();
     let handle_page = owned.clone(); let handle_block = menu_block.clone();
-    row()
+    let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id)
+        || state.editing.as_deref() == Some(row_id);
+    row().w_full().h(32.0).px(4.0).py(1.0).child(row()
         .key(format!("db-row-{row_id}"))
         .hover_group()
-        .w_full().h(32.0).center_y().fill(if s.db_menu.as_ref().is_some_and(|m| m.page == row_id) { pal.hover } else { Color::TRANSPARENT }).hover_fill(pal.hover)
+        .w_full().h(30.0).center_y().radius(6.0)
+        .fill(if active { pal.hover } else { Color::TRANSPARENT }).hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .on_secondary_press(move |s: &mut AppState, _, tx| {
             s.db_menu = Some(super::interactions::Menu { page: owned.clone(), block: menu_block.clone() }); tx.instant();
         })
@@ -281,7 +288,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         .children(columns.iter().map(|column| {
             if column.kind == ColumnKind::Title { title_cell(s, row_id, block_id, &view_id, column, pal) }
             else { cell_el(s, row_id, column, pal) }
-        }))
+        })))
 }
 
 fn title_cell(s: &AppState, page: &str, block: &str, _view: &str, column: &super::Column, pal: &'static Pal) -> El {
