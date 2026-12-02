@@ -198,6 +198,9 @@ impl AppState {
                 .map(|s| s.handle().clone())
                 .expect("store"),
         );
+        // Draw the restored page at its remembered scroll height on the first frame,
+        // instead of at the top and then jumping down.
+        self.restore_active_scroll(tx);
         self.open_current_page(tx);
         tx.instant();
     }
