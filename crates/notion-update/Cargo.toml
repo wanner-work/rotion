@@ -1,0 +1,21 @@
+[package]
+name = "notion-update"
+description = "Over-the-air updates from GitHub Releases: signed manifest, verified download, atomic bundle swap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+ureq = { workspace = true }
+log.workspace = true
+sha2 = "0.10"
+ed25519-dalek = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "notion-release"
+path = "src/bin/notion-release.rs"

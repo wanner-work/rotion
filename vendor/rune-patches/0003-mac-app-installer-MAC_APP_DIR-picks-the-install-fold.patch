@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dev <dev@local>
+Date: Tue, 1 Dec 2026 15:59:04 +0100
+Subject: [PATCH 3/3] mac-app installer: MAC_APP_DIR picks the install folder
+
+
+diff --git a/scripts/mac_app_install.py b/scripts/mac_app_install.py
+index 583db0cee..4ba03184e 100644
+--- a/scripts/mac_app_install.py
++++ b/scripts/mac_app_install.py
+@@ -169,7 +169,8 @@ def main():
+         if name in (".", "..") or "/" in name:
+             parser.error("name and exe must be single path components")
+     home = Path.home()
+-    live = home / "Applications" / f"{args.name}.app"
++    # MAC_APP_DIR picks the install folder (default ~/Applications), e.g. /Applications.
++    live = Path(os.environ.get("MAC_APP_DIR") or home / "Applications") / f"{args.name}.app"
+     exe = live / "Contents/MacOS" / args.exe
+     ready_root = home / ".local/state/rune/ready"
+     ready_root.mkdir(parents=True, exist_ok=True)

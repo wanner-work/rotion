@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Builds the distributable "Notion (Rune).app" (ad-hoc signed, version from Cargo.toml) and the
+# zip the updater downloads, into dist/:
+#
+#   scripts/bundle-app              cargo build --release, then bundle
+#   scripts/bundle-app --no-build   bundle target/release/notion-rune as it is
+#
+# Prints the zip's path last. MAC_APP_SIGN picks a signing identity (default: ad-hoc "-").
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CARGO="${CARGO:-cargo}"
+NAME="Notion (Rune)"
+ID="com.wanner.notionrune"
+OUT="$ROOT/dist"
+cd "$ROOT"
+
+VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
+[ -n "$VERSION" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
+
+if [ "${1:-}" != "--no-build" ]; then
+  "$CARGO" build --release -p notion-rune >&2
+fi
+
+APP="$OUT/$NAME.app"
+ZIP="$OUT/Notion-Rune-$VERSION-macos-arm64.zip"
+rm -rf "$APP" "$ZIP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp target/release/notion-rune "$APP/Contents/MacOS/notion-rune"
+cp app/icon/notion-rune.icns "$APP/Contents/Resources/icon.icns"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>$ID</string>
+  <key>CFBundleExecutable</key><string>notion-rune</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+codesign --force --sign "${MAC_APP_SIGN:--}" "$APP" >&2
+codesign --verify --strict --deep "$APP" >&2
+ditto -c -k --keepParent "$APP" "$ZIP"
+echo "$ZIP"

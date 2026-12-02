@@ -23,6 +23,7 @@ mod state;
 mod tabs;
 mod titlebar;
 mod toasts;
+mod updater;
 mod writes;
 
 mod sync;
@@ -48,9 +49,16 @@ fn spec() -> AppSpec<AppState> {
 }
 
 fn main() {
+    // `--version` prints and exits before anything starts: the updater runs a staged build this
+    // way once, so macOS checks the new executable before the restart, not during it.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("notion-rune {}", updater::VERSION);
+        return;
+    }
     let app = App::new(spec())
         .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(14.0, 15.0))
         .standard_menus()
+        .menu_item(rune::MenuItem::new("Check for Updates…", updater::menu_check).id("check-for-updates"))
         .menu_item(
             rune::MenuItem::new("Quick Find", menu_quick_find)
                 .id("quick-find")
@@ -114,7 +122,8 @@ fn main() {
         .on_close(|s: &mut AppState, _| {
             s.tabs.save_active_scroll();
             s.persist_tabs();
-        });
+        })
+        .on_quit(|s: &mut AppState, _| updater::install_on_quit(s));
 
     // The first frame is up: start the slow work (keychain, store) now,
     // never before.
@@ -160,6 +169,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.refresh_flattened();
     changed |= s.advance_timers(now, tx);
     changed |= shell::poll_sync_spinner(s, now, tx);
+    changed |= updater::poll(s, now, tx);
     changed
 }
 

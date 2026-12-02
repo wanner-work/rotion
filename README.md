@@ -63,6 +63,36 @@ scripts/mac-app          # release build + ad-hoc signed ~/Applications/Notion R
 Installs `Notion Rune.app` (bundle id `com.wanner.notionrune`) via Rune's installer,
 ad-hoc signed, without hardened runtime or notarization.
 
+## Releases & over-the-air updates
+
+```sh
+scripts/release 0.2.0    # bump version, export Rune patches, commit, tag v0.2.0, push
+```
+
+The tag starts `.github/workflows/release.yml` on GitHub: it rebuilds `vendor/rune` from
+the public Rune commit in `vendor/rune-patches/BASE` plus the patches there, builds and
+ad-hoc signs `Notion (Rune).app` (`scripts/bundle-app`), writes a `latest.json` signed with
+the Ed25519 release key (repository secret `NOTION_UPDATE_SIGNING_KEY`) and publishes the
+GitHub release with the zip and the manifest.
+
+Installed apps (`crates/notion-update`, `app/src/updater.rs`, after opencode-rune's updater)
+read `releases/latest/download/latest.json` 10 s after launch and every two hours, check
+the signature against the public key compiled in, download and verify the zip (size,
+SHA-256, bundle id, version, code signature) in the background, then show **Restart to
+update** in the titlebar; quitting installs it too. **Notion (Rune) › Check for Updates…**
+checks at once. Versions with a pre-release part (`0.2.0-beta.1`) become GitHub
+pre-releases, which apps ignore.
+
+- `vendor/rune` has local commits CI can't fetch: `scripts/release` refreshes
+  `vendor/rune-patches` (`scripts/rune-vendor export`; `check` tells if it's stale).
+- The release key's secret half lives in `~/.config/notion-rune/update-signing-key` and
+  the GitHub secret; without it no update can be published. A new key
+  (`cargo run -p notion-update --bin notion-release -- keygen`) only reaches apps built
+  with its public key.
+- Test locally: `NOTION_RUNE_UPDATE_FEED=http://127.0.0.1:8000/latest.json` and
+  `NOTION_RUNE_UPDATE_INITIAL_DELAY_MS=1000`; `NOTION_RUNE_DISABLE_UPDATES=1` turns it off.
+- A bare `cargo run` binary never updates; neither does an app outside a writable folder
+  (it offers the release page instead).
 ## Shortcuts
 
 | Keys | Action |

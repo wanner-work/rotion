@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Publishes a new release that installed apps pick up as an over-the-air update:
+#
+#   scripts/release 0.2.0
+#
+# Sets the workspace version, refreshes vendor/rune-patches, commits "Release v0.2.0", tags
+# v0.2.0 and pushes both. The Release workflow (.github/workflows/release.yml) then builds the
+# bundle on GitHub, signs the update manifest and publishes the GitHub release; installed apps
+# see it within two hours (or at once via Notion (Rune) › Check for Updates…).
+# A version with a pre-release part (0.2.0-beta.1) is published as a pre-release, which
+# installed apps ignore.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
+cd "$ROOT"
+
+VERSION="${1:-}"
+VERSION="${VERSION#v}"
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "usage: scripts/release X.Y.Z" >&2
+  exit 2
+fi
+CURRENT="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
+TAG="v$VERSION"
+
+if [ -n "$(git status --porcelain -- . ':!vendor/rune')" ]; then
+  echo "The working tree has uncommitted changes: commit or stash them first." >&2
+  git status --short -- . ':!vendor/rune' >&2
+  exit 1
+fi
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  echo "Tag $TAG already exists." >&2
+  exit 1
+fi
+if [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -1)" != "$VERSION" ] || [ "$CURRENT" = "$VERSION" ]; then
+  echo "$VERSION is not newer than the current version $CURRENT." >&2
+  exit 1
+fi
+
+echo "==> version $CURRENT -> $VERSION"
+sed -i '' "/^\[workspace.package\]/,/^\[/s/^version *= *\".*\"/version = \"$VERSION\"/" Cargo.toml
+"$CARGO" metadata --format-version 1 >/dev/null # rewrites Cargo.lock's workspace versions
+
+echo "==> vendor/rune patches"
+scripts/rune-vendor export
+
+git add Cargo.toml Cargo.lock vendor/rune-patches
+git commit --quiet -m "Release $TAG"
+git tag -a "$TAG" -m "Notion (Rune) $VERSION"
+
+echo "==> push"
+git push origin HEAD "$TAG"
+echo "Pushed $TAG: https://github.com/wanner-work/notion-rune/actions"

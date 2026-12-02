@@ -1,3 +1,6 @@
 /target
 *.app
 .DS_Store
+/dist
+/fixtures/notion-capture/
+/vendor/rune/

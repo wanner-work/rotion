@@ -11,6 +11,7 @@ notion-model = { workspace = true }
 notion-store = { workspace = true }
 notion-editor = { workspace = true }
 notion-ui = { workspace = true }
+notion-update = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }

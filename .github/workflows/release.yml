@@ -1,0 +1,94 @@
+# Builds, signs and publishes a release when a version tag (v1.2.3) is pushed (scripts/release).
+# Installed apps read the latest release's latest.json (crates/notion-update) and update
+# themselves from the zipped bundle it names.
+#
+# Needs the repository secret NOTION_UPDATE_SIGNING_KEY: the Ed25519 secret key whose public half
+# is notion_update::PUBLIC_KEY_HEX (`cargo run -p notion-update --bin notion-release -- keygen`).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version matches the tag
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Cargo.toml says $version but the tag is $TAG (use scripts/release)"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Rune (public base + vendor/rune-patches)
+        run: scripts/rune-vendor fetch
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Updater tests
+        run: cargo test -p notion-update
+
+      - name: Build and bundle
+        run: |
+          zip="$(scripts/bundle-app | tail -1)"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+          ls -l dist
+
+      - name: Release notes
+        run: |
+          prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          {
+            echo "## Notion (Rune) $VERSION"
+            echo
+            if [ -n "$prev" ]; then
+              git log --no-merges --format='- %s' "$prev..$TAG" | grep -v '^- Release v' || true
+            else
+              git log --no-merges --format='- %s' -n 30 "$TAG" | grep -v '^- Release v' || true
+            fi
+            echo
+            echo "Installed apps update themselves. First install: unzip, move \`Notion (Rune).app\` to Applications, then right-click › Open once (the build is ad-hoc signed)."
+          } > dist/notes.md
+          cat dist/notes.md
+
+      - name: Signed update manifest
+        env:
+          NOTION_UPDATE_SIGNING_KEY: ${{ secrets.NOTION_UPDATE_SIGNING_KEY }}
+        run: |
+          name="$(basename "$ZIP")"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+          cargo build --release -p notion-update --bin notion-release
+          target/release/notion-release manifest --version "$VERSION" --archive "$ZIP" --url "$url" --notes dist/notes.md > dist/latest.json
+          target/release/notion-release verify dist/latest.json "$ZIP"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest) ;; esac
+          gh release create "$TAG" "$ZIP" dist/latest.json \
+            --title "Notion (Rune) $VERSION" \
+            --notes-file dist/notes.md \
+            "${flags[@]}"

@@ -147,7 +147,50 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .window_drag()
         .child(zone)
         .child(strip)
+        .children(update_button(s, pal))
         .child(history_nav(s, pal))
+}
+
+/// "Restart to update" once an update is staged; "Update available" (opens the release page) when
+/// this bundle can't replace itself.
+fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
+    use crate::updater::Status;
+    let (label, help, primary) = match &s.updater.status {
+        Status::Ready { version } => ("Restart to update".to_owned(), format!("Notion (Rune) {version} is ready to install"), true),
+        Status::Blocked { version, why } => (format!("Update {version} available"), why.clone(), false),
+        _ => return None,
+    };
+    let (fill, hover, color) = if primary {
+        (pal.button, pal.button.alpha(0.86), pal.button_text)
+    } else {
+        (pal.hover, pal.active, pal.text_muted)
+    };
+    Some(
+        row()
+            .key("update-button")
+            .h(24.0)
+            .px(10.0)
+            .ml(6.0)
+            .center_y()
+            .radius(6.0)
+            .fill(fill)
+            .hover_fill(hover)
+            .hover_motion(HOVER_FADE, HOVER_FADE)
+            .role("button")
+            .label(label.clone())
+            .help(help)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, 1.0, pal.accent.alpha(0.42))
+            .cursor(Cursor::Pointer)
+            .no_window_drag()
+            .on_press_tx(|s: &mut AppState, tx| match s.updater.status.clone() {
+                crate::updater::Status::Ready { .. } => crate::updater::restart_to_update(s, tx),
+                crate::updater::Status::Blocked { version, .. } => crate::updater::open_release_page(&version),
+                _ => {}
+            })
+            .child(text(label).font(T::CHROME_MEDIUM).color(color)),
+    )
 }
 
 /// Back / forward in the active tab's own history, at the window's right edge.

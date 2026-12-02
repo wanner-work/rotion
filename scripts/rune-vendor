@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# vendor/rune is Anomaly's public Rune (https://github.com/anomalyco/rune) plus this app's own
+# commits on the local branch `notion-rune`. CI can't fetch that branch, so those commits travel
+# in this repository as patches on a public base commit:
+#
+#   scripts/rune-vendor export   writes vendor/rune-patches/ (BASE + *.patch) from vendor/rune
+#   scripts/rune-vendor check    fails when vendor/rune-patches/ is out of date with vendor/rune
+#   scripts/rune-vendor fetch    clones Rune at BASE into vendor/rune and applies the patches (CI)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+RUNE="$ROOT/vendor/rune"
+PATCHES="$ROOT/vendor/rune-patches"
+REMOTE="https://github.com/anomalyco/rune"
+UPSTREAM="${RUNE_UPSTREAM_REF:-origin/dev}"
+
+write_patches() { # $1: output dir
+  local out="$1"
+  if [ -n "$(git -C "$RUNE" status --porcelain)" ]; then
+    echo "vendor/rune has uncommitted changes: commit them on its notion-rune branch first" >&2
+    exit 1
+  fi
+  local base
+  base="$(git -C "$RUNE" merge-base "$UPSTREAM" HEAD)"
+  rm -rf "$out"
+  mkdir -p "$out"
+  echo "$base" > "$out/BASE"
+  git -C "$RUNE" format-patch --quiet --zero-commit --no-signature --no-stat -o "$out" "$base..HEAD"
+}
+
+case "${1:-}" in
+  export)
+    write_patches "$PATCHES"
+    echo "vendor/rune-patches: $(ls "$PATCHES" | grep -c '\.patch$' || true) patch(es) on $(cat "$PATCHES/BASE")"
+    ;;
+  check)
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    write_patches "$tmp/p"
+    if ! diff -r "$tmp/p" "$PATCHES" >/dev/null 2>&1; then
+      echo "vendor/rune-patches is out of date: run scripts/rune-vendor export" >&2
+      exit 1
+    fi
+    echo "vendor/rune-patches is up to date"
+    ;;
+  fetch)
+    base="$(cat "$PATCHES/BASE")"
+    rm -rf "$RUNE"
+    mkdir -p "$RUNE"
+    git -C "$RUNE" init --quiet
+    git -C "$RUNE" remote add origin "$REMOTE"
+    git -C "$RUNE" fetch --quiet --depth 1 origin "$base"
+    git -C "$RUNE" checkout --quiet FETCH_HEAD
+    shopt -s nullglob
+    patches=("$PATCHES"/*.patch)
+    if [ "${#patches[@]}" -gt 0 ]; then
+      git -C "$RUNE" -c user.name=ci -c user.email=ci@localhost am --quiet "${patches[@]}"
+    fi
+    echo "vendor/rune: $base + ${#patches[@]} patch(es)"
+    ;;
+  *)
+    echo "usage: scripts/rune-vendor export | check | fetch" >&2
+    exit 2
+    ;;
+esac

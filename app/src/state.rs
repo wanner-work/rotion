@@ -118,6 +118,8 @@ pub struct AppState {
     pub quick_find: QuickFind,
     pub icons: crate::icon_view::IconCache,
     pub toasts: Toasts,
+    /// Over-the-air updates (check, staged release, titlebar button).
+    pub updater: crate::updater::Updater,
     /// The write path's mode machine + pending count.
     pub wq: crate::sync::Wq,
     /// Records protected from stale responses until their local writes settle.
