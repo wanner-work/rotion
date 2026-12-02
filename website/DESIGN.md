@@ -1,6 +1,6 @@
 # Website design spec
 
-The landing page for Notion (Rune). This file is the brief: the reference in
+The landing page for Rotion. This file is the brief: the reference in
 words, the tokens that replace every library default, and the layout in words.
 Build against this file, not against the libraries' defaults.
 
@@ -109,7 +109,7 @@ Layout Shift stays 0. `prefers-reduced-motion` stops all of it.
 ## Layout in words
 
 1. **Header** (sticky, 64 px, bg at 80 % with blur, hairline under it). Left:
-   the app icon at 24 px and "Notion (Rune)" at 15 px/600. Right: the nav
+   the app icon at 24 px and "Rotion" at 15 px/600. Right: the nav
    capsule (Problem, Numbers, FAQ-less: just two or three anchors), a
    "GitHub" text link and a small primary button "Download".
 
@@ -135,7 +135,7 @@ Layout Shift stays 0. `prefers-reduced-motion` stops all of it.
    everywhere. Each card has a mono stat line at the bottom.
 
 5. **Numbers.** h2 "Measured, not estimated." and a sentence. A card holding
-   the table: metric, Notion (version), Notion (Rune) (version), comparison.
+   the table: metric, Notion (version), Rotion (version), comparison.
    Each value has a thin bar (grey for Notion, orange for Rune) on a
    surface-2 track. Under it the machine line in mono and "How this was
    measured" which opens the Dialog (method list, the read-only Input with

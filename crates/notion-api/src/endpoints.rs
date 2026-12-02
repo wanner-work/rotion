@@ -575,7 +575,7 @@ impl Client {
             .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
             .collect();
 
-        let boundary = format!("----notion-rune-{}", uuid::Uuid::new_v4().simple());
+        let boundary = format!("----rotion-{}", uuid::Uuid::new_v4().simple());
         let body = encode_multipart_form_data(&form_fields, "file", file_name, &data, &boundary);
         let headers = vec![(
             "content-type".to_string(),

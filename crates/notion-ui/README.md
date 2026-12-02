@@ -1,6 +1,6 @@
 # notion-ui
 
-Shared appearance, block metrics and controls for Notion Rune. The widgets return
+Shared appearance, block metrics and controls for Rotion. The widgets return
 ordinary `rune::El` values. App state owns selection, search, focus and commands.
 
 ## Theme and type

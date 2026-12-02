@@ -172,7 +172,7 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
             Msg::UpToDate { latest } => {
                 u.status = Status::Idle;
                 done = true;
-                report = Some(format!("Notion (Rune) {VERSION} is up to date (latest release: {latest})"));
+                report = Some(format!("Rotion {VERSION} is up to date (latest release: {latest})"));
             }
             Msg::Staged(staged) => {
                 let version = staged.version.clone();

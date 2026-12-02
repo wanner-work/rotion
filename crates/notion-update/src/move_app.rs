@@ -14,7 +14,7 @@ const SUPPRESS_KEY: &str = "MoveToApplicationsSuppressed";
 
 /// Where the app is moved to.
 pub fn destination(bundle: &Bundle) -> PathBuf {
-    let name = bundle.path.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("Notion (Rune).app"));
+    let name = bundle.path.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("Rotion.app"));
     PathBuf::from("/Applications").join(name)
 }
 
@@ -75,10 +75,10 @@ pub fn copy_to_applications(bundle: &Bundle) -> Result<PathBuf, String> {
     let writable = Command::new("/bin/test").arg("-w").arg("/Applications").status().is_ok_and(|s| s.success())
         && (!dest.exists() || Command::new("/bin/test").arg("-w").arg(&dest).status().is_ok_and(|s| s.success()));
     let out = if writable {
-        Command::new("/bin/sh").args(["-c", COPY_SCRIPT, "notion-rune-move"]).arg(&bundle.path).arg(&dest).output()
+        Command::new("/bin/sh").args(["-c", COPY_SCRIPT, "rotion-move"]).arg(&bundle.path).arg(&dest).output()
     } else {
         let apple_script = r#"on run argv
-do shell script "/bin/sh -c " & quoted form of (item 1 of argv) & " notion-rune-move " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) with administrator privileges
+do shell script "/bin/sh -c " & quoted form of (item 1 of argv) & " rotion-move " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) with administrator privileges
 end run"#;
         Command::new("/usr/bin/osascript").args(["-e", apple_script, COPY_SCRIPT]).arg(&bundle.path).arg(&dest).output()
     }
@@ -113,7 +113,7 @@ done
 /usr/bin/open "$app"
 "#;
     Command::new("/bin/sh")
-        .args(["-c", script, "notion-rune-moved"])
+        .args(["-c", script, "rotion-moved"])
         .arg(std::process::id().to_string())
         .arg(moved)
         .arg(volume.map(|v| v.into_os_string()).unwrap_or_default())
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn disk_image_volume() {
-        assert_eq!(volume_of(Path::new("/Volumes/Notion (Rune)/Notion (Rune).app")), Some(PathBuf::from("/Volumes/Notion (Rune)")));
+        assert_eq!(volume_of(Path::new("/Volumes/Rotion/Rotion.app")), Some(PathBuf::from("/Volumes/Rotion")));
         assert_eq!(volume_of(Path::new("/Users/me/Downloads/A.app")), None);
     }
 }

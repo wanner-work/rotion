@@ -13,7 +13,7 @@ export default function SiteHeader({ sections }: Props) {
           <img src="./icon.png" alt="" width={24} height={24} />
           <span className="flex flex-col">
             <span className="text-caption leading-tight font-semibold tracking-tight">
-              Notion (Rune)
+              Rotion
             </span>
             <span className="text-[11px] leading-tight text-fg-3">
               not affiliated with Notion

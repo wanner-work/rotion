@@ -105,7 +105,7 @@ jobs:
         run: |
           prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
           {
-            echo "## Notion (Rune) $VERSION"
+            echo "## Rotion $VERSION"
             echo
             if [ -n "$prev" ]; then
               git log --no-merges --format='- %s' "$prev..$TAG" | grep -v '^- Release v' || true
@@ -113,7 +113,7 @@ jobs:
               git log --no-merges --format='- %s' -n 30 "$TAG" | grep -v '^- Release v' || true
             fi
             echo
-            echo "**Install:** download \`$(basename "$DMG")\`, open it and drag Notion (Rune) into Applications. Installed apps update themselves."
+            echo "**Install:** download \`$(basename "$DMG")\`, open it and drag Rotion into Applications. Installed apps update themselves."
           } > dist/notes.md
           cat dist/notes.md
 
@@ -140,6 +140,6 @@ jobs:
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest) ;; esac
           gh release create "$TAG" "$DMG" "$ZIP" dist/latest.json \
-            --title "Notion (Rune) $VERSION" \
+            --title "Rotion $VERSION" \
             --notes-file dist/notes.md \
             "${flags[@]}"

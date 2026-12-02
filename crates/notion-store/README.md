@@ -1,12 +1,12 @@
 # notion-store
 
-Local persistent storage for Notion Rune: one SQLite database per user (notion.sqlite, WAL mode,
+Local persistent storage for Rotion: one SQLite database per user (notion.sqlite, WAL mode,
 synchronous = NORMAL) holding the Notion record map, the durable write queue, small UI state,
 per-user toggle state, and an on-disk image cache with LRU eviction.
 
 ## Layout
 
-    data_dir()                       # ~/Library/Application Support/com.wanner.notionrune
+    data_dir()                       # ~/Library/Application Support/com.wanner.rotion
     └── users/<user_id>/
         ├── notion.sqlite
         └── images/                  # cached image files
@@ -68,6 +68,6 @@ Reads (block the calling thread; use from worker threads at startup):
 
 Helpers:
 
-- data_dir() -> Option<PathBuf> — Application Support/com.wanner.notionrune.
+- data_dir() -> Option<PathBuf> — Application Support/com.wanner.rotion.
 - user_dir(user_id) -> Option<PathBuf> — data_dir()/users/<user_id>.
 - Store::open(dir), Store::open_with_image_budget(dir, bytes), Store::flush(), Store::wipe_all().

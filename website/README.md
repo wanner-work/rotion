@@ -1,6 +1,6 @@
 # Website
 
-The landing page for Notion (Rune). Vite, React and Tailwind on top of
+The landing page for Rotion. Vite, React and Tailwind on top of
 [wanner-work/vite-starter](https://github.com/wanner-work/vite-starter). The
 brief (reference, tokens, layout) is in [DESIGN.md](DESIGN.md).
 
@@ -31,8 +31,8 @@ new benchmark or new screenshots.
 
 ## Deployment
 
-Vercel project `wanner-work/notion-rune`, connected to this repository,
-Root Directory `website`, domain notion-rune.wanner.work. Pushes to `main`
+Vercel project `wanner-work/rotion`, connected to this repository,
+Root Directory `website`, domain rotion.wanner.work. Pushes to `main`
 that touch `website/` or `Cargo.toml` deploy to production (`vercel.json`
 holds the build settings and cache headers).
 

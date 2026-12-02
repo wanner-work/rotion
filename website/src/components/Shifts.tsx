@@ -17,7 +17,7 @@ export default function Shifts() {
             items={[
               {
                 title: 'Laid out first',
-                text: 'Rune knows the size of every block before it draws the first frame.'
+                text: 'Rotion knows the size of every block before it draws the first frame.'
               },
               {
                 title: 'Local copy',

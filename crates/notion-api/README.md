@@ -15,7 +15,7 @@ must not depend on it).
 | Module | What it does |
 |---|---|
 | `session` | `Session { token_v2, user_id, expires_at, notion_users?, device_id?, file_token? }`, cookie header building |
-| `keychain` | `save_session` / `load_session` / `delete_session` -- one JSON blob in a single macOS Keychain item (service `com.wanner.notionrune`) |
+| `keychain` | `save_session` / `load_session` / `delete_session` -- one JSON blob in a single macOS Keychain item (service `com.wanner.rotion`) |
 | `transport` | `HttpRequest`/`HttpResponse`/`Transport` trait + `UreqTransport` (ureq 3, statuses passed through) + the S3 multipart encoder |
 | `client` | `Client` with the exact browser header set, 429/Retry-After handling, 401/403 -> `Unauthorized`, `Set-Cookie` token renewal capture, read-only kill switch, `parse_retry_after` |
 | `bodies` | Request body builders, transcribed 1:1 from the captures |

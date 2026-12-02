@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Builds and installs the unsigned, ad-hoc signed "Notion Rune.app".
+# Builds and installs the unsigned, ad-hoc signed "Rotion.app".
 # Thin wrapper around Rune's installer (vendor/rune/scripts/mac-app), which
 # stages, signs, atomically swaps and relaunches the bundle.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
-NAME="Notion (Rune)"
-ID="com.wanner.notionrune"
+NAME="Rotion"
+ID="com.wanner.rotion"
 
-echo "==> cargo build --release -p notion-rune"
+echo "==> cargo build --release -p rotion"
 cd "$ROOT"
-"$CARGO" build --release -p notion-rune
+"$CARGO" build --release -p rotion
 
 # Installed beside the other apps in /Applications (Spotlight, Launchpad).
 export MAC_APP_DIR="${MAC_APP_DIR:-/Applications}"
 exec "$ROOT/vendor/rune/scripts/mac-app" \
   --name "$NAME" \
   --id "$ID" \
-  --exe notion-rune \
-  --bin "$ROOT/target/release/notion-rune" \
-  --icon "$ROOT/app/icon/notion-rune.icns" \
+  --exe rotion \
+  --bin "$ROOT/target/release/rotion" \
+  --icon "$ROOT/app/icon/rotion.icns" \
   --no-rune-ready \
   "$@"

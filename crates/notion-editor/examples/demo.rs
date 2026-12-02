@@ -27,7 +27,7 @@ fn editable(mut value: serde_json::Value) -> Record {
 fn init() -> State {
     let mut records = RecordMap::new();
     let items = [
-        ("h1", "header", "Welcome to Notion Rune"),
+        ("h1", "header", "Welcome to Rotion"),
         (
             "p",
             "text",
@@ -50,7 +50,7 @@ fn init() -> State {
         ("project", "page", "Project Roadmap"),
     ];
     let ids: Vec<&str> = items.iter().map(|i| i.0).collect();
-    let page = json!({"id":"page", "type":"page", "alive":true, "space_id":"space", "properties":{"title":[["Notion Rune Lab"]]}, "format":{"page_icon":"📝"}, "content":ids});
+    let page = json!({"id":"page", "type":"page", "alive":true, "space_id":"space", "properties":{"title":[["Rotion Lab"]]}, "format":{"page_icon":"📝"}, "content":ids});
     records.insert(Pointer::block("page", "space"), editable(page));
     for (id, kind, title) in items {
         let value = json!({"id": id, "type": kind, "alive":true, "space_id":"space", "parent_id":"page", "parent_table":"block", "properties":{"title":[[title]], "source":[["https://www.notion.com"]]}, "content": if id == "toggle" { vec!["child"] } else { vec![] }});
@@ -152,7 +152,7 @@ fn main() {
     let spec = AppSpec {
         poll: Some(poll),
         scenes: &[("large", large_scene), ("table", table_scene), ("table-no-header", table_no_header_scene), ("page-links", page_links_scene)],
-        ..AppSpec::new("Notion Rune", (1000.0, 800.0), init, view)
+        ..AppSpec::new("Rotion", (1000.0, 800.0), init, view)
     };
     rune::App::new(spec)
         .on_ime(|s, ev, tx| lens(s).on_ime(ev, tx))

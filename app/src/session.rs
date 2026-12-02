@@ -404,6 +404,11 @@ pub fn refresh_client_version(store: StoreHandle) {
 // Onboarding views.
 // ----------------------------------------------------------------------
 
+/// The warning on the sign-in screen.
+const UNOFFICIAL_NOTICE: &str = "Rotion is an unofficial app, not made by or affiliated with Notion. \
+It uses Notion's internal API, which Notion's terms may not allow, so Notion could restrict or \
+suspend your account. You use it at your own risk.";
+
 /// The onboarding screen: a raised card, ink primary action and an
 /// opt-in token fallback for browsers that block SSO.
 pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -551,6 +556,28 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 )
         });
 
+    // Shown before every sign-in: what Rotion is and what using it can cost.
+    let notice = row()
+        .key("unofficial-notice")
+        .w_full()
+        .h_fit()
+        .px(12.0)
+        .py(10.0)
+        .gap(9.0)
+        .radius(8.0)
+        .fill(p.hover)
+        .border(1.0, p.border)
+        .role("note")
+        .label(UNOFFICIAL_NOTICE)
+        .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.text_muted))
+        .child(
+            text(UNOFFICIAL_NOTICE)
+                .font(notion_ui::TextStyles::CHROME_SMALL)
+                .color(p.text_muted)
+                .wrap()
+                .grow(1.0),
+        );
+
     col().w_full().h_full().center().fill(p.sidebar_bg).child(
         col()
             .key("onboarding-card")
@@ -567,19 +594,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .gap(10.0)
                     .center()
                     .child(
-                        row()
-                            .size(44.0, 44.0)
-                            .center()
-                            .fill(p.button)
-                            .radius(12.0)
-                            .child(
-                                text("N")
-                                    .font(notion_ui::TextStyles::CHROME_TITLE)
-                                    .color(p.button_text),
-                            ),
-                    )
-                    .child(
-                        text("Notion (Rune)")
+                        text("Rotion")
                             .font(notion_ui::TextStyles::CHROME_TITLE)
                             .color(p.text),
                     )
@@ -589,7 +604,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                             .color(p.text_muted),
                     ),
             )
-            .child(row().h(4.0))
+            .child(notice)
             .child(login)
             .child(token_toggle)
             .children(token_form)

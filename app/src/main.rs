@@ -1,4 +1,4 @@
-//! Notion Rune: the app entry point. State, poll and keyboard routing
+//! Rotion: the app entry point. State, poll and keyboard routing
 //! live here; the shell's views are in shell.rs.
 
 //! The scene fixture is one deep json! literal.
@@ -46,7 +46,7 @@ fn spec() -> AppSpec<AppState> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Notion (Rune)", (1280.0, 800.0), AppState::new, shell::root_view)
+        ..AppSpec::new("Rotion", (1280.0, 800.0), AppState::new, shell::root_view)
     }
 }
 
@@ -54,7 +54,7 @@ fn main() {
     // `--version` prints and exits before anything starts: the updater runs a staged build this
     // way once, so macOS checks the new executable before the restart, not during it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("notion-rune {}", updater::VERSION);
+        println!("rotion {}", updater::VERSION);
         return;
     }
     let app = App::new(spec())

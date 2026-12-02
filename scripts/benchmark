@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Measures the official Notion app against Notion (Rune) on this Mac and writes
+# Measures the official Notion app against Rotion on this Mac and writes
 # website/src/data/benchmark.json, which the website renders.
 #
 #   scripts/benchmark                 5 runs per app (plus one warm-up)
 #   RUNS=10 scripts/benchmark
-#   NOTION=/Applications/Notion.app RUNE="/Applications/Notion (Rune).app" scripts/benchmark
+#   NOTION=/Applications/Notion.app RUNE="/Applications/Rotion.app" scripts/benchmark
 #
 # Both apps get launched and quit repeatedly; quit them first and stay off the
 # keyboard while it runs. Both should be signed in, so "ready" means a loaded page.
@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 RUNS="${RUNS:-5}"
 NOTION="${NOTION:-/Applications/Notion.app}"
-RUNE="${RUNE:-/Applications/Notion (Rune).app}"
+RUNE="${RUNE:-/Applications/Rotion.app}"
 OUT="website/src/data/benchmark.json"
 BIN="target/benchmark/bench"
 
@@ -36,8 +36,8 @@ runtime="target/benchmark/runtime.json"
 disk_mb() { du -sk "$1" | awk '{printf "%.1f", $1/1024}'; }
 head_mb() { curl -sIL "$1" | tr -d '\r' | awk 'tolower($1)=="content-length:" && $2>0 {n=$2} END{if(n) printf "%.2f", n/1048576; else printf "null"}' | awk '{ if ($1=="null") print; else printf "%.1f", $1 }'; }
 
-rune_tag="$(curl -sI https://github.com/wanner-work/notion-rune/releases/latest | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r' | sed 's#.*/tag/##')"
-rune_dmg="https://github.com/wanner-work/notion-rune/releases/download/${rune_tag}/Notion-Rune-${rune_tag#v}-macos-arm64.dmg"
+rune_tag="$(curl -sI https://github.com/wanner-work/rotion/releases/latest | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r' | sed 's#.*/tag/##')"
+rune_dmg="https://github.com/wanner-work/rotion/releases/download/${rune_tag}/Rotion-${rune_tag#v}-macos-arm64.dmg"
 notion_feed="https://desktop-release.notion-static.com/arm64-mac.yml"
 notion_dmg="https://desktop-release.notion-static.com/$(curl -sL "$notion_feed" | awk '/url: .*arm64\.dmg/{print $3; exit}')"
 

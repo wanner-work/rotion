@@ -5,12 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-~/.cargo/bin/cargo build -p notion-rune
+~/.cargo/bin/cargo build -p rotion
 out="website/public/screens"
 tmp="$(mktemp -d)"
 mkdir -p "$out"
 for scene in showcase showcase-db; do
-  ./target/debug/notion-rune --scene "$scene" --snap "$tmp/$scene.png" \
+  ./target/debug/rotion --scene "$scene" --snap "$tmp/$scene.png" \
     --size 1440x900 --scale 2 --theme dark --settle > /dev/null
   if command -v cwebp > /dev/null; then
     cwebp -quiet -q 86 "$tmp/$scene.png" -o "$out/$scene.webp"

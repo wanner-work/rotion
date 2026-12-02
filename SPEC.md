@@ -1,4 +1,4 @@
-# Notion Rune – Spezifikation V1
+# Rotion – Spezifikation V1
 
 Native macOS-App für Notion, gebaut mit [Rune](https://github.com/anomalyco/rune). Architektur- und Performance-Muster stammen aus [opencode-rune](https://github.com/anomalyco/opencode-rune).
 **Oberstes Ziel:** Das Bearbeiten von Seiten soll sich **genau wie der Notion-Editor** anfühlen. Referenz ist das beobachtete Verhalten von Notion (Web-Client `23.13.20261130`). Bei Zweifeln gilt das Verhalten in Notion.
@@ -17,7 +17,7 @@ Grundlage dieser Spezifikation sind drei Dinge: die Grilling-Session, die Rune-A
   - **Schriften:** im Editor SF Pro und SF Mono wie bei Notion, im Chrome Inter.
   - **Seitenformat** aus Notion (Font Default/Serif/Mono, Small text, Full width) wird **ignoriert**: immer Default.
   - **Farben** (Annotationen, Callouts, Select-Tags): **eigene Palette**, die Notions 10 Farbnamen auf die opencode-rune-Ästhetik abbildet, für Hell und Dunkel.
-- **Ort:** Cargo-Workspace in diesem Verzeichnis, Bundle-ID `com.wanner.notionrune`, Git-Repo **nur lokal**. Der Rune-Fork liegt als lokaler Checkout unter `vendor/rune`, die Patches sind Commits auf einem eigenen Branch.
+- **Ort:** Cargo-Workspace in diesem Verzeichnis, Bundle-ID `com.wanner.rotion`, Git-Repo **nur lokal**. Der Rune-Fork liegt als lokaler Checkout unter `vendor/rune`, die Patches sind Commits auf einem eigenen Branch.
 - **Tests:** Headless-Snapshots mit Rune (`--snap`, `--script`, `--tree`). **Ausnahme:** Golden-Tests für die Editor-Geometrie (eigenes Layout gegen Runtime) und für das Op-Mapping gegen die Mitschnitte.
 - **Performance:** keine harten Budgets. Regel: niemals Disk- oder Netz-I/O im UI-Thread.
 

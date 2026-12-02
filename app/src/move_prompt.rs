@@ -53,7 +53,7 @@ pub fn overlay(s: &AppState, pal: &'static Pal) -> Option<El> {
         .gap(10.0)
         .child(text("Move to Applications?").font(T::CHROME_TITLE).color(pal.text))
         .child(
-            text("Notion (Rune) is running from outside your Applications folder. Move it there to open it from Launchpad and Spotlight, and so it can keep itself up to date.")
+            text("Rotion is running from outside your Applications folder. Move it there to open it from Launchpad and Spotlight, and so it can keep itself up to date.")
                 .font(T::CHROME)
                 .color(pal.text_muted)
                 .wrap(),
@@ -159,7 +159,7 @@ fn illustration(s: &AppState, pal: &'static Pal) -> El {
         );
     let captions = row()
         .w(TRACK + 40.0)
-        .child(col().w(TILE + 40.0).center().child(caption("Notion (Rune)")))
+        .child(col().w(TILE + 40.0).center().child(caption("Rotion")))
         .child(row().grow(1.0))
         .child(col().w(TILE + 40.0).center().child(caption("Applications")));
     col()

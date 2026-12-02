@@ -31,7 +31,7 @@ pub mod mac;
 pub mod move_app;
 
 /// The GitHub repository releases are published to.
-pub const REPO: &str = "wanner-work/notion-rune";
+pub const REPO: &str = "wanner-work/rotion";
 /// The release asset the app reads.
 pub const MANIFEST_ASSET: &str = "latest.json";
 /// The Ed25519 public key release manifests are signed with (hex). Its private half is the
@@ -63,7 +63,8 @@ pub struct Manifest {
     pub signature: String,
 }
 
-/// The bytes the release key signs: binds the version to the exact archive.
+/// The bytes the release key signs: binds the version to the exact archive. The prefix keeps
+/// the project's former name; changing it would invalidate every signature already published.
 pub fn signed_message(version: &str, sha256: &str, size: u64) -> Vec<u8> {
     format!("notion-rune-update:v1\n{version}\n{sha256}\n{size}").into_bytes()
 }
@@ -186,7 +187,7 @@ fn agent(timeout: Duration, url: &str) -> ureq::Agent {
 }
 
 fn user_agent(version: &str) -> String {
-    format!("notion-rune/{version}")
+    format!("rotion/{version}")
 }
 
 /// The latest release's manifest, checked.

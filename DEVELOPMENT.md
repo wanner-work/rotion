@@ -1,6 +1,6 @@
 # Development
 
-Everything technical about Notion (Rune). For what it is and where to get it, see
+Everything technical about Rotion. For what it is and where to get it, see
 the [README](README.md).
 
 ## Overview
@@ -10,7 +10,7 @@ The chrome (sidebar, tabs, quick find, databases) follows the dense, keyboard-fi
 opencode-rune style with Inter; the page area renders with Notion's own metrics.
 UI language is English; light and dark follow the system.
 
-This repository is a Cargo workspace; the `app` crate (`notion-rune`) is the
+This repository is a Cargo workspace; the `app` crate (`rotion`) is the
 application shell around the sibling crates:
 
 | Crate | Role |
@@ -25,8 +25,8 @@ application shell around the sibling crates:
 ## Build & run
 
 ```sh
-~/.cargo/bin/cargo build -p notion-rune          # debug build
-~/.cargo/bin/cargo run -p notion-rune            # run the windowed app
+~/.cargo/bin/cargo build -p rotion          # debug build
+~/.cargo/bin/cargo run -p rotion            # run the windowed app
 ```
 
 The first frame renders immediately (splash); the keychain/session load starts
@@ -40,11 +40,11 @@ when the site allows them); if your login method is blocked, paste `token_v2` an
 The binary ships Rune's tooling in debug builds:
 
 ```sh
-./target/debug/notion-rune --list-scenes
-./target/debug/notion-rune --scene shell       --snap /tmp/shell.png  --size 1280x800 --scale 2 --theme light
-./target/debug/notion-rune --scene db          --snap /tmp/db.png     --size 1280x800 --scale 2 --theme dark
-./target/debug/notion-rune --scene quick-find  --snap /tmp/find.png   --size 1280x800
-./target/debug/notion-rune --scene onboarding  --snap /tmp/login.png --size 1280x800
+./target/debug/rotion --list-scenes
+./target/debug/rotion --scene shell       --snap /tmp/shell.png  --size 1280x800 --scale 2 --theme light
+./target/debug/rotion --scene db          --snap /tmp/db.png     --size 1280x800 --scale 2 --theme dark
+./target/debug/rotion --scene quick-find  --snap /tmp/find.png   --size 1280x800
+./target/debug/rotion --scene onboarding  --snap /tmp/login.png --size 1280x800
 ```
 
 Scenes: `onboarding`, `shell` (sidebar + tabs + page), `quick-find` (Cmd-P palette),
@@ -56,16 +56,16 @@ Unit tests (sidebar tree, tab history, fuzzy matcher, write-queue state machine,
 record merging, database cells/sort):
 
 ```sh
-~/.cargo/bin/cargo test -p notion-rune
+~/.cargo/bin/cargo test -p rotion
 ```
 
 ## Bundling
 
 ```sh
-scripts/mac-app          # release build + ad-hoc signed ~/Applications/Notion Rune.app
+scripts/mac-app          # release build + ad-hoc signed ~/Applications/Rotion.app
 ```
 
-Installs `Notion Rune.app` (bundle id `com.wanner.notionrune`) via Rune's installer,
+Installs `Rotion.app` (bundle id `com.wanner.rotion`) via Rune's installer,
 ad-hoc signed, without hardened runtime or notarization.
 
 ## Releases & over-the-air updates
@@ -76,7 +76,7 @@ scripts/release 0.2.0    # bump version, export Rune patches, commit, tag v0.2.0
 
 The tag starts `.github/workflows/release.yml` on GitHub: it rebuilds `vendor/rune` from
 the public Rune commit in `vendor/rune-patches/BASE` plus the patches there, builds
-`Notion (Rune).app`, signs it with the Developer ID certificate (hardened runtime), has Apple
+`Rotion.app`, signs it with the Developer ID certificate (hardened runtime), has Apple
 notarize it and staples the ticket, packs the update zip and the disk image
 (`scripts/bundle-app`, a Finder window with the app, an Applications link and the background
 from `app/examples/dmg-background.rs`, notarized too), writes a `latest.json` signed with the
@@ -89,7 +89,7 @@ Started outside the Applications folders (from the disk image, Downloads), the a
 move itself there (`app/src/move_prompt.rs`, `notion_update::move_app`): it copies itself to
 `/Applications` (asking for an administrator password if needed), trashes the original or
 ejects the disk image, and restarts from there. "Don't ask again" sets
-`defaults write com.wanner.notionrune MoveToApplicationsSuppressed -bool true`.
+`defaults write com.wanner.rotion MoveToApplicationsSuppressed -bool true`.
 A Developer ID signed app only installs updates signed by the same team and accepted by
 Gatekeeper.
 
@@ -97,7 +97,7 @@ Installed apps (`crates/notion-update`, `app/src/updater.rs`, after opencode-run
 read `releases/latest/download/latest.json` 10 s after launch and every two hours, check
 the signature against the public key compiled in, download and verify the zip (size,
 SHA-256, bundle id, version, code signature) in the background, then show **Restart to
-update** in the titlebar; quitting installs it too. **Notion (Rune) › Check for Updates…**
+update** in the titlebar; quitting installs it too. **Rotion › Check for Updates…**
 checks at once. Versions with a pre-release part (`0.2.0-beta.1`) become GitHub
 pre-releases, which apps ignore.
 
@@ -150,19 +150,19 @@ comments, spellcheck. The app sends no telemetry, presence or page-visit signals
 
 ## Caution
 
-Notion Rune uses Notion's internal, undocumented web API for personal use.
+Rotion uses Notion's internal, undocumented web API for personal use.
 Expect breakage when Notion changes its API (the write path has a kill switch
 that turns the app read-only and says so).
 ## Website
 
-The landing page at [notion-rune.wanner.work](https://notion-rune.wanner.work) lives in
+The landing page at [rotion.wanner.work](https://rotion.wanner.work) lives in
 `website/` (Vite, React, Tailwind; see [website/README.md](website/README.md) and the
 design brief in [website/DESIGN.md](website/DESIGN.md)). Vercel builds it from `main`
-(project `wanner-work/notion-rune`, Root Directory `website`) whenever `website/` or
+(project `wanner-work/rotion`, Root Directory `website`) whenever `website/` or
 `Cargo.toml` changes.
 
 ```sh
-scripts/benchmark          # measure Notion vs Notion (Rune) → website/src/data/benchmark.json
+scripts/benchmark          # measure Notion vs Rotion → website/src/data/benchmark.json
 scripts/website-screens    # app screenshots from the showcase scenes → website/public/screens
 cd website && pnpm images  # social image (public/og.png) and docs/assets/readme.png
 ```

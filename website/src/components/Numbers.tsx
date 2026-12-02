@@ -20,7 +20,7 @@ export default function Numbers({ benchmark }: Props) {
 
       <div
         role="table"
-        aria-label="Notion compared with Notion (Rune)"
+        aria-label="Notion compared with Rotion"
         className="mt-12 overflow-hidden rounded-lg border border-line bg-surface"
       >
         <div
@@ -37,7 +37,7 @@ export default function Numbers({ benchmark }: Props) {
             role="columnheader"
             className="bg-accent/[0.04] px-6 py-4 text-accent"
           >
-            Notion (Rune) {rune.version}
+            Rotion {rune.version}
           </p>
           <p role="columnheader" className="px-6 py-4 text-right text-fg-3">
             Difference

@@ -32,7 +32,7 @@ export default function Problems({ notion, rune }: Props) {
     {
       stat: 'AI',
       unit: 'in every corner',
-      versus: 'Rune: none',
+      versus: 'Rotion: none',
       title: 'Prompts you did not ask for.',
       text: 'Ask-AI buttons, AI hints in empty lines, AI in the sidebar and the slash menu. In the way when you only want to write.'
     }

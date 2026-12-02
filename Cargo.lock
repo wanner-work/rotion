@@ -2065,31 +2065,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "notion-rune"
-version = "0.1.3"
-dependencies = [
- "blake3",
- "chrono",
- "chrono-tz",
- "crossbeam-channel",
- "iana-time-zone",
- "log",
- "notion-api",
- "notion-editor",
- "notion-model",
- "notion-store",
- "notion-ui",
- "notion-update",
- "rune",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
- "uuid",
-]
-
-[[package]]
 name = "notion-store"
 version = "0.1.3"
 dependencies = [
@@ -3184,6 +3159,31 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rotion"
+version = "0.1.3"
+dependencies = [
+ "blake3",
+ "chrono",
+ "chrono-tz",
+ "crossbeam-channel",
+ "iana-time-zone",
+ "log",
+ "notion-api",
+ "notion-editor",
+ "notion-model",
+ "notion-store",
+ "notion-ui",
+ "notion-update",
+ "rune",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

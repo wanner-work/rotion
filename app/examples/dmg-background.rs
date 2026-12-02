@@ -3,8 +3,8 @@
 //! arrow between them and a hint below. Rendered with Rune:
 //!
 //! ```sh
-//! cargo run -p notion-rune --example dmg-background -- --snap app/dmg/background.png --size 660x400 --scale 1
-//! cargo run -p notion-rune --example dmg-background -- --snap app/dmg/background@2x.png --size 660x400 --scale 2
+//! cargo run -p rotion --example dmg-background -- --snap app/dmg/background.png --size 660x400 --scale 1
+//! cargo run -p rotion --example dmg-background -- --snap app/dmg/background@2x.png --size 660x400 --scale 2
 //! tiffutil -cathidpicheck app/dmg/background.png app/dmg/background@2x.png -out app/dmg/background.tiff
 //! ```
 
@@ -28,7 +28,7 @@ fn view(_: &(), _: &mut Cx<()>) -> El {
         .w(660.0)
         .center()
         .gap(4.0)
-        .child(text("Drag Notion (Rune) into Applications").font(T::CHROME_LARGE).color(oklch(0.35, 0.03, 265.0)))
+        .child(text("Drag Rotion into Applications").font(T::CHROME_LARGE).color(oklch(0.35, 0.03, 265.0)))
         .child(text("Then open it from Launchpad or Spotlight. It keeps itself up to date.").font(T::CHROME_SMALL).color(oklch(0.5, 0.03, 265.0)));
     // Soft glows behind where Finder puts the two icons.
     let glow = |x: f32, hue: f32| {

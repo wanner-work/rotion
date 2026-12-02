@@ -34,7 +34,7 @@ export default function MetricRow({ metric, notion, rune }: Props) {
         {
           value: b,
           bar: 'bg-accent',
-          name: 'Notion (Rune)',
+          name: 'Rotion',
           cell: 'bg-accent/[0.04]'
         }
       ].map((item) => (

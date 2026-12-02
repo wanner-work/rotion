@@ -49,7 +49,7 @@ pub struct Pal {
 impl Pal {
     fn load(dark: bool) -> Self {
         let theme = Theme::from_json(include_str!("../assets/theme.json"), dark)
-            .expect("embedded Notion Rune theme");
+            .expect("embedded Rotion theme");
         let token = |name: &str| theme.authored(name).expect("missing embedded theme token");
         Self {
             dark,

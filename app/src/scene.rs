@@ -275,7 +275,7 @@ fn world() -> serde_json::Value {
                     "content": ["b-h1", "b-intro", "b-b1", "b-b2", "b-t1", "b-t2", "b-quote", "b-code", "b-div", "b-toggle", "b-child", "b-inline-db"],
                 } } },
                 "b-h1": { "value": { "value": { "id": "b-h1", "type": "header", "alive": true, "version": 2,
-                    "properties": { "title": [["Welcome to Notion Rune"]] } } } },
+                    "properties": { "title": [["Welcome to Rotion"]] } } } },
                 "b-intro": { "value": { "value": { "id": "b-intro", "type": "text", "alive": true, "version": 4,
                     "properties": { "title": [
                         ["This page is rendered "],
@@ -323,7 +323,7 @@ fn world() -> serde_json::Value {
                 "page-lab": { "value": { "value": { "id": "page-lab", "version": 4, "type": "page", "alive": true,
                     "parent_id": "page-projects", "parent_table": "block",
                     "format": { "page_icon": "🧪" },
-                    "properties": { "title": [["Notion Rune Lab"]] } } } },
+                    "properties": { "title": [["Rotion Lab"]] } } } },
                 "page-notes": { "value": { "value": { "id": "page-notes", "version": 2, "type": "page", "alive": true,
                     "format": { "page_icon": "📝" },
                     "properties": { "title": [["Notes"]] } } } },
@@ -409,7 +409,7 @@ fn cached(s: &mut AppState) {
 /// The "Move to Applications?" dialog over the shell, with the real app icon.
 fn move_prompt(s: &mut AppState) {
     install_world(s);
-    let icon = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/icon/notion-rune.icns")).ok();
+    let icon = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/icon/rotion.icns")).ok();
     crate::updater::show_move_prompt(s, icon);
 }
 

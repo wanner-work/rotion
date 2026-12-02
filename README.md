@@ -1,19 +1,19 @@
 <p align="center">
-  <a href="https://notion-rune.wanner.work">
-    <img src="docs/assets/readme.png" alt="Notion (Rune): Notion, without the jumping around." width="100%">
+  <a href="https://rotion.wanner.work">
+    <img src="docs/assets/readme.png" alt="Rotion: your Notion workspace, without the jumping around." width="100%">
   </a>
 </p>
 
-<h1 align="center">Notion (Rune)</h1>
+<h1 align="center">Rotion</h1>
 
 <p align="center">
-  An unofficial Notion client for macOS, written in Rust.<br>
+  An unofficial client for Notion on macOS, written in Rust.<br>
   No Electron, no layout shifts, no AI in your way.
 </p>
 
 <p align="center">
-  <a href="https://notion-rune.wanner.work"><b>Website</b></a> ·
-  <a href="https://github.com/wanner-work/notion-rune/releases/latest"><b>Download</b></a> ·
+  <a href="https://rotion.wanner.work"><b>Website</b></a> ·
+  <a href="https://github.com/wanner-work/rotion/releases/latest"><b>Download</b></a> ·
   <a href="DEVELOPMENT.md">Development</a>
 </p>
 
@@ -22,7 +22,7 @@
 - **Instant.** The first frame is drawn right away, pages come from a local copy.
 - **Steady.** Pages are laid out before they are drawn, so nothing jumps while it loads.
 - **Small.** Under 20 MB to download, one process, a fraction of the memory.
-  The [measured numbers](https://notion-rune.wanner.work/#numbers) are on the website.
+  The [measured numbers](https://rotion.wanner.work/#numbers) are on the website.
 - **Private.** No telemetry. It talks to Notion for your workspace and to GitHub for updates.
 
 Requires macOS 13 or later on Apple Silicon. Download the `.dmg`, drag the app into

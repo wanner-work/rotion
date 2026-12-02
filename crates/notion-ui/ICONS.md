@@ -1,6 +1,6 @@
 # Icons
 
-Notion Rune draws chrome icons from the vendored **Lucide** set (v1.84.0,
+Rotion draws chrome icons from the vendored **Lucide** set (v1.84.0,
 ISC — see [assets/icons/lucide/LICENSE](assets/icons/lucide/LICENSE)). They are
 real SVG strokes, not font glyphs, so they stay crisp at 1×/2× and take the
 surrounding text colour.

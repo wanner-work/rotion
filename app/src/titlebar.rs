@@ -156,7 +156,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
 fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
     use crate::updater::Status;
     let (label, help, primary) = match &s.updater.status {
-        Status::Ready { version } => ("Restart to update".to_owned(), format!("Notion (Rune) {version} is ready to install"), true),
+        Status::Ready { version } => ("Restart to update".to_owned(), format!("Rotion {version} is ready to install"), true),
         Status::Blocked { version, why } => (format!("Update {version} available"), why.clone(), false),
         _ => return None,
     };

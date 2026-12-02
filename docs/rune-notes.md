@@ -1,4 +1,4 @@
-# Rune API notes for Notion Rune
+# Rune API notes for Rotion
 
 Verified against the local **vendor/rune** checkout on **notion-rune** and the read-only **opencode-rune-ref** checkout. Paths below are relative to those roots unless absolute. **The local fork contains both planned patches**: (P1) **rune::text::measure::with_text_system**, **wrap_width_px** and **TextSystem::layout_epoch** are public; (P2) retained text layouts and hit-test origins are available through **Runtime::text_flow** / **Tx::text_flow**. See [docs/rune-text-layout.md](rune-text-layout.md) for the worked geometry/API contract and a compiling-style example. Do not prefer upstream Rune docs over these notes.
 Rune's frame model is single-threaded: views, handlers, layout, poll and animation sampling run on the UI thread. **AppHandle** and **Waker** are the safe ways to wake it from workers. No app disk or network I/O belongs in **init**, **view**, handlers or **poll**.
@@ -37,7 +37,7 @@ fn main() {
     let spec = AppSpec {
         scenes: &[("loaded", |s: &mut State| s.loaded = true)],
         setup: Some(setup), poll: Some(poll), on_key: Some(on_key),
-        ..AppSpec::new("Notion Rune", (1280.0, 800.0), State::new, view)
+        ..AppSpec::new("Rotion", (1280.0, 800.0), State::new, view)
     };
     App::new(spec)
         .titlebar(Titlebar::new(44.0).traffic_lights(16.0, 15.0))
@@ -1113,7 +1113,7 @@ assert!(rt.find("page-roadmap").is_some());
 Use **Runtime::text_flow**, **text_offset_at**, **text_line** and **presented** for geometry goldens. The in-memory clipboard (**rune::clipboard::memory()**) plus **rt.use_clipboard(&board)** avoids OS clipboard dependencies; see **examples/rich-clipboard/src/main.rs** tests.
 ## 8. opencode-rune patterns worth porting
 
-The reference checkout is read-only. These are patterns, not dependencies Notion Rune should inherit wholesale.
+The reference checkout is read-only. These are patterns, not dependencies Rotion should inherit wholesale.
 ### Sidebar
 
 Files:
@@ -1216,16 +1216,16 @@ Entry point: **vendor/rune/scripts/mac-app**, a wrapper for **scripts/mac_app_in
 ~~~sh
 ~/.cargo/bin/cargo build --release -p app
 vendor/rune/scripts/mac-app \
-  --name "Notion Rune" \
-  --id com.wanner.notionrune \
-  --exe notion-rune \
-  --bin target/release/notion-rune \
+  --name "Rotion" \
+  --id com.wanner.rotion \
+  --exe rotion \
+  --bin target/release/rotion \
   --no-rune-ready
 ~~~
-This installs **~/Applications/Notion Rune.app** with:
-- **Contents/MacOS/notion-rune**
-- **Contents/Info.plist** (**CFBundleIdentifier=com.wanner.notionrune**, **CFBundleExecutable=notion-rune**, **LSMinimumSystemVersion=13.0**, high-resolution enabled)
+This installs **~/Applications/Rotion.app** with:
+- **Contents/MacOS/rotion**
+- **Contents/Info.plist** (**CFBundleIdentifier=com.wanner.rotion**, **CFBundleExecutable=rotion**, **LSMinimumSystemVersion=13.0**, high-resolution enabled)
 - optional **Contents/Resources/icon.icns** via **--icon path/to/icon.icns**
 Ad-hoc signing is the default: **codesign --force --sign - \<bundle\>**. **MAC_APP_SIGN** selects another identity; if that signing fails, the script falls back to ad hoc. It does not add Hardened Runtime, timestamp or entitlements and is not notarizable.
-**--no-rune-ready** skips the replacement readiness receipt requirement. Without it, the app must implement Rune's ready-receipt protocol within 15 seconds. The installer stages beside the live bundle, takes an install lock, asks a running app to quit, atomically exchanges bundles, launches, and rolls back on failure. Arguments after **--** are passed to the app. Use **--only-relaunch** to update without opening a closed app, or **--bundle 'path/to/Notion Rune.app'** to install an already signed bundle unchanged.
-**opencode-rune-ref/apps/desktop/scripts/bundle.sh** shows the minimal wrapper pattern: set **BUNDLE_ID**, then call **scripts/mac-app --name ... --id ... --exe ... --bin ... --icon ...**. Notion should use bundle ID **com.wanner.notionrune** from the spec.
+**--no-rune-ready** skips the replacement readiness receipt requirement. Without it, the app must implement Rune's ready-receipt protocol within 15 seconds. The installer stages beside the live bundle, takes an install lock, asks a running app to quit, atomically exchanges bundles, launches, and rolls back on failure. Arguments after **--** are passed to the app. Use **--only-relaunch** to update without opening a closed app, or **--bundle 'path/to/Rotion.app'** to install an already signed bundle unchanged.
+**opencode-rune-ref/apps/desktop/scripts/bundle.sh** shows the minimal wrapper pattern: set **BUNDLE_ID**, then call **scripts/mac-app --name ... --id ... --exe ... --bin ... --icon ...**. Notion should use bundle ID **com.wanner.rotion** from the spec.

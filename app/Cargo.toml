@@ -1,5 +1,5 @@
 [package]
-name = "notion-rune"
+name = "rotion"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

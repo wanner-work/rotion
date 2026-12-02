@@ -1,14 +1,14 @@
 //! Session storage in the macOS Keychain.
 //!
 //! The whole session is serialized as one JSON blob in a single keychain item
-//! (service "com.wanner.notionrune", user "session"). Only this module talks
+//! (service "com.wanner.rotion", user "session"). Only this module talks
 //! to the keychain; call it from a worker thread, never from the UI thread
 //! (keychain access can block on user interaction).
 
 use crate::{session::Session, Error};
 
 /// Keychain service name (the app's bundle id).
-pub const KEYCHAIN_SERVICE: &str = "com.wanner.notionrune";
+pub const KEYCHAIN_SERVICE: &str = "com.wanner.rotion";
 /// Keychain item user/account name.
 pub const KEYCHAIN_USER: &str = "session";
 

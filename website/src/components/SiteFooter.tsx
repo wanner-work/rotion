@@ -10,7 +10,7 @@ export default function SiteFooter({ version, measuredAt }: Props) {
     <footer className="grid gap-6 border-t border-line py-10 md:grid-cols-12">
       <div className="flex items-center gap-2.5 md:col-span-3">
         <img src="./icon.png" alt="" width={20} height={20} />
-        <span className="text-caption font-semibold">Notion (Rune)</span>
+        <span className="text-caption font-semibold">Rotion</span>
       </div>
       <dl className="grid grid-cols-2 gap-4 font-mono text-mono sm:grid-cols-4 md:col-span-6">
         <div>
@@ -59,7 +59,7 @@ export default function SiteFooter({ version, measuredAt }: Props) {
       </div>
       <div className="flex max-w-[760px] flex-col gap-2 text-caption text-fg-3 md:col-span-12">
         <p>
-          Provided as is, without warranty of any kind. You use Notion (Rune)
+          Provided as is, without warranty of any kind. You use Rotion
           entirely at your own risk; we take no responsibility for lost data,
           damage or any other consequences of using it.
         </p>

@@ -1,4 +1,4 @@
-//! Local persistent storage for Notion Rune.
+//! Local persistent storage for Rotion.
 //!
 //! A single SQLite database per user (notion.sqlite, WAL mode, synchronous = NORMAL) holds:
 //!
@@ -58,9 +58,9 @@ pub enum Error {
     Closed,
 }
 
-/// The application-support data directory: ~/Library/Application Support/com.wanner.notionrune.
+/// The application-support data directory: ~/Library/Application Support/com.wanner.rotion.
 pub fn data_dir() -> Option<PathBuf> {
-    ProjectDirs::from("com", "wanner", "notionrune").map(|dirs| dirs.data_dir().to_path_buf())
+    ProjectDirs::from("com", "wanner", "rotion").map(|dirs| dirs.data_dir().to_path_buf())
 }
 
 /// The per-user data directory: data_dir()/users/<user_id>.

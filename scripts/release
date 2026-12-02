@@ -6,7 +6,7 @@
 # Sets the workspace version, refreshes vendor/rune-patches, commits "Release v0.2.0", tags
 # v0.2.0 and pushes both. The Release workflow (.github/workflows/release.yml) then builds the
 # bundle on GitHub, signs the update manifest and publishes the GitHub release; installed apps
-# see it within two hours (or at once via Notion (Rune) › Check for Updates…).
+# see it within two hours (or at once via Rotion › Check for Updates…).
 # A version with a pre-release part (0.2.0-beta.1) is published as a pre-release, which
 # installed apps ignore.
 set -euo pipefail
@@ -47,8 +47,8 @@ scripts/rune-vendor export
 
 git add Cargo.toml Cargo.lock vendor/rune-patches
 git commit --quiet -m "Release $TAG"
-git tag -a "$TAG" -m "Notion (Rune) $VERSION"
+git tag -a "$TAG" -m "Rotion $VERSION"
 
 echo "==> push"
 git push origin HEAD "$TAG"
-echo "Pushed $TAG: https://github.com/wanner-work/notion-rune/actions"
+echo "Pushed $TAG: https://github.com/wanner-work/rotion/actions"

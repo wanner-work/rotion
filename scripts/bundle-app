@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds the distributable "Notion (Rune).app", the zip the updater downloads and the disk image
+# Builds the distributable "Rotion.app", the zip the updater downloads and the disk image
 # people install from, into dist/:
 #
 #   scripts/bundle-app              cargo build --release, then bundle
-#   scripts/bundle-app --no-build   bundle target/release/notion-rune as it is
+#   scripts/bundle-app --no-build   bundle target/release/rotion as it is
 #
 # Signing (both optional; without them the app is ad-hoc signed and not notarized):
 #   MAC_APP_SIGN       a "Developer ID Application: …" identity in the keychain: hardened runtime,
@@ -17,8 +17,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO="${CARGO:-cargo}"
-NAME="Notion (Rune)"
-ID="com.wanner.notionrune"
+NAME="Rotion"
+ID="com.wanner.rotion"
 OUT="$ROOT/dist"
 cd "$ROOT"
 
@@ -32,16 +32,16 @@ if [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTAR
 fi
 
 if [ "${1:-}" != "--no-build" ]; then
-  "$CARGO" build --release -p notion-rune >&2
+  "$CARGO" build --release -p rotion >&2
 fi
 
 APP="$OUT/$NAME.app"
-ZIP="$OUT/Notion-Rune-$VERSION-macos-arm64.zip"
-DMG="$OUT/Notion-Rune-$VERSION-macos-arm64.dmg"
+ZIP="$OUT/Rotion-$VERSION-macos-arm64.zip"
+DMG="$OUT/Rotion-$VERSION-macos-arm64.dmg"
 rm -rf "$APP" "$ZIP" "$DMG"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/notion-rune "$APP/Contents/MacOS/notion-rune"
-cp app/icon/notion-rune.icns "$APP/Contents/Resources/icon.icns"
+cp target/release/rotion "$APP/Contents/MacOS/rotion"
+cp app/icon/rotion.icns "$APP/Contents/Resources/icon.icns"
 # The About panel shows Credits.rtf under the version (Rune, OpenCode Rune, not affiliated with Notion).
 cp app/bundle/Credits.rtf "$APP/Contents/Resources/Credits.rtf"
 # The build number: commits on this branch (the About panel shows "Version 0.2.0 (123)").
@@ -55,7 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$ID</string>
-  <key>CFBundleExecutable</key><string>notion-rune</string>
+  <key>CFBundleExecutable</key><string>rotion</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -101,7 +101,7 @@ if [ ! -x "$VENV/bin/dmgbuild" ]; then
   "$VENV/bin/pip" install --quiet "dmgbuild>=1.6" >&2
 fi
 "$VENV/bin/dmgbuild" -s app/dmg/settings.py \
-  -D app="$APP" -D background="$ROOT/app/dmg/background.tiff" -D icon="$ROOT/app/icon/notion-rune.icns" \
+  -D app="$APP" -D background="$ROOT/app/dmg/background.tiff" -D icon="$ROOT/app/icon/rotion.icns" \
   "$NAME" "$DMG" >&2
 if [ "$IDENTITY" != "-" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG" >&2

@@ -352,7 +352,7 @@ fn main() {
                 false
             }
         }),
-        ..AppSpec::new("Notion Rune · Gallery", (900.0, 600.0), Gallery::new, view)
+        ..AppSpec::new("Rotion · Gallery", (900.0, 600.0), Gallery::new, view)
     };
     App::new(spec).srgb_blend(true).run();
 }

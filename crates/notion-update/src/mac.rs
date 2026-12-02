@@ -61,7 +61,7 @@ impl Bundle {
             return Err("Move the app to Applications so it can update itself.".into());
         }
         let parent = app.parent().ok_or("The app has no parent folder.")?;
-        let probe = parent.join(format!(".notion-rune-update-probe-{}", std::process::id()));
+        let probe = parent.join(format!(".rotion-update-probe-{}", std::process::id()));
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -180,7 +180,7 @@ impl Bundle {
     pub fn spawn_relaunch_helper(&self) -> Result<(), String> {
         let pid = std::process::id().to_string();
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", RELAUNCH_HELPER_SCRIPT, "notion-rune-relaunch"])
+        cmd.args(["-c", RELAUNCH_HELPER_SCRIPT, "rotion-relaunch"])
             .arg(&pid)
             .arg(&self.path)
             .current_dir("/")

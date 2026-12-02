@@ -22,7 +22,7 @@ export default function Closing({ downloadMB }: Props) {
             browser around them.
           </p>
           <p className="text-body text-fg-2">
-            <span className="font-semibold text-fg">No telemetry.</span> Rune
+            <span className="font-semibold text-fg">No telemetry.</span> Rotion
             talks to Notion for your workspace and to GitHub to check for
             updates. Nothing else leaves your Mac.
           </p>
@@ -44,7 +44,7 @@ export default function Closing({ downloadMB }: Props) {
         <div className="relative min-h-[320px] overflow-hidden border-t border-line lg:col-span-6 lg:border-t-0 lg:border-l">
           <img
             src="./screens/showcase-db.webp"
-            alt="Notion (Rune) showing a task database with status, owner, area and due date columns."
+            alt="Rotion showing a task database with status, owner, area and due date columns."
             width={2880}
             height={1800}
             className="absolute top-10 left-10 w-[920px] max-w-none rounded-lg border border-line"
