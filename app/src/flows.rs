@@ -749,6 +749,18 @@ impl AppState {
         }
     }
 
+    /// Whether opening `page_id` must load it from Notion. A page created here whose
+    /// creation is still unsent has no `content` yet, but Notion does not know it either:
+    /// loading it then fails with a 400 ("Could not load page") right after Cmd-N / "+".
+    pub(crate) fn page_needs_load(&self, page_id: &str) -> bool {
+        let pointer = ("block".to_owned(), page_id.to_owned());
+        if self.pending_writes.values().any(|touched| touched.contains(&pointer)) {
+            return false;
+        }
+        crate::sidebar_tree::needs_fetch(&self.records, page_id)
+            || crate::sidebar_tree::page_tree_incomplete(&self.records, page_id)
+    }
+
     /// Makes sure the active tab's location is loaded (stale-while-
     /// revalidate) and the db state exists.
     pub fn open_current_page(&mut self, tx: &mut Tx) {
@@ -760,9 +772,7 @@ impl AppState {
         };
         match &entry.location {
             Location::Page(page_id) => {
-                if crate::sidebar_tree::needs_fetch(&self.records, page_id)
-                    || crate::sidebar_tree::page_tree_incomplete(&self.records, page_id)
-                {
+                if self.page_needs_load(page_id) {
                     self.sync.submit_load_page(page_id);
                 }
                 let page_id = page_id.clone();

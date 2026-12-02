@@ -170,3 +170,65 @@ fn cache_rebuild_replaces_older_local_records_and_walks_subpages() {
     assert!(rebuild.is_none_or(|r| r.seen.contains("sub-a")), "{rebuild:?}");
     assert!(local.version > 1);
 }
+
+/// App start: the restored tab's page is drawn at its saved height on its first frame,
+/// not at the top and then jumping down (finish_startup restores the scroll in the same tx).
+#[test]
+fn startup_draws_restored_page_at_saved_scroll() {
+    let mut state = AppState::new();
+    scene::install_world(&mut state);
+    let mut ids = Vec::new();
+    for i in 0..80 {
+        let id = format!("b-long-{i}");
+        let text = format!("Line {i}");
+        let mut crdt = notion_model::CrdtText::empty();
+        crdt.insert_text(&notion_model::ClientId::new(), 0, &text).unwrap();
+        state.records.insert(notion_model::Pointer::block(id.clone(), "space-1"), notion_model::Record::new(serde_json::json!({
+            "id": id, "type": "text", "alive": true, "version": 1,
+            "space_id": "space-1", "parent_id": "page-home", "parent_table": "block",
+            "properties": { "title": [[text]] },
+            "crdt_data": crdt.to_data(), "crdt_format_version": 1
+        }), None));
+        ids.push(id);
+    }
+    let mut page = state.records.get("block", "page-home").unwrap().clone();
+    page.value["content"] = serde_json::json!(ids);
+    state.records.insert(notion_model::Pointer::block("page-home", "space-1"), page);
+    state.tabs.tabs[0].editor.set_scroll_y(900.0);
+    state.phase = crate::state::Phase::Launching;
+    let mut rt = Runtime::new(state, shell::root_view, (1280.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        s.phase = crate::state::Phase::Ready;
+        s.restore_active_scroll(tx);
+        tx.instant();
+    });
+    rt.frame(0.02);
+    let top = rt.find("text-b-long-0").map(|(_, y)| y);
+    assert!(top.is_none_or(|y| y < 0.0), "first frame at the top: {top:?}");
+}
+
+/// Cmd-N: a page whose creation is still unsent is not loaded from Notion (it does not
+/// exist there yet, so loadPageChunk answered 400 and a "Could not load page" toast showed).
+#[test]
+fn new_page_is_not_loaded_before_its_creation_is_sent() {
+    let mut state = AppState::new();
+    scene::install_world(&mut state);
+    let mut rt = Runtime::new(state, shell::root_view, (1280.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let parent = rt.state.current_page().unwrap().to_owned();
+    let mut created = None;
+    rt.update(|s, tx| created = s.create_subpage(&parent, tx));
+    let new_id = created.expect("page created");
+    // Locally the fresh page has no content yet, which on its own means "load it".
+    assert!(rt.state.page_needs_load(&new_id));
+    // While its creation waits in the write queue, it is not loaded.
+    rt.state.track_pending(&serde_json::json!({
+        "id": "tx-new-page",
+        "operations": [{ "pointer": { "table": "block", "id": new_id } }]
+    }));
+    assert!(!rt.state.page_needs_load(&new_id));
+    // Once Notion acknowledged it, loading is allowed again.
+    rt.state.pending_writes.clear();
+    assert!(rt.state.page_needs_load(&new_id));
+}
