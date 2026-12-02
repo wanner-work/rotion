@@ -7,10 +7,12 @@
       .text {
         position: absolute;
         left: 64px;
-        top: 60px;
-        width: 560px;
+        top: 0;
+        bottom: 0;
+        width: 570px;
         display: flex;
         flex-direction: column;
+        justify-content: center;
         gap: 28px;
       }
       h1 {
@@ -22,7 +24,7 @@
       }
       .frame {
         left: 650px;
-        top: 120px;
+        top: 72px;
         width: 900px;
       }
     </style>
@@ -43,11 +45,6 @@
         An unofficial Notion client for macOS, written in Rust. No Electron, no
         layout shifts, no AI in your way.
       </p>
-      <div class="facts">
-        <span><em>{{download}}</em> download</span
-        ><span><em>{{memory}}</em> memory</span
-        ><span><em>{{processes}}</em> process</span>
-      </div>
     </div>
     <div class="frame">
       <img src="../public/screens/showcase.webp" /><span class="lights"
