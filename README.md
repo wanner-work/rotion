@@ -34,5 +34,5 @@ Built with [Rune](https://github.com/anomalyco/rune) by Anomaly, heavily inspire
 > [!NOTE]
 > An independent project, not affiliated with, endorsed by or sponsored by Notion Labs, Inc.
 > Notion is a trademark of Notion Labs, Inc. It uses Notion's internal, undocumented API,
-> which can change at any time. Provided as is under the MIT licence, and used
+> which can change at any time. Provided as is under the [MIT licence](LICENSE), and used
 > entirely at your own risk.
