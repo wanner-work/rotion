@@ -1,0 +1,7 @@
+[
+ {"t":0.1,"type":"secondary-click","key":"db-cell-row-1-title"},
+ {"t":0.3,"type":"tap","key":"db-menu-4"},
+ {"t":0.5,"type":"mark","name":"deleted"},
+ {"t":0.7,"type":"key","name":"z","cmd":true},
+ {"t":0.9,"type":"mark","name":"restored"}
+]

@@ -74,6 +74,9 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 }),
         );
     }
+    if let Some(menu) = &s.db_menu {
+        root = root.child(crate::db::menu::menu(s, pal).anchored(format!("db-handle-{}", menu.page), rune::Side::Bottom, rune::Align::Start, 0.0).modal_tx(true, |s: &mut AppState, tx| { s.db_menu = None; tx.instant(); }));
+    }
     if s.quick_find.open {
         root = root.child(palette::overlay(s, pal));
     }

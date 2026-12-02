@@ -1,12 +1,13 @@
-//! Database views (spec 8, read-only): columns from the collection schema,
-//! rows from queryCollection, local sort, colored pills, new entries.
+//! Database tables: saved server views with optimistic row edits.
 
 pub mod view;
+pub mod interactions;
+pub mod menu;
 pub mod properties;
 pub mod properties_scene;
 
 use notion_model::RecordMap;
-use rustc_hash::FxHashMap;
+
 use serde_json::Value;
 
 /// One table column, joined from the view's table_properties and the
@@ -65,20 +66,16 @@ pub struct DbState {
     pub view_index: usize,
     /// Row block ids in query order.
     pub rows: Vec<String>,
-    /// Local sort from header clicks.
-    pub sort: Option<Sort>,
+    /// Only optimistic edits need client ordering; settled queries keep server order.
+    pub optimistic: bool,
+    pub editing: Option<String>,
+    pub title_edit: rune::TextEdit,
     pub loading: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct Sort {
-    pub property: String,
-    pub descending: bool,
 }
 
 impl Default for DbState {
     fn default() -> Self {
-        DbState { view_index: 0, rows: Vec::new(), sort: None, loading: false }
+        DbState { view_index: 0, rows: Vec::new(), optimistic: false, editing: None, title_edit: rune::TextEdit::default(), loading: false }
     }
 }
 
@@ -271,28 +268,43 @@ fn plain_text(segments: &[Value]) -> String {
         .collect::<String>()
 }
 
-/// Rows in the locally sorted order.
-pub fn sorted_rows(records: &RecordMap, state: &DbState, columns: &[Column]) -> Vec<String> {
-    let Some(sort) = &state.sort else { return state.rows.clone() };
-    let Some(column) = columns.iter().find(|column| column.id == sort.property) else {
-        return state.rows.clone();
-    };
-    let mut rows = state.rows.clone();
-    let mut keys: FxHashMap<String, String> = FxHashMap::default();
-    for row in &rows {
-        keys.insert(row.clone(), cell(records, row, column).sort_text().to_lowercase());
-    }
-    rows.sort_by(|a, b| {
-        let a = keys.get(a).map(String::as_str).unwrap_or_default();
-        let b = keys.get(b).map(String::as_str).unwrap_or_default();
-        let ordering = if column.kind == ColumnKind::Number {
-            let a = a.parse::<f64>().unwrap_or(f64::NAN);
-            let b = b.parse::<f64>().unwrap_or(f64::NAN);
-            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-        } else {
-            a.cmp(b)
-        };
-        if sort.descending { ordering.reverse() } else { ordering }
+/// Preserve server query order unless local edits need optimistic placement.
+pub fn sorted_rows(records: &RecordMap, state: &DbState, block_id: &str, view_id: &str) -> Vec<String> {
+    let mut rows: Vec<_> = state.rows.iter().filter(|id| records.get("block", id).is_none_or(|r| r.value["alive"].as_bool() != Some(false))).cloned().collect();
+    if !state.optimistic { return rows; }
+    let Some(view) = records.get("collection_view", view_id) else { return rows };
+    let Some(collection) = collection_id(records, block_id).and_then(|id| records.get("collection", &id)) else { return rows };
+    let sorts = view.value["query2"]["sort"].as_array().cloned().unwrap_or_default();
+    let base = view.value["page_sort"].as_array().cloned().unwrap_or_default();
+    rows.sort_by(|a,b| {
+        for sort in &sorts {
+            let property = sort["property"].as_str().unwrap_or("title");
+            let schema = &collection.value["schema"][property];
+            let kind = schema["type"].as_str().unwrap_or("text");
+            let key = |id: &str| -> String {
+                let Some(r) = records.get("block", id) else { return String::new() };
+                match kind {
+                    "created_time" | "last_edited_time" => r.value[kind].as_u64().map(|n| format!("{n:020}")).unwrap_or_default(),
+                    "date" => r.value["properties"][property].as_array().into_iter().flatten().flat_map(|segment| segment[1].as_array().into_iter().flatten()).find(|a| a[0] == "d").and_then(|a| a[1]["start_date"].as_str()).unwrap_or_default().to_owned(),
+                    "checkbox" => if r.value["properties"][property][0][0] == "Yes" { "1".into() } else { "0".into() },
+                    "status" if r.value["properties"][property].is_null() => schema["defaultOption"].as_str().unwrap_or_default().to_lowercase(),
+                    _ => r.value["properties"][property].as_array().map(|v| plain_text(v)).unwrap_or_default().to_lowercase(),
+                }
+            };
+            let ka = key(a); let kb = key(b);
+            // Empty values always follow filled values, including descending views.
+            let empty = ka.is_empty().cmp(&kb.is_empty());
+            if !empty.is_eq() { return empty; }
+            let mut order = if kind == "number" { ka.parse::<f64>().unwrap_or(0.0).total_cmp(&kb.parse::<f64>().unwrap_or(0.0)) }
+                else if matches!(kind, "select" | "status") {
+                    let rank = |k: &str| schema["options"].as_array().and_then(|opts| opts.iter().position(|o| o["value"].as_str().is_some_and(|v| v.to_lowercase() == k) || o["id"].as_str() == Some(k))).unwrap_or(usize::MAX);
+                    rank(&ka).cmp(&rank(&kb))
+                } else { ka.cmp(&kb) };
+            if sort["direction"] == "descending" { order = order.reverse(); }
+            if !order.is_eq() { return order; }
+        }
+        let rank = |id: &str| base.iter().position(|v| v.as_str() == Some(id)).unwrap_or(usize::MAX);
+        rank(a).cmp(&rank(b))
     });
     rows
 }

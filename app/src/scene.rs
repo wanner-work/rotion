@@ -22,6 +22,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("quick-find", quick_find),
         ("searching", searching),
         ("db", db),
+        ("db-menu", db_menu),
+        ("db-new-tab", db_new_tab),
         ("db-props", crate::db::properties_scene::install),
         ("db-props-expanded", crate::db::properties_scene::expanded),
         ("cached", cached),
@@ -158,7 +160,29 @@ fn db(s: &mut AppState) {
     let mut state = crate::db::DbState::default();
     state.rows = vec!["row-1".into(), "row-2".into(), "row-3".into()];
     state.loading = false;
+    for id in &state.rows {
+        let title = s.records.block(id).unwrap().title();
+        let mut crdt = notion_model::CrdtText::for_block_property(id, "title");
+        crdt.insert_text(&s.edit_context().client_id, 0, &title).unwrap();
+        s.records.apply_operations(&[notion_model::Operation::update(notion_model::Pointer::block(id, "space-1"), json!({"crdt_data":crdt.to_data(), "crdt_format_version":1}))]).unwrap();
+    }
     s.db.insert("page-db".into(), state);
+}
+
+fn db_menu(s: &mut AppState) {
+    db(s);
+    s.db_menu = Some(crate::db::interactions::Menu { page: "row-1".into(), block: "page-db".into() });
+}
+
+fn db_new_tab(s: &mut AppState) {
+    db(s);
+    let ctx = s.edit_context();
+    let action = notion_model::actions::create_database_page(&s.records, &ctx, "col-1", "view-1", "page-db", false, &s.db["page-db"].rows).unwrap();
+    let page = action.transaction.operations[0].pointer.id.clone();
+    action.apply(&mut s.records).unwrap();
+    s.db.get_mut("page-db").unwrap().rows.insert(0, page.clone());
+    s.tabs.open_new(Location::Page(page));
+    s.tabs.active_tab_mut().unwrap().editor.focus_title();
 }
 
 /// The fake record map: a small workspace with pages, blocks, a team and

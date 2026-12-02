@@ -126,23 +126,14 @@ fn cells_render_by_type() {
 }
 
 #[test]
-fn local_sort_orders_rows() {
-    let records = db_records();
-    let columns = columns(&records, "db-1", "view-1");
+fn saved_sort_and_server_order() {
+    let mut records = db_records();
     let mut state = DbState::default();
     state.rows = vec!["row-2".into(), "row-1".into(), "row-3".into()];
-
-    // By title ascending: Alpha, Beta, Gamma.
-    state.sort = Some(Sort { property: "title".into(), descending: false });
-    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-1", "row-2", "row-3"]);
-
-    // By score descending: 42, 13, 7.
-    state.sort = Some(Sort { property: "n".into(), descending: true });
-    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-1", "row-3", "row-2"]);
-
-    // Unknown column: query order.
-    state.sort = Some(Sort { property: "nope".into(), descending: true });
-    assert_eq!(sorted_rows(&records, &state, &columns), vec!["row-2", "row-1", "row-3"]);
+    assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), state.rows);
+    records.apply_operations(&[notion_model::Operation::update(notion_model::Pointer::new("collection_view", "view-1", None), json!({"query2":{"sort":[{"property":"n","direction":"descending"}]}}))]).unwrap();
+    state.optimistic = true;
+    assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), vec!["row-1", "row-3", "row-2"]);
 }
 
 #[test]
@@ -157,4 +148,20 @@ fn missing_records_render_empty_cells() {
     let records = db_records();
     let columns = columns(&records, "db-1", "view-1");
     assert_eq!(cell(&records, "ghost", &columns[0]), Cell::Text(String::new()));
+}
+
+#[test]
+fn optimistic_order_empties_last_page_sort_ties_and_hidden_sort_properties() {
+    let mut records = db_records();
+    let view = notion_model::Pointer::new("collection_view", "view-1", None);
+    let mut state = DbState::default();
+    state.optimistic = true;
+    state.rows = vec!["row-3".into(), "row-2".into(), "row-1".into()];
+    records.apply_operations(&[notion_model::Operation::update(view.clone(), json!({"page_sort":["row-2","row-3","row-1"],"query2":{"sort":[{"property":"d","direction":"descending"}]}}))]).unwrap();
+    assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), vec!["row-1","row-2","row-3"]);
+    records.apply_operations(&[notion_model::Operation::update(view.clone(), json!({"query2":{"sort":[{"property":"S:t","direction":"ascending"}]}}))]).unwrap();
+    assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), vec!["row-1","row-2","row-3"]);
+    // A missing checkbox is false, not an empty value after true.
+    records.apply_operations(&[notion_model::Operation::update(view, json!({"query2":{"sort":[{"property":"done","direction":"ascending"}]}})), notion_model::Operation::update(notion_model::Pointer::new("block", "row-3", None),json!({"alive":false}))]).unwrap();
+    assert_eq!(sorted_rows(&records, &state, "db-1", "view-1"), vec!["row-2","row-1"]);
 }

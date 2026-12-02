@@ -43,7 +43,9 @@ The binary ships Rune's tooling in debug builds:
 ```
 
 Scenes: `onboarding`, `shell` (sidebar + tabs + page), `quick-find` (Cmd-P palette),
-`db` (database table with view tabs). Add `--tree /tmp/out.json` for the element tree.
+`db` (database table with view tabs), `db-menu` (row actions),
+`db-new-tab` (focused new database page). Scripts in `app/scripts/db-*.json`
+exercise the New, inline-title and trash/undo flows with `--scene db --script <file>`. Add `--tree /tmp/out.json` for the element tree.
 
 Unit tests (sidebar tree, tab history, fuzzy matcher, write-queue state machine,
 record merging, database cells/sort):

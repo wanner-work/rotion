@@ -167,7 +167,11 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.phase != state::Phase::Ready {
         return false;
     }
-    if event.is_command('k') || event.is_command('p') {
+    if event.is_command('z') && s.tabs.active_tab().and_then(|t| t.current()).is_some_and(|e| e.location.is_db()) && s.db_undo.is_some() {
+        let ops = s.db_undo.take().unwrap();
+        s.undo_archive(ops, tx);
+        true
+    } else if event.is_command('k') || event.is_command('p') {
         menu_quick_find(s, tx);
         true
     } else if event.is_command('\\') {

@@ -1,5 +1,7 @@
 //! Transaction builders. The input RecordMap is never modified.
 
+mod database;
+pub use database::create_database_page;
 mod structure;
 mod table;
 mod text;

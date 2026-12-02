@@ -272,13 +272,13 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
 
 ---
 
-## 8. Datenbanken (read-only)
+## 8. Datenbanken
 
 - Gespeicherte **Table-Views** (`collection_view`) erscheinen als View-Tabs wie in Notion, mit Filter, Sortierung und Spalten aus dem View über `queryCollection`.
 - Views, die keine Tabellen sind, zeigt die App als Tabelle mit einem Hinweis.
-- **Header-Klick:** sortiert zusätzlich lokal.
+- **Sortierung/Filter:** gespeicherte View-Konfiguration bleibt unverändert; Server-Reihenfolge aus `collection_group_results.blockIds`, optimistische Änderungen mit dem gespeicherten Sort-Comparator und `page_sort` als Tie-break.
 - **Properties:** Title, Text, Number, Select, Multi-Select, Status, Date, Checkbox, URL, Person. Alles andere erscheint als Text.
-- **Zeilen:** Ein Klick öffnet die Seite. „New entry“ legt einen Eintrag mit Titel an. Inline-DBs in Seiten werden ebenfalls als Tabelle angezeigt.
+- **Zeilen:** Titel-Klick bearbeitet inline; separater Open-Button öffnet die Seite (⌘-Klick im neuen Tab). Blue New erstellt eine leere Seite und öffnet sie mit fokussiertem Titel im neuen Tab. „+ New page“ bearbeitet den neuen Titel direkt in der Tabelle. Kontextmenü: New tab, Copy link, Duplicate, Move to Trash mit Undo. Keine Peeks. Inline-DBs verwenden dieselben Interaktionen.
 
 ## 9. Seiten anlegen & löschen
 - **Anlegen:** „+“ in der Sidebar, ⌘N (Unterseite der aktuellen Seite), `/page` oder „New entry“ in DBs. Private Top-Level-Seiten gehen über `moveToPrivate`.

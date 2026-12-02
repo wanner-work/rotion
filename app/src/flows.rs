@@ -78,6 +78,14 @@ impl AppState {
                     self.last_synced_at = Some(std::time::SystemTime::now());
                     for id in ids { self.pending_writes.remove(&id); }
                     self.awaiting_refresh.extend(affected.iter().cloned());
+                    // Once durable writes settle, saved server sort and filters are authoritative.
+                    let dirty_views: Vec<_> = self.db.iter().filter(|(_, d)| d.optimistic).filter_map(|(block, d)| {
+                        let pending = self.pending_writes.values().any(|p| p.iter().any(|(table, id)| table == "block" && d.rows.contains(id)));
+                        if pending { return None; }
+                        crate::db::view_ids(&self.records, block).get(d.view_index).map(|view| (block.clone(), view.clone()))
+                    }).collect();
+                    for (block, view) in dirty_views { self.start_db_query(&block, &view); }
+
                     if let Some(space_id) = space_id {
                         let requests: Vec<_> = affected.iter().map(|(table, id)| SyncRecordRequest::new(table, id, Some(space_id.clone()), -1)).collect();
                         if !requests.is_empty() { self.sync.submit_ack_refresh(space_id, requests); }
@@ -425,7 +433,7 @@ impl AppState {
             crate::sync::JobKind::QueryDb { block_id, .. } => {
                 self.page_errors.remove(&block_id);
                 let merged = self.merge_records(&value);
-                let rows =
+                let mut rows =
                     value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
                         .as_array()
                         .into_iter()
@@ -436,7 +444,12 @@ impl AppState {
                 if let Some(state) = self.db.get_mut(&block_id) {
                     let view_id = crate::db::view_ids(&self.records, &block_id).get(state.view_index).cloned().unwrap_or_default();
                     let changed = state.rows != rows;
+                    let pending = self.pending_writes.values().any(|p| p.iter().any(|(table, id)| table == "block" && state.rows.contains(id)));
+                    if pending && state.optimistic {
+                        for id in &state.rows { if !rows.contains(id) { rows.push(id.clone()); } }
+                    }
                     state.rows = rows.clone();
+                    state.optimistic = pending;
                     state.loading = false;
                     if changed || !self.db_rows_cache.contains_key(&format!("{block_id}:{view_id}")) {
                         self.remember_db_rows(&block_id, &view_id, rows);
