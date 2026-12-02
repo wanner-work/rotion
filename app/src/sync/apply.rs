@@ -87,6 +87,49 @@ pub fn merge_changed_protected(
     inputs
 }
 
+/// Cache rebuild: every record in `response` replaces the local one whatever its version,
+/// except `protected` records (unacknowledged local writes). Returns the persistable inputs.
+pub fn replace_protected(
+    records: &mut RecordMap,
+    response: &Value,
+    protected: &rustc_hash::FxHashSet<(String, String)>,
+) -> Vec<RecordInput> {
+    let mut inputs = Vec::new();
+    for map in record_maps(response) {
+        let Some(tables) = map.as_object() else { continue };
+        for (table, rows) in tables {
+            let Some(rows) = rows.as_object() else { continue };
+            for (id, entry) in rows {
+                if protected.contains(&(table.clone(), id.clone())) {
+                    continue;
+                }
+                let Some(layer) = entry.get("value") else { continue };
+                let value = layer.get("value").filter(|_| {
+                    layer.get("role").is_some() || layer.as_object().is_some_and(|m| m.len() == 1)
+                }).unwrap_or(layer);
+                if !value.is_object() {
+                    continue;
+                }
+                let version = value["version"].as_u64().or_else(|| layer["version"].as_u64()).unwrap_or_default();
+                let role = layer["role"].as_str().or_else(|| entry["role"].as_str()).map(str::to_owned);
+                let space_id = entry["spaceId"].as_str().map(str::to_owned).or_else(|| value["space_id"].as_str().map(str::to_owned));
+                // `insert` keeps a newer local version; a rebuild replaces it regardless.
+                records.remove(table, id);
+                records.insert(
+                    notion_model::Pointer::new(table.clone(), id.clone(), space_id.clone()),
+                    notion_model::Record { value: value.clone(), version, role },
+                );
+                let mut input = RecordInput::new(table.clone(), id.clone(), version as i64, serde_json::to_string(value).unwrap_or_default());
+                if let Some(space_id) = space_id {
+                    input = input.with_space_id(space_id);
+                }
+                inputs.push(input);
+            }
+        }
+    }
+    inputs
+}
+
 /// Merges every record map in `response` that carries newer records.
 /// Returns the persistable inputs for exactly the merged records; empty
 /// when nothing changed.

@@ -76,6 +76,17 @@ pub struct RowMenu {
     pub row_key: String,
 }
 
+/// Progress of a cache rebuild (page + subpages, reloaded from Notion).
+#[derive(Clone, Debug, Default)]
+pub struct Rebuild {
+    pub root: String,
+    /// Pages already queued (never twice).
+    pub seen: FxHashSet<String>,
+    pub pending: usize,
+    pub done: usize,
+    pub failed: usize,
+}
+
 #[derive(Default)]
 pub struct AppState {
     pub phase: Phase,
@@ -100,6 +111,8 @@ pub struct AppState {
     pub row_menu: Option<RowMenu>,
     /// The sync indicator's details popover.
     pub sync_info: bool,
+    /// A running cache rebuild of a page and its subpages.
+    pub rebuild: Option<Rebuild>,
     /// When the last write was acknowledged or the last poll landed.
     pub last_synced_at: Option<std::time::SystemTime>,
     pub quick_find: QuickFind,
@@ -242,6 +255,20 @@ impl AppState {
             if let Some(id) = op["args"]["targetBlockId"].as_str() { touched.insert(("block".into(), id.into())); }
         }
         self.pending_writes.insert(id.to_owned(), touched);
+    }
+
+    /// Cache rebuild: the response's records replace the local ones (memory and store)
+    /// whatever their version, except records with unacknowledged local writes.
+    /// Returns the replaced block ids.
+    pub fn replace_records(&mut self, response: &serde_json::Value) -> Vec<String> {
+        let mut protected: FxHashSet<(String, String)> = self.pending_writes.values().flat_map(|p| p.iter().cloned()).collect();
+        protected.extend(self.awaiting_refresh.iter().cloned());
+        let inputs = crate::sync::apply::replace_protected(&mut self.records, response, &protected);
+        let blocks = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.replace_records(inputs);
+        }
+        blocks
     }
 
     /// Merges a response's record maps (only what is newer), persists the

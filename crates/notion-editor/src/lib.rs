@@ -274,6 +274,18 @@ impl Editor {
         self.scroll_y.set(y);
         self.pending_scroll.set(Some(y));
     }
+    /// Re-apply the remembered scroll offset when the page view mounts again (e.g. its
+    /// tab becomes active), instead of the fresh scroller's top.
+    pub fn restore_scroll(&self) {
+        self.pending_scroll.set(Some(self.scroll_y.get()));
+    }
+    /// Like [`Editor::restore_scroll`], but already in the transaction that shows the page
+    /// (tab switch, back/forward), so its first frame is drawn at the remembered height
+    /// instead of at the top and then jumping.
+    pub fn restore_scroll_now(&self, tx: &mut rune::Tx) {
+        let y = self.pending_scroll.get().unwrap_or(self.scroll_y.get());
+        tx.scroll_to_y(format!("editor-scroll-{}", self.page_id), y);
+    }
     /// Drive edge scrolling while a text or block drag is active. Call from the host poll hook.
     pub fn poll<S: 'static>(
         &mut self,

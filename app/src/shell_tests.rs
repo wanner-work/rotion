@@ -75,3 +75,98 @@ fn database_row_breadcrumb_follows_collection_and_database_ancestors() {
     let chain = shell::breadcrumb_chain(&s,"row-1");
     assert_eq!(chain, vec![("page-projects".into(),"Projects".into()),("page-db".into(),"Tasks".into()),("row-1".into(),"New page".into())]);
 }
+
+#[test]
+fn switching_tabs_keeps_each_tabs_scroll_position() {
+    let mut state = AppState::new();
+    scene::install_world(&mut state);
+    let mut ids = Vec::new();
+    for i in 0..80 {
+        let id = format!("b-long-{i}");
+        let text = format!("Line {i}");
+        let mut crdt = notion_model::CrdtText::empty();
+        crdt.insert_text(&notion_model::ClientId::new(), 0, &text).unwrap();
+        state.records.insert(notion_model::Pointer::block(id.clone(), "space-1"), notion_model::Record::new(serde_json::json!({
+            "id": id, "type": "text", "alive": true, "version": 1,
+            "space_id": "space-1", "parent_id": "page-home", "parent_table": "block",
+            "properties": { "title": [[text]] },
+            "crdt_data": crdt.to_data(), "crdt_format_version": 1
+        }), None));
+        ids.push(id);
+    }
+    let mut page = state.records.get("block", "page-home").unwrap().clone();
+    page.value["content"] = serde_json::json!(ids);
+    state.records.insert(notion_model::Pointer::block("page-home", "space-1"), page);
+    let mut rt = Runtime::new(state, shell::root_view, (1280.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.find("text-b-long-3").expect("visible block");
+    rt.update(|_, tx| tx.scroll_to_y("editor-scroll-page-home", 900.0));
+    for i in 0..30 {
+        rt.frame(0.5 + 0.02 * i as f64);
+    }
+    let before = rt.state.tabs.tabs[0].editor.scroll_y();
+    assert!(before > 100.0, "scrolled: {before}");
+    let mut t = 2.0;
+    let top_of = |rt: &Runtime<AppState>| rt.find("text-b-long-0").map(|(_, y)| y);
+    for tab in ["tab-1", "tab-0"] {
+        let (tx, ty) = rt.find(tab).unwrap();
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(t);
+        t += 0.02;
+        if tab == "tab-0" {
+            // The very first frame is already at the old height, not at the top.
+            assert!(top_of(&rt).is_none_or(|y| y < 0.0), "first frame at the top: {:?}", top_of(&rt));
+        }
+        for _ in 0..20 {
+            rt.frame(t);
+            t += 0.02;
+        }
+    }
+    assert_eq!(rt.state.tabs.active, 0);
+    let after = rt.state.tabs.tabs[0].editor.scroll_y();
+    assert!((after - before).abs() < 1.0, "before {before}, after {after}");
+    // Navigating away and back in the same tab lands at the same height again.
+    rt.update(|s, tx| s.open_location(crate::tabs::Location::Page("page-notes".into()), false, tx));
+    for _ in 0..20 {
+        rt.frame(t);
+        t += 0.02;
+    }
+    rt.update(|s, tx| {
+        s.go_history(false, tx);
+    });
+    for _ in 0..20 {
+        rt.frame(t);
+        t += 0.02;
+    }
+    let back = rt.state.tabs.tabs[0].editor.scroll_y();
+    assert!((back - before).abs() < 1.0, "before {before}, after back {back}");
+}
+
+#[test]
+fn cache_rebuild_replaces_older_local_records_and_walks_subpages() {
+    let mut rt = runtime();
+    let local = rt.state.records.get("block", "page-home").unwrap().clone();
+    let mut remote = local.value.clone();
+    remote["version"] = serde_json::json!(1);
+    remote["properties"]["title"] = serde_json::json!([["Home from server"]]);
+    remote["content"] = serde_json::json!(["sub-a"]);
+    let response = serde_json::json!({"recordMap": {"block": {
+        "page-home": {"value": {"value": remote, "role": "editor"}},
+        "sub-a": {"value": {"value": {"id": "sub-a", "type": "page", "alive": true, "version": 3,
+            "parent_id": "page-home", "parent_table": "block", "space_id": "space-1",
+            "properties": {"title": [["Sub"]]}}, "role": "editor"}}
+    }}});
+    rt.update(|s, tx| {
+        let mut rebuild = crate::state::Rebuild { root: "page-home".into(), pending: 1, ..Default::default() };
+        rebuild.seen.insert("page-home".into());
+        s.rebuild = Some(rebuild);
+        s.rebuild_page_done("page-home", Some(&response), tx);
+    });
+    // Replaced although the server version is lower than the local one.
+    assert_eq!(rt.state.records.block("page-home").unwrap().title(), "Home from server");
+    // The subpage is queued next (no client in tests, so it cannot be submitted).
+    let rebuild = rt.state.rebuild.as_ref();
+    assert!(rebuild.is_none_or(|r| r.seen.contains("sub-a")), "{rebuild:?}");
+    assert!(local.version > 1);
+}

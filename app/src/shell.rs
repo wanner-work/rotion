@@ -222,12 +222,10 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
             .no_window_drag();
         if active {
             // Only the current page carries its icon, like the reference.
-            let icon = titlebar::page_icon(s, &location)
-                .map(|icon| crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0))
-                .unwrap_or_else(|| {
-                    icons::ic(if location.is_db() { &icons::TABLE } else { &icons::FILE_TEXT }, 16.0, pal.text_muted)
-                });
-            item = item.child(icon);
+            // Only a chosen icon; pages without one show no default glyph.
+            if let Some(icon) = titlebar::page_icon(s, &location) {
+                item = item.child(crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0));
+            }
         }
         let target = block_id.clone();
         crumbs = crumbs.child(
@@ -295,6 +293,15 @@ fn sync_button(s: &AppState, pal: &'static Pal) -> El {
         SyncShown::LoggedOut => icons::ic(&icons::LOCK, 14.0, pal.text_muted),
         SyncShown::Error => icons::ic(&icons::CIRCLE_ALERT, 14.0, pal.notion_color("red")),
     };
+    // Synced ⇄ syncing cross-fade (see sync_fade).
+    let glyph = match shown {
+        SyncShown::Synced | SyncShown::Syncing => sync_fade(shown == SyncShown::Syncing, pal),
+        _ => glyph,
+    };
+    let glyph_key = match shown {
+        SyncShown::Synced | SyncShown::Syncing => "sync-glyph-fade".to_owned(),
+        other => format!("sync-glyph-{other:?}"),
+    };
     row()
         .key("sync-status")
         .size(28.0, 28.0)
@@ -311,7 +318,75 @@ fn sync_button(s: &AppState, pal: &'static Pal) -> El {
             tx.instant();
         })
         // Keyed by state so a change cross-fades in place.
-        .child(row().key(format!("sync-glyph-{shown:?}")).size(14.0, 14.0).center().child(glyph))
+        .child(row().key(glyph_key).size(14.0, 14.0).center().child(glyph))
+}
+
+thread_local! {
+    /// The spinner's and the check's opacity, whether the spinner turns (only while it
+    /// shows or fades out), and when a fading-out spinner stops turning.
+    static SYNC_FADE: (rune::Live<f32>, rune::Live<f32>, std::cell::Cell<bool>, std::cell::Cell<Option<f64>>) =
+        (rune::Live::new(0.0), rune::Live::new(1.0), std::cell::Cell::new(false), std::cell::Cell::new(None));
+}
+
+/// How long the check and the spinner cross-fade.
+const SYNC_FADE_SECS: f64 = 0.25;
+
+/// Stops the spinner's rotation once it has faded out (no frames while hidden). Called from
+/// the app's poll; returns true when the view must rebuild.
+pub fn poll_sync_spinner(s: &AppState, now: f64, tx: &mut rune::Tx) -> bool {
+    let syncing = s.phase == crate::state::Phase::Ready && sync_shown(s) == SyncShown::Syncing;
+    SYNC_FADE.with(|(_, _, mounted, hide_at)| {
+        if syncing || !mounted.get() {
+            hide_at.set(None);
+            return false;
+        }
+        match hide_at.get() {
+            None => {
+                hide_at.set(Some(now + SYNC_FADE_SECS));
+                tx.wake_at(now + SYNC_FADE_SECS);
+                false
+            }
+            Some(at) if now >= at => {
+                mounted.set(false);
+                hide_at.set(None);
+                true
+            }
+            Some(at) => {
+                tx.wake_at(at);
+                false
+            }
+        }
+    })
+}
+
+/// The check and the spinner on top of each other, cross-fading. Live opacities animate on
+/// their own, also when the change comes from a poll (which would swap glyphs at once).
+fn sync_fade(syncing: bool, pal: &'static Pal) -> El {
+    let curve = || rune::Curve::tween(SYNC_FADE_SECS as f32, rune::Easing::EASE_IN_OUT);
+    let (spinner_opacity, check_opacity, mounted) = SYNC_FADE.with(|(spinner, check, mounted, _)| {
+        spinner.set(if syncing { 1.0 } else { 0.0 });
+        check.set(if syncing { 0.0 } else { 1.0 });
+        if syncing {
+            mounted.set(true);
+        }
+        (spinner.smooth_with(curve()), check.smooth_with(curve()), mounted.get())
+    });
+    rune::row()
+        .key("sync-fade")
+        .size(14.0, 14.0)
+        .role(if syncing { "progressbar" } else { "img" })
+        .label(if syncing { "Syncing" } else { "Synced" })
+        .child(
+            rune::row().key("sync-fade-check").absolute(0.0, 0.0).size(14.0, 14.0).center()
+                .live_opacity(check_opacity)
+                .child(icons::ic(&icons::CHECK, 14.0, pal.text_faint)),
+        )
+        // Always mounted, so its opacity fades in too; it only turns while visible.
+        .child(
+            rune::row().key("sync-fade-spinner").absolute(0.0, 0.0).size(14.0, 14.0).center()
+                .live_opacity(spinner_opacity)
+                .child(crate::loading::spinner_turning(14.0, pal.text_faint, mounted)),
+        )
 }
 
 fn sync_title(s: &AppState, shown: SyncShown) -> String {
@@ -368,7 +443,49 @@ fn sync_info(s: &AppState, pal: &'static Pal) -> El {
     for line in lines {
         body = body.child(text(line).font(T::CHROME_SMALL).color(pal.text_muted).wrap());
     }
-    widgets::popover(pal).key("sync-info").child(body)
+    widgets::popover(pal).key("sync-info").child(body).child(rebuild_button(s, pal))
+}
+
+/// Reloads the open page and all its subpages from Notion, replacing the local cache.
+fn rebuild_button(s: &AppState, pal: &'static Pal) -> El {
+    let running = s.rebuild.as_ref();
+    let label = match running {
+        Some(r) => format!("Rebuilding cache… {} of {} pages", r.done + r.failed, r.seen.len()),
+        None => "Rebuild cache for this page and subpages".into(),
+    };
+    let icon = match running {
+        Some(_) => crate::loading::spinner(14.0, pal.text_faint),
+        None => icons::ic(&icons::REFRESH_CW, 15.0, pal.text_muted),
+    };
+    let mut button = row()
+        .key("rebuild-cache")
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .min_h(32.0)
+        .px(8.0)
+        .py(6.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .child(row().size(16.0, 16.0).center().child(icon))
+        .child(text(label).font(T::CHROME).color(if running.is_some() { pal.text_muted } else { pal.text }).wrap().grow(1.0).shrink().min_w(0.0));
+    if running.is_none() {
+        button = button
+            .hover_fill(pal.hover)
+            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+            .focusable(true)
+            .press_on_return()
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(|s: &mut AppState, tx| s.start_rebuild(tx));
+    }
+    col()
+        .w(260.0)
+        .px(4.0)
+        .pb(4.0)
+        .gap(4.0)
+        .child(row().w_full().h(1.0).fill(pal.border))
+        .child(button)
 }
 
 fn action_is_undo(action: &crate::toasts::ToastAction) -> bool {

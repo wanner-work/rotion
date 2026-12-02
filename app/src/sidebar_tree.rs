@@ -227,6 +227,34 @@ pub fn needs_fetch(map: &RecordMap, id: &str) -> bool {
     map.block(id).is_none_or(|b| b.value().get("content").is_none())
 }
 
+/// Subpages (pages and full-page databases) directly in the page's content tree
+/// (not inside those subpages). Bounded walk.
+pub fn subpages(map: &RecordMap, page_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack: Vec<String> = vec![page_id.to_owned()];
+    let mut seen = 0usize;
+    while let Some(id) = stack.pop() {
+        seen += 1;
+        if seen > 5000 {
+            break;
+        }
+        let Some(record) = map.get("block", &id) else { continue };
+        let value = &record.value;
+        if value["alive"].as_bool() == Some(false) {
+            continue;
+        }
+        let kind = value["type"].as_str().unwrap_or_default();
+        if id != page_id && matches!(kind, "page" | "collection_view_page") {
+            out.push(id.clone());
+            continue;
+        }
+        if let Some(children) = value["content"].as_array() {
+            stack.extend(children.iter().rev().filter_map(|c| c.as_str().map(str::to_owned)));
+        }
+    }
+    out
+}
+
 /// Inline databases (`collection_view` blocks) in the page's content tree.
 pub fn inline_dbs(map: &RecordMap, page_id: &str) -> Vec<String> {
     let mut out = Vec::new();

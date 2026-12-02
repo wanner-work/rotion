@@ -39,6 +39,8 @@ pub enum JobKind {
     Search { query: String, mention_req: Option<u64> },
     /// queryCollection initial load for one database view.
     QueryDb { block_id: String },
+    /// Cache rebuild: a full reload of one page whose records replace the local ones.
+    RebuildPage(String),
 }
 
 /// Networking + durable write plumbing for one signed-in session.
@@ -91,7 +93,7 @@ impl SyncEngine {
 
     pub fn refreshing_page(&self, id: &str) -> bool {
         self.jobs.values().any(|job| match job {
-            JobKind::LoadPage(page) => page == id,
+            JobKind::LoadPage(page) | JobKind::RebuildPage(page) => page == id,
             JobKind::SyncRecords(ids) => ids.iter().any(|page| page == id),
             JobKind::QueryDb { block_id } => block_id == id,
             _ => false,
@@ -175,6 +177,15 @@ impl SyncEngine {
         let page_id = page_id.to_owned();
         self.submit(
             JobKind::LoadPage(page_id.clone()),
+            Box::new(move |c| c.load_all_page_chunks(&page_id, PAGE_CHUNK_LIMIT)),
+        )
+    }
+
+    pub fn submit_rebuild_page(&mut self, page_id: &str) -> Option<u64> {
+        self.client.as_ref()?;
+        let page_id = page_id.to_owned();
+        self.submit(
+            JobKind::RebuildPage(page_id.clone()),
             Box::new(move |c| c.load_all_page_chunks(&page_id, PAGE_CHUNK_LIMIT)),
         )
     }

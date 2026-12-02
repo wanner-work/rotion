@@ -19,24 +19,29 @@ pub(crate) fn pick_drag<S: 'static>(
         let Some((anchor_block, anchor)) = state.editor.drag_anchor.clone() else {
             return;
         };
-        let Some(target) = target else {
+        let target = target.or_else(|| {
             let ids = visible_ids(
                 state.records,
                 state.editor.page_id(),
                 &state.env.toggles_open,
             );
-            let hit = picked
+            picked
                 .iter()
                 .filter_map(|p| p.key())
-                .find_map(|key| ids.iter().position(|id| id == key));
-            if let (Some(start), Some(end)) = (ids.iter().position(|id| id == &anchor_block), hit) {
-                state.editor.selection = Some(Selection::Blocks(
-                    ids[start.min(end)..=start.max(end)].to_vec(),
-                ));
-                tx.instant();
-            }
+                .find(|key| ids.iter().any(|id| id == key))
+                .map(str::to_owned)
+        });
+        let Some(target) = target else {
             return;
         };
+        // Leaving the anchor block selects whole blocks (like Notion), not text.
+        if target != anchor_block {
+            if let Some(ids) = crate::input::block_range(&state, &anchor_block, &target) {
+                state.editor.selection = Some(Selection::Blocks(ids));
+                tx.instant();
+                return;
+            }
+        }
         tx.text_offset_at(
             format!("text-{target}"),
             point[0],

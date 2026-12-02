@@ -250,3 +250,19 @@ fn bench_insert_and_load_20k_records() {
     );
     cleanup(&dir);
 }
+
+#[test]
+fn replace_records_ignores_the_version_guard() {
+    let dir = temp_dir("replace");
+    let store = Store::open(&dir).unwrap();
+    let h = store.handle();
+    h.put_records(vec![RecordInput::new("block", "a", 9, r#"{"title":"local"}"#)]);
+    store.flush().unwrap();
+    h.replace_records(vec![RecordInput::new("block", "a", 5, r#"{"title":"server"}"#)]);
+    store.flush().unwrap();
+    let rows = h.load_all_records().unwrap();
+    let a = rows.iter().find(|r| r.id == "a").unwrap();
+    assert_eq!(a.version, 5);
+    assert_eq!(a.value_json, r#"{"title":"server"}"#);
+    cleanup(&dir);
+}

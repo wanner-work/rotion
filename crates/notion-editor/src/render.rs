@@ -313,6 +313,22 @@ pub(crate) fn visible_ids(
         .map(|r| r.id)
         .collect()
 }
+/// `ids` plus the rows nested under them (deeper rows, and the content of
+/// callout/synced containers, which keeps its container's depth).
+fn with_descendants(rows: &[Rc<Row>], ids: Vec<String>) -> Vec<String> {
+    let mut out = ids.clone();
+    for (i, r) in rows.iter().enumerate() {
+        if !ids.contains(&r.id) {
+            continue;
+        }
+        let mut end = i + 1;
+        while end < rows.len() && (rows[end].depth > r.depth || r.container_end.is_some_and(|e| end < e)) {
+            end += 1;
+        }
+        out.extend(rows[i + 1..end].iter().map(|r| r.id.clone()));
+    }
+    out
+}
 fn selection_for_row(sel: &Option<Selection>, rows: &[Rc<Row>], index: usize) -> Option<Selection> {
     let Some(Selection::Cross {
         anchor_block,
@@ -663,6 +679,11 @@ pub(crate) fn view<S: 'static>(
             Some(Selection::Blocks(_)) => painted_selection,
             _ => None,
         }
+    };
+    // A selected block is highlighted together with its visible children (Notion).
+    let selection = match selection {
+        Some(Selection::Blocks(ids)) => Some(Selection::Blocks(with_descendants(&data, ids))),
+        other => other,
     };
     let slash = editor.slash.clone();
     let block_menu = editor.block_menu.clone();

@@ -231,9 +231,19 @@ fn shift_selection_crosses_blocks_and_replacement_is_atomic_and_undoable() {
     for _ in 0..4 {
         send(&mut rt, Key::Right, shift);
     }
+    // Leaving the block selects whole blocks, like Notion.
     assert!(
-        matches!(&rt.state.editor.selection, Some(input::Selection::Cross { anchor_block, anchor: 2, focus_block, focus: 2 }) if anchor_block == "block" && focus_block == "next")
+        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "next"]),
+        "{:?}",
+        rt.state.editor.selection
     );
+    // A cross-block text range (still produced by e.g. paste flows) replaces atomically.
+    rt.state.editor.selection = Some(input::Selection::Cross {
+        anchor_block: "block".into(),
+        anchor: 2,
+        focus_block: "next".into(),
+        focus: 2,
+    });
     send(&mut rt, Key::Text("X".into()), Mods::default());
     assert_eq!(value(&rt.state, "block"), "abXf");
     assert_eq!(
@@ -470,10 +480,23 @@ fn drag_between_text_blocks_selects_across() {
     rt.pointer_up(x2, y2);
     rt.frame(0.01);
     assert!(
-        matches!(
-            rt.state.editor.selection,
-            Some(input::Selection::Cross { .. })
-        ),
+        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "next"]),
+        "{:?}",
+        rt.state.editor.selection
+    );
+    // Back into the anchor block: text selection again.
+    let (x, y) = rt.find("text-block").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.0);
+    rt.pointer_move(x2, y2);
+    rt.frame(0.01);
+    rt.pointer_move(x + 4.0, y);
+    rt.frame(0.01);
+    rt.frame(0.01);
+    rt.pointer_up(x + 4.0, y);
+    rt.frame(0.01);
+    assert!(
+        matches!(&rt.state.editor.selection, Some(input::Selection::Text { block, .. }) if block == "block"),
         "{:?}",
         rt.state.editor.selection
     );
@@ -504,6 +527,65 @@ fn empty_list_enter_keeps_id_and_turns_to_text() {
         ["block"]
     );
     assert!(rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::Commit { transactions, flush_now:true } if transactions.iter().flat_map(|t| &t.operations).any(|o| o.command == "update" && o.args["type"] == "text"))));
+}
+fn nested_state() -> State {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["block", "after"]),
+    );
+    s.records.insert(
+        Pointer::block("block", "space"),
+        editable("block", "toggle", "abc", &["kid"]),
+    );
+    let mut kid = editable("kid", "text", "child", &[]);
+    kid.value["parent_id"] = json!("block");
+    s.records.insert(Pointer::block("kid", "space"), kid);
+    s.records.insert(
+        Pointer::block("after", "space"),
+        editable("after", "text", "def", &[]),
+    );
+    s.env.toggles_open.insert("block".into());
+    s
+}
+fn drag(rt: &mut Runtime<State>, from: &str, to: &str) {
+    let (x, y) = rt.find(from).unwrap();
+    let (x2, y2) = rt.find(to).unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.0);
+    rt.pointer_move(x2, y2);
+    rt.frame(0.01);
+    rt.frame(0.01);
+    rt.pointer_up(x2, y2);
+    rt.frame(0.01);
+}
+#[test]
+fn nested_block_selection_lifts_to_common_parent_like_notion() {
+    let mut rt = Runtime::new(nested_state(), view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    // From a toggle's child out to the next block: the toggle (with its child) and that block.
+    drag(&mut rt, "text-kid", "text-after");
+    assert!(
+        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "after"]),
+        "{:?}",
+        rt.state.editor.selection
+    );
+    // From a block into its own child: just that block.
+    drag(&mut rt, "text-block", "text-kid");
+    assert!(
+        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block"]),
+        "{:?}",
+        rt.state.editor.selection
+    );
+    // Shift+Down from the selected toggle skips its child.
+    rt.update(|_, tx| tx.focus("editor-scroll-page", false));
+    rt.frame(0.0);
+    send(&mut rt, Key::Down, Mods { shift: true, ..Mods::default() });
+    assert!(
+        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "after"]),
+        "{:?}",
+        rt.state.editor.selection
+    );
 }
 #[test]
 fn open_toggle_enter_adds_first_child() {

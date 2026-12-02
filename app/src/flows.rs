@@ -317,6 +317,10 @@ impl AppState {
                         }
                     }
                 }
+                if let crate::sync::JobKind::RebuildPage(id) = &kind {
+                    let id = id.clone();
+                    self.rebuild_page_done(&id, None, tx);
+                }
                 if let crate::sync::JobKind::QueryDb { block_id } = &kind {
                     self.page_errors
                         .insert(block_id.clone(), format!("Could not load database: {err}"));
@@ -385,6 +389,11 @@ impl AppState {
                 }
                 self.fetch_missing_sidebar_records();
                 merged > 0
+            }
+            crate::sync::JobKind::RebuildPage(page_id) => {
+                self.page_errors.remove(&page_id);
+                self.rebuild_page_done(&page_id, Some(&value), tx);
+                true
             }
             crate::sync::JobKind::LoadPage(page_id) => {
                 self.page_errors.remove(&page_id);
@@ -577,6 +586,73 @@ impl AppState {
         }
     }
 
+    /// Rebuild the cache of the open page and all its subpages: reload each from Notion
+    /// and replace the local records (memory and store), whatever their versions.
+    pub fn start_rebuild(&mut self, tx: &mut Tx) {
+        if self.rebuild.is_some() {
+            return;
+        }
+        let Some(root) = self.active_location().map(|l| l.page_id().to_owned()) else { return };
+        let mut rebuild = crate::state::Rebuild { root: root.clone(), ..Default::default() };
+        rebuild.seen.insert(root.clone());
+        if self.sync.submit_rebuild_page(&root).is_none() {
+            self.toasts.show("Cannot rebuild the cache while offline", None, tx.clock(), TOAST_SECS);
+            return;
+        }
+        rebuild.pending = 1;
+        self.rebuild = Some(rebuild);
+        tx.instant();
+    }
+
+    /// One page of a rebuild landed (`response`) or failed (None).
+    pub(crate) fn rebuild_page_done(&mut self, page_id: &str, response: Option<&Value>, tx: &mut Tx) {
+        /// Upper bound on pages per rebuild.
+        const MAX_PAGES: usize = 2000;
+        if let Some(response) = response {
+            let blocks = self.replace_records(response);
+            // Databases in the reloaded pages query their rows again when shown.
+            for id in &blocks {
+                if self.records.get("block", id).is_some_and(|r| matches!(r.value["type"].as_str(), Some("collection_view" | "collection_view_page"))) {
+                    self.db.remove(id);
+                }
+            }
+            for tab in &mut self.tabs.tabs {
+                tab.editor.records_changed(&blocks);
+            }
+            let children = crate::sidebar_tree::subpages(&self.records, page_id);
+            if let Some(rebuild) = self.rebuild.as_mut() {
+                for child in children {
+                    if rebuild.seen.len() >= MAX_PAGES || !rebuild.seen.insert(child.clone()) {
+                        continue;
+                    }
+                    if self.sync.submit_rebuild_page(&child).is_some() {
+                        rebuild.pending += 1;
+                    }
+                }
+            }
+        }
+        let Some(rebuild) = self.rebuild.as_mut() else { return };
+        rebuild.pending = rebuild.pending.saturating_sub(1);
+        if response.is_some() { rebuild.done += 1 } else { rebuild.failed += 1 }
+        if rebuild.pending == 0 {
+            let message = match rebuild.failed {
+                0 => format!("Cache rebuilt: {} page{}", rebuild.done, if rebuild.done == 1 { "" } else { "s" }),
+                failed => format!("Cache rebuilt: {} page{}, {failed} failed", rebuild.done, if rebuild.done == 1 { "" } else { "s" }),
+            };
+            self.rebuild = None;
+            self.toasts.show(message, None, tx.clock(), TOAST_SECS);
+            self.open_current_page(tx);
+        }
+    }
+
+    /// Scroll the active tab's page to its remembered height in this transaction, so the
+    /// first frame after a tab switch or back/forward is not drawn at the top.
+    pub fn restore_active_scroll(&self, tx: &mut Tx) {
+        if let Some(tab) = self.tabs.active_tab() {
+            tab.editor.restore_scroll_now(tx);
+        }
+    }
+
     /// Cmd-[ / Cmd-].
     pub fn go_history(&mut self, forward: bool, tx: &mut Tx) -> bool {
         let moved = match self.tabs.active_tab_mut() {
@@ -584,6 +660,7 @@ impl AppState {
             None => false,
         };
         if moved {
+            self.restore_active_scroll(tx);
             self.open_current_page(tx);
             self.persist_tabs();
             tx.instant();

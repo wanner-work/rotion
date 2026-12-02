@@ -159,6 +159,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.drain_editor_effects(tx);
     changed |= s.refresh_flattened();
     changed |= s.advance_timers(now, tx);
+    changed |= shell::poll_sync_spinner(s, now, tx);
     changed
 }
 
@@ -225,6 +226,7 @@ pub(crate) fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
 
 fn menu_close_tab(s: &mut AppState, tx: &mut Tx) {
     s.tabs.close(s.tabs.active);
+    s.restore_active_scroll(tx);
     s.open_current_page(tx);
     s.persist_tabs();
     tx.instant();

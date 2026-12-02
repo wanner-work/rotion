@@ -147,6 +147,45 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .window_drag()
         .child(zone)
         .child(strip)
+        .child(history_nav(s, pal))
+}
+
+/// Back / forward in the active tab's own history, at the window's right edge.
+fn history_nav(s: &AppState, pal: &'static Pal) -> El {
+    let (back, forward) = s
+        .tabs
+        .active_tab()
+        .map(|tab| (tab.cursor > 0, tab.cursor + 1 < tab.entries.len()))
+        .unwrap_or((false, false));
+    let button = |key: &str, label: &str, glyph, enabled: bool, forward: bool| {
+        let color = if enabled { pal.text_muted } else { pal.text_faint.alpha(0.5) };
+        let mut b = widgets::icon_button(
+            pal,
+            label,
+            icons::ic(glyph, 16.0, color),
+            move |s: &mut AppState, tx| {
+                s.go_history(forward, tx);
+            },
+        )
+        .key(key.to_owned())
+        .no_window_drag();
+        if !enabled {
+            b = b
+                .disabled(true)
+                .hover_fill(Color::TRANSPARENT)
+                .press_fill(Color::TRANSPARENT)
+                .cursor(Cursor::Default);
+        }
+        b
+    };
+    row()
+        .key("history-nav")
+        .h(TAB_H)
+        .pl(8.0)
+        .gap(2.0)
+        .center_y()
+        .child(button("history-back", "Back (⌘[)", &icons::ARROW_LEFT, back, false))
+        .child(button("history-forward", "Forward (⌘])", &icons::ARROW_RIGHT, forward, true))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -154,7 +193,7 @@ fn tab(
     _s: &AppState,
     index: usize,
     title: String,
-    icon: El,
+    icon: Option<El>,
     active: bool,
     separator: bool,
     width: f32,
@@ -179,6 +218,7 @@ fn tab(
         .no_window_drag()
         .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.tabs.close(index);
+            s.restore_active_scroll(tx);
             s.open_current_page(tx);
             s.persist_tabs();
             tx.instant();
@@ -218,8 +258,8 @@ fn tab(
         .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
-                s.tabs.save_active_scroll();
-                s.tabs.active = index;
+                s.tabs.activate(index);
+                s.restore_active_scroll(tx);
                 s.open_current_page(tx);
                 tx.instant();
             }
@@ -235,7 +275,7 @@ fn tab(
                 .a11y_hidden(),
         );
     }
-    tab.child(row().size(16.0, 16.0).center().child(icon))
+    tab.children(icon.map(|icon| row().size(16.0, 16.0).center().child(icon)))
         .child(tab_title_label(&title, active, pal))
         .child(close)
 }
@@ -299,19 +339,11 @@ fn tab_widths(preferred: &[f32], available: f32) -> (Vec<f32>, bool) {
     )
 }
 
-fn tab_icon(s: &AppState, index: usize, pal: &'static Pal) -> El {
-    let Some(entry) = s.tabs.tabs.get(index).and_then(|tab| tab.current()) else {
-        return icons::ic(&icons::FILE_TEXT, 14.0, pal.text_faint);
-    };
-    if let Some(icon) = page_icon(s, &entry.location) {
-        return crate::icon_view::page(s, Some(&icon), entry.location.page_id(), pal, 16.0);
-    }
-    let glyph = if entry.location.is_db() {
-        &icons::TABLE
-    } else {
-        &icons::FILE_TEXT
-    };
-    icons::ic(glyph, 14.0, pal.text_muted)
+/// The tab's page icon, only when one was chosen (no default glyph).
+fn tab_icon(s: &AppState, index: usize, pal: &'static Pal) -> Option<El> {
+    let entry = s.tabs.tabs.get(index).and_then(|tab| tab.current())?;
+    let icon = page_icon(s, &entry.location)?;
+    Some(crate::icon_view::page(s, Some(&icon), entry.location.page_id(), pal, 16.0))
 }
 
 pub fn page_icon(s: &AppState, location: &Location) -> Option<String> {

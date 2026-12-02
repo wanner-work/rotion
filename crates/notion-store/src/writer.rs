@@ -23,6 +23,8 @@ const RECORD_UPSERT: &str = "INSERT INTO records (table_name, id, space_id, vers
 /// A command sent from a StoreHandle to the writer thread.
 pub(crate) enum Cmd {
     PutRecords(Vec<RecordInput>),
+    /// Like PutRecords, but replaces stored records whatever their version (cache rebuild).
+    ReplaceRecords(Vec<RecordInput>),
     EnqueueTx {
         json: String,
         reply: Sender<Result<i64, Error>>,
@@ -55,6 +57,8 @@ pub(crate) enum Cmd {
 #[derive(Default)]
 struct Pending {
     records: BTreeMap<(String, String), RecordInput>,
+    /// Keys in `records` that replace the stored row regardless of its version.
+    replaced: std::collections::BTreeSet<(String, String)>,
     kv: BTreeMap<String, Option<String>>,
     toggles: BTreeMap<String, bool>,
     acks: Vec<i64>,
@@ -160,6 +164,15 @@ impl Writer {
                             }
                         })
                         .or_insert(rec);
+                }
+                false
+            }
+            Cmd::ReplaceRecords(records) => {
+                self.pending.commands += 1;
+                for rec in records {
+                    let key = (rec.table_name.clone(), rec.id.clone());
+                    self.pending.replaced.insert(key.clone());
+                    self.pending.records.insert(key, rec);
                 }
                 false
             }
@@ -271,6 +284,12 @@ DELETE FROM image_cache;"#,
 
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
+            let mut delete = tx.prepare_cached("DELETE FROM records WHERE table_name = ?1 AND id = ?2")?;
+            for (table, id) in &self.pending.replaced {
+                if self.pending.records.contains_key(&(table.clone(), id.clone())) {
+                    delete.execute(rusqlite::params![table, id])?;
+                }
+            }
             let mut stmt = tx.prepare_cached(RECORD_UPSERT)?;
             for ((table, id), rec) in &self.pending.records {
                 stmt.execute(rusqlite::params![

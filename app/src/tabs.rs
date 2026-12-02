@@ -175,7 +175,22 @@ impl Tabs {
             self.next_id += 1;
         }
         self.active = self.active.min(self.tabs.len() - 1);
+        if let Some(tab) = self.active_tab() {
+            tab.editor.restore_scroll();
+        }
         Some(closed.id)
+    }
+
+    /// Switch to tab `index`, keeping the old tab's scroll and restoring the new one's.
+    pub fn activate(&mut self, index: usize) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+        self.save_active_scroll();
+        self.active = index;
+        if let Some(tab) = self.active_tab() {
+            tab.editor.restore_scroll();
+        }
     }
 
     pub fn save_active_scroll(&mut self) {

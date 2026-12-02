@@ -161,6 +161,15 @@ impl StoreHandle {
         let _ = self.send(Cmd::PutRecords(records));
     }
 
+    /// Queues records that replace the stored ones whatever their version (a cache rebuild
+    /// from the server). Fire-and-forget; committed on the next flush.
+    pub fn replace_records(&self, records: Vec<RecordInput>) {
+        if records.is_empty() {
+            return;
+        }
+        let _ = self.send(Cmd::ReplaceRecords(records));
+    }
+
     /// Appends a transaction to the durable write queue and returns its sequence number. Blocks
     /// until the writer has assigned the sequence.
     pub fn enqueue_tx(&self, json: String) -> Result<i64, Error> {
