@@ -11,6 +11,7 @@ mod flows;
 mod fuzzy;
 mod icon_view;
 mod loading;
+mod move_prompt;
 mod page_host;
 mod palette;
 mod quick_find;

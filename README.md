@@ -70,10 +70,23 @@ scripts/release 0.2.0    # bump version, export Rune patches, commit, tag v0.2.0
 ```
 
 The tag starts `.github/workflows/release.yml` on GitHub: it rebuilds `vendor/rune` from
-the public Rune commit in `vendor/rune-patches/BASE` plus the patches there, builds and
-ad-hoc signs `Notion (Rune).app` (`scripts/bundle-app`), writes a `latest.json` signed with
-the Ed25519 release key (repository secret `NOTION_UPDATE_SIGNING_KEY`) and publishes the
-GitHub release with the zip and the manifest.
+the public Rune commit in `vendor/rune-patches/BASE` plus the patches there, builds
+`Notion (Rune).app`, signs it with the Developer ID certificate (hardened runtime), has Apple
+notarize it and staples the ticket, packs the update zip and the disk image
+(`scripts/bundle-app`, a Finder window with the app, an Applications link and the background
+from `app/examples/dmg-background.rs`, notarized too), writes a `latest.json` signed with the
+Ed25519 release key and publishes the GitHub release with the DMG, the zip and the manifest.
+Secrets: `NOTION_UPDATE_SIGNING_KEY`, `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
+`NOTARY_KEY_P8`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` (local copies in
+`~/.config/notion-rune/`).
+
+Started outside the Applications folders (from the disk image, Downloads), the app offers to
+move itself there (`app/src/move_prompt.rs`, `notion_update::move_app`): it copies itself to
+`/Applications` (asking for an administrator password if needed), trashes the original or
+ejects the disk image, and restarts from there. "Don't ask again" sets
+`defaults write com.wanner.notionrune MoveToApplicationsSuppressed -bool true`.
+A Developer ID signed app only installs updates signed by the same team and accepted by
+Gatekeeper.
 
 Installed apps (`crates/notion-update`, `app/src/updater.rs`, after opencode-rune's updater)
 read `releases/latest/download/latest.json` 10 s after launch and every two hours, check

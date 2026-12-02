@@ -27,6 +27,8 @@ use sha2::{Digest as _, Sha256};
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+#[cfg(target_os = "macos")]
+pub mod move_app;
 
 /// The GitHub repository releases are published to.
 pub const REPO: &str = "wanner-work/notion-rune";

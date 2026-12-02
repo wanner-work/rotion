@@ -23,6 +23,8 @@ pub struct Bundle {
     pub id: String,
     /// The executable inside the bundle, relative to it.
     pub exe_rel: PathBuf,
+    /// The Developer ID team that signed it; `None` for an ad-hoc signed build.
+    pub team: Option<String>,
 }
 
 /// An update unpacked, verified and ready to swap in.
@@ -42,7 +44,8 @@ impl Bundle {
         let app = bundle_root_from_exe(&exe)?;
         let exe_rel = exe.strip_prefix(&app).ok()?.to_path_buf();
         let id = plist_field(&app.join("Contents/Info.plist"), "CFBundleIdentifier").ok()?;
-        Some(Bundle { path: app, id, exe_rel })
+        let team = team_of(&app);
+        Some(Bundle { path: app, id, exe_rel, team })
     }
 
     /// `~/Library/Caches/<id>/Updates`.
@@ -116,7 +119,9 @@ impl Bundle {
     }
 
     /// The staged bundle is this app (same id and executable), at the promised version, and its
-    /// code signature is intact.
+    /// code signature is intact. A Developer ID signed app only takes an update its own team
+    /// signed and Apple notarized (Gatekeeper accepts it); an ad-hoc build takes either, the
+    /// manifest's Ed25519 signature vouching for it.
     pub fn verify(&self, app: &Path, version: &str) -> Result<(), String> {
         let plist = app.join("Contents/Info.plist");
         let id = plist_field(&plist, "CFBundleIdentifier")?;
@@ -137,6 +142,25 @@ impl Bundle {
             .map_err(|e| format!("failed to run codesign: {e}"))?;
         if !cs.status.success() {
             return Err(format!("the update's code signature is broken: {}", String::from_utf8_lossy(&cs.stderr).trim()));
+        }
+        let Some(team) = &self.team else { return Ok(()) };
+        let requirement = format!("anchor apple generic and identifier \"{}\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\"", self.id);
+        let cs = Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict", "--deep"])
+            .arg(format!("-R={requirement}"))
+            .arg(app)
+            .output()
+            .map_err(|e| format!("failed to run codesign: {e}"))?;
+        if !cs.status.success() {
+            return Err(format!("the update is not signed with Developer ID team {team}: {}", String::from_utf8_lossy(&cs.stderr).trim()));
+        }
+        let gk = Command::new("/usr/sbin/spctl")
+            .args(["--assess", "--type", "execute"])
+            .arg(app)
+            .output()
+            .map_err(|e| format!("failed to run spctl: {e}"))?;
+        if !gk.status.success() {
+            return Err(format!("Gatekeeper rejected the update: {}", String::from_utf8_lossy(&gk.stderr).trim()));
         }
         Ok(())
     }
@@ -212,6 +236,16 @@ pub fn bundle_root_from_exe(exe: &Path) -> Option<PathBuf> {
     }
     let app = contents.parent()?;
     (app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// The `TeamIdentifier` of a bundle's signature, `None` when ad-hoc signed.
+pub fn team_of(app: &Path) -> Option<String> {
+    let out = Command::new("/usr/bin/codesign").args(["--display", "--verbose=2"]).arg(app).output().ok()?;
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    text.lines().find_map(|line| {
+        let team = line.strip_prefix("TeamIdentifier=")?.trim();
+        (team != "not set" && !team.is_empty()).then(|| team.to_owned())
+    })
 }
 
 fn plist_field(plist: &Path, key: &str) -> Result<String, String> {

@@ -12,10 +12,15 @@ pub use crate::titlebar::TITLEBAR_H;
 
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let pal = Pal::from_cx(cx);
-    match s.phase {
+    let base = match s.phase {
         Phase::Launching => session::launching_view(s, cx),
         Phase::Onboarding => session::onboarding_view(s, cx),
         Phase::Ready => shell(s, cx, pal),
+    };
+    // "Move to Applications?" sits over every phase (it shows at launch, often before login).
+    match crate::move_prompt::overlay(s, pal) {
+        Some(overlay) => col().key("move-host").w_full().h_full().child(base.grow(1.0)).child(overlay),
+        None => base,
     }
 }
 

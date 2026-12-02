@@ -29,6 +29,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("db-props-expanded", crate::db::properties_scene::expanded),
         ("cached", cached),
         ("blocks", crate::blocks_scene::install),
+        ("move-prompt", move_prompt),
+        ("move-prompt-dark-error", move_prompt_error),
     ]
 }
 
@@ -400,4 +402,19 @@ fn cached(s: &mut AppState) {
         }
     }
     s.flattened = crate::page_host::flattened_blocks(s);
+}
+
+/// The "Move to Applications?" dialog over the shell, with the real app icon.
+fn move_prompt(s: &mut AppState) {
+    install_world(s);
+    let icon = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/icon/notion-rune.icns")).ok();
+    crate::updater::show_move_prompt(s, icon);
+}
+
+fn move_prompt_error(s: &mut AppState) {
+    move_prompt(s);
+    if let Some(p) = &mut s.updater.move_prompt {
+        p.dont_ask = true;
+        p.error = Some("Could not copy the app to Applications: Operation not permitted".into());
+    }
 }

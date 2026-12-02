@@ -2,8 +2,14 @@
 # Installed apps read the latest release's latest.json (crates/notion-update) and update
 # themselves from the zipped bundle it names.
 #
-# Needs the repository secret NOTION_UPDATE_SIGNING_KEY: the Ed25519 secret key whose public half
-# is notion_update::PUBLIC_KEY_HEX (`cargo run -p notion-update --bin notion-release -- keygen`).
+# Repository secrets:
+#   NOTION_UPDATE_SIGNING_KEY  the Ed25519 secret key whose public half is notion_update::PUBLIC_KEY_HEX
+#                              (`cargo run -p notion-update --bin notion-release -- keygen`)
+#   MACOS_CERT_P12, MACOS_CERT_PASSWORD
+#                              the "Developer ID Application" certificate and its key (.p12, base64)
+#   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER_ID
+#                              an App Store Connect API key (.p8, base64) for notarization
+# Without the certificate secrets the build is ad-hoc signed and not notarized.
 name: Release
 
 on:
@@ -23,6 +29,8 @@ jobs:
     timeout-minutes: 90
     env:
       TAG: ${{ github.ref_name }}
+      HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,10 +58,47 @@ jobs:
       - name: Updater tests
         run: cargo test -p notion-update
 
-      - name: Build and bundle
+      - name: Signing keychain (Developer ID)
+        if: env.HAS_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
-          zip="$(scripts/bundle-app | tail -1)"
-          echo "ZIP=$zip" >> "$GITHUB_ENV"
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          echo "$MACOS_CERT_P12" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          curl -sfL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$kc" || true
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          identity="$(security find-identity -v -p codesigning "$kc" | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')"
+          test -n "$identity"
+          echo "MAC_APP_SIGN=$identity" >> "$GITHUB_ENV"
+
+      - name: Notarization key
+        if: env.HAS_SIGNING == 'true' && env.HAS_NOTARY == 'true'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          echo "$NOTARY_KEY_P8" | base64 -D > "$RUNNER_TEMP/notary.p8"
+          {
+            echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8"
+            echo "NOTARY_KEY_ID=$NOTARY_KEY_ID"
+            echo "NOTARY_ISSUER_ID=$NOTARY_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarize and bundle
+        run: |
+          out="$(scripts/bundle-app)"
+          echo "ZIP=$(echo "$out" | tail -2 | head -1)" >> "$GITHUB_ENV"
+          echo "DMG=$(echo "$out" | tail -1)" >> "$GITHUB_ENV"
           ls -l dist
 
       - name: Release notes
@@ -68,7 +113,7 @@ jobs:
               git log --no-merges --format='- %s' -n 30 "$TAG" | grep -v '^- Release v' || true
             fi
             echo
-            echo "Installed apps update themselves. First install: unzip, move \`Notion (Rune).app\` to Applications, then right-click › Open once (the build is ad-hoc signed)."
+            echo "**Install:** download \`$(basename "$DMG")\`, open it and drag Notion (Rune) into Applications. Installed apps update themselves."
           } > dist/notes.md
           cat dist/notes.md
 
@@ -82,13 +127,19 @@ jobs:
           target/release/notion-release manifest --version "$VERSION" --archive "$ZIP" --url "$url" --notes dist/notes.md > dist/latest.json
           target/release/notion-release verify dist/latest.json "$ZIP"
 
+      - name: Remove the signing keychain
+        if: always() && env.HAS_SIGNING == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest) ;; esac
-          gh release create "$TAG" "$ZIP" dist/latest.json \
+          gh release create "$TAG" "$DMG" "$ZIP" dist/latest.json \
             --title "Notion (Rune) $VERSION" \
             --notes-file dist/notes.md \
             "${flags[@]}"

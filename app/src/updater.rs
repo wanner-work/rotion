@@ -28,6 +28,10 @@ pub enum Status {
 }
 
 enum Msg {
+    /// The startup probe: the running bundle, and whether to offer moving it to Applications.
+    Started { bundle: Option<Bundle>, offer_move: bool, icon: Option<Vec<u8>> },
+    /// The move to Applications finished (the moved bundle's path) or failed.
+    Moved(Result<std::path::PathBuf, String>),
     UpToDate { latest: String },
     Progress { version: String, done: u64, total: u64 },
     Staged(Staged),
@@ -47,6 +51,19 @@ pub struct Updater {
     /// The running check came from the menu: report its result.
     manual: bool,
     staged: Option<Staged>,
+    /// The "Move to Applications?" dialog, while shown.
+    pub move_prompt: Option<MovePrompt>,
+    /// The bundle's icon, decoded for the move dialog.
+    pub app_icon: Option<rune::Image>,
+    icon_cache: Option<rune::ImageCache>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MovePrompt {
+    pub dont_ask: bool,
+    /// The copy is running (an administrator prompt may be up).
+    pub busy: bool,
+    pub error: Option<String>,
 }
 
 impl Updater {
@@ -69,17 +86,28 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let u = &mut s.updater;
     if !u.started {
         u.started = true;
-        if !rune::is_headless() && !notion_update::disabled() {
-            u.bundle = Bundle::current();
+        if rune::is_headless() {
+            return false;
         }
-        match &u.bundle {
-            Some(bundle) => {
-                let bundle = bundle.clone();
-                std::thread::spawn(move || bundle.sweep());
-                u.next_check = Some(now + notion_update::initial_delay().as_secs_f64());
-            }
-            None => log::info!("updater: off (not running from an app bundle, headless, or disabled)"),
-        }
+        // Reading the bundle runs PlistBuddy and codesign: off the UI thread.
+        let (sender, rx) = unbounded();
+        let waker = s.waker.clone();
+        u.rx = Some(rx);
+        std::thread::Builder::new()
+            .name("updater-start".into())
+            .spawn(move || {
+                let bundle = Bundle::current();
+                let offer_move = bundle.as_ref().is_some_and(notion_update::move_app::should_offer);
+                let icon = bundle.as_ref().filter(|_| offer_move).and_then(|b| std::fs::read(b.path.join("Contents/Resources/icon.icns")).ok());
+                if let Some(bundle) = &bundle {
+                    bundle.sweep();
+                }
+                sender.send(Msg::Started { bundle, offer_move, icon }).ok();
+                if let Some(waker) = &waker {
+                    waker();
+                }
+            })
+            .ok();
     }
     let mut changed = drain(s, tx);
     let u = &mut s.updater;
@@ -104,6 +132,42 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
         changed = true;
         let u = &mut s.updater;
         match msg {
+            Msg::Started { bundle, offer_move, icon } => {
+                done = true;
+                let show_move = offer_move;
+                match &bundle {
+                    Some(b) if !notion_update::disabled() => {
+                        log::info!("updater: on ({}, team {:?})", b.path.display(), b.team);
+                        u.next_check = Some(tx.clock() + notion_update::initial_delay().as_secs_f64());
+                    }
+                    _ => log::info!("updater: off (not running from an app bundle, or disabled)"),
+                }
+                u.bundle = bundle;
+                if show_move {
+                    show_move_prompt(s, icon);
+                }
+            }
+            Msg::Moved(result) => {
+                done = true;
+                match result {
+                    Ok(moved) => {
+                        let finish = u.bundle.as_ref().map(|b| notion_update::move_app::finish_move(b, &moved));
+                        match finish {
+                            Some(Ok(())) => {
+                                log::info!("moved to {}; restarting there", moved.display());
+                                s.tabs.save_active_scroll();
+                                s.persist_tabs();
+                                tx.quit();
+                                return true;
+                            }
+                            Some(Err(why)) => if let Some(p) = &mut u.move_prompt { p.busy = false; p.error = Some(why) },
+                            None => {}
+                        }
+                    }
+                    Err(why) if why == "cancelled" => if let Some(p) = &mut u.move_prompt { p.busy = false },
+                    Err(why) => if let Some(p) = &mut u.move_prompt { p.busy = false; p.error = Some(why) },
+                }
+            }
             Msg::Progress { version, done, total } => u.status = Status::Downloading { version, done, total },
             Msg::UpToDate { latest } => {
                 u.status = Status::Idle;
@@ -135,6 +199,9 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
     if done {
         let manual = std::mem::take(&mut s.updater.manual);
         s.updater.rx = None;
+        if !matches!(s.updater.status, Status::Checking | Status::Downloading { .. }) && report.is_none() {
+            return changed;
+        }
         // An automatic check speaks up only when an update is ready.
         if let Some(message) = report
             && (manual || matches!(s.updater.status, Status::Ready { .. }))
@@ -247,4 +314,55 @@ pub fn install_on_quit(s: &mut AppState) {
 /// Opens the release page in the browser (a bundle that can't replace itself).
 pub fn open_release_page(version: &str) {
     std::process::Command::new("/usr/bin/open").arg(Updater::release_page(version)).spawn().ok();
+}
+/// "Move to Applications Folder": copy on a worker (an administrator prompt may block it).
+pub fn move_to_applications(s: &mut AppState, tx: &mut Tx) {
+    let Some(bundle) = s.updater.bundle.clone() else { return };
+    if s.updater.busy() || s.updater.move_prompt.as_ref().is_none_or(|p| p.busy) {
+        return;
+    }
+    if let Some(p) = &mut s.updater.move_prompt {
+        p.busy = true;
+        p.error = None;
+    }
+    let (sender, rx) = unbounded();
+    let waker = s.waker.clone();
+    s.updater.rx = Some(rx);
+    std::thread::Builder::new()
+        .name("move-to-applications".into())
+        .spawn(move || {
+            sender.send(Msg::Moved(notion_update::move_app::copy_to_applications(&bundle))).ok();
+            if let Some(waker) = &waker {
+                waker();
+            }
+        })
+        .ok();
+    tx.instant();
+}
+
+/// "Do Not Move" (and "Don't ask again" when ticked).
+pub fn dismiss_move(s: &mut AppState, tx: &mut Tx) {
+    if s.updater.move_prompt.as_ref().is_some_and(|p| p.busy) {
+        return;
+    }
+    s.updater.app_icon = None;
+    s.updater.icon_cache = None;
+    if s.updater.move_prompt.take().is_some_and(|p| p.dont_ask)
+        && let Some(bundle) = &s.updater.bundle
+    {
+        notion_update::move_app::suppress(bundle);
+    }
+    tx.instant();
+}
+
+/// Shows the move dialog (with `icon`, the bundle's `.icns` bytes, when there).
+pub fn show_move_prompt(s: &mut AppState, icon: Option<Vec<u8>>) {
+    let u = &mut s.updater;
+    u.move_prompt = Some(MovePrompt::default());
+    if let Some(bytes) = icon {
+        let waker: rune::Waker = s.waker.clone().unwrap_or_else(|| std::sync::Arc::new(|| {}));
+        let cache = rune::ImageCache::new(waker);
+        u.app_icon = Some(cache.load_scaled(bytes, 84.0, 2.0));
+        u.icon_cache = Some(cache);
+    }
 }

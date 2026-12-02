@@ -74,7 +74,7 @@ fn stages_and_swaps_a_newer_bundle() {
         sha256: hex_encode(&Sha256::digest(&bytes)),
         signature: String::new(),
     };
-    let bundle = Bundle { path: installed.clone(), id: ID.into(), exe_rel: "Contents/MacOS/test".into() };
+    let bundle = Bundle { path: installed.clone(), id: ID.into(), exe_rel: "Contents/MacOS/test".into(), team: None };
     unsafe { std::env::set_var("HOME", tmp.path()) };
 
     // A wrong hash never stages.

@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Builds the distributable "Notion (Rune).app" (ad-hoc signed, version from Cargo.toml) and the
-# zip the updater downloads, into dist/:
+# Builds the distributable "Notion (Rune).app", the zip the updater downloads and the disk image
+# people install from, into dist/:
 #
 #   scripts/bundle-app              cargo build --release, then bundle
 #   scripts/bundle-app --no-build   bundle target/release/notion-rune as it is
 #
-# Prints the zip's path last. MAC_APP_SIGN picks a signing identity (default: ad-hoc "-").
+# Signing (both optional; without them the app is ad-hoc signed and not notarized):
+#   MAC_APP_SIGN       a "Developer ID Application: …" identity in the keychain: hardened runtime,
+#                      secure timestamp
+#   NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER_ID
+#                      an App Store Connect API key: the app and the disk image are notarized and
+#                      their tickets stapled
+#
+# Prints the zip's path, then the disk image's.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,6 +24,12 @@ cd "$ROOT"
 
 VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
 [ -n "$VERSION" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
+IDENTITY="${MAC_APP_SIGN:--}"
+NOTARIZE=""
+if [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER_ID:-}" ]; then
+  [ "$IDENTITY" != "-" ] || { echo "notarizing needs MAC_APP_SIGN (a Developer ID identity)" >&2; exit 1; }
+  NOTARIZE=1
+fi
 
 if [ "${1:-}" != "--no-build" ]; then
   "$CARGO" build --release -p notion-rune >&2
@@ -24,7 +37,8 @@ fi
 
 APP="$OUT/$NAME.app"
 ZIP="$OUT/Notion-Rune-$VERSION-macos-arm64.zip"
-rm -rf "$APP" "$ZIP"
+DMG="$OUT/Notion-Rune-$VERSION-macos-arm64.dmg"
+rm -rf "$APP" "$ZIP" "$DMG"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/notion-rune "$APP/Contents/MacOS/notion-rune"
 cp app/icon/notion-rune.icns "$APP/Contents/Resources/icon.icns"
@@ -43,11 +57,52 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
-codesign --force --sign "${MAC_APP_SIGN:--}" "$APP" >&2
+
+notarize() { # $1: file to submit (zip or dmg)
+  echo "==> notarizing $(basename "$1")" >&2
+  xcrun notarytool submit "$1" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m >&2
+}
+
+if [ "$IDENTITY" = "-" ]; then
+  codesign --force --sign - "$APP" >&2
+else
+  echo "==> signing with $IDENTITY" >&2
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP" >&2
+fi
 codesign --verify --strict --deep "$APP" >&2
+
+if [ -n "$NOTARIZE" ]; then
+  ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
+  notarize "$OUT/notarize.zip"
+  rm -f "$OUT/notarize.zip"
+  xcrun stapler staple "$APP" >&2
+  spctl --assess --type execute --verbose "$APP" >&2
+fi
+
+# The update archive: the (stapled) bundle as it is.
 ditto -c -k --keepParent "$APP" "$ZIP"
+
+# The disk image: Finder window with the app, an Applications link and the background arrow.
+VENV="$ROOT/target/dmgbuild-venv"
+if [ ! -x "$VENV/bin/dmgbuild" ]; then
+  python3 -m venv "$VENV" >&2
+  "$VENV/bin/pip" install --quiet "dmgbuild>=1.6" >&2
+fi
+"$VENV/bin/dmgbuild" -s app/dmg/settings.py \
+  -D app="$APP" -D background="$ROOT/app/dmg/background.tiff" -D icon="$ROOT/app/icon/notion-rune.icns" \
+  "$NAME" "$DMG" >&2
+if [ "$IDENTITY" != "-" ]; then
+  codesign --force --timestamp --sign "$IDENTITY" "$DMG" >&2
+fi
+if [ -n "$NOTARIZE" ]; then
+  notarize "$DMG"
+  xcrun stapler staple "$DMG" >&2
+fi
+
 echo "$ZIP"
+echo "$DMG"
