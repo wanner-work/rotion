@@ -105,6 +105,9 @@ pub struct MentionResult {
 }
 pub struct Editor {
     page_id: String,
+    /// The toggle the user just opened: its newly mounted children play the
+    /// reveal transition even in an instant commit. Cleared by the next key.
+    revealed: Option<String>,
     effects: Vec<EditorEffect>,
     scroll_y: std::rc::Rc<std::cell::Cell<f32>>,
     pending_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
@@ -146,9 +149,17 @@ impl Editor {
     pub fn input_log(&self) -> Vec<String> {
         self.input_log.iter().cloned().collect()
     }
+    /// Open or close a toggle (or toggle heading) and remember an opened one for
+    /// the reveal animation of its children.
+    pub(crate) fn set_toggle(&mut self, block_id: String, open: bool) {
+        self.revealed = open.then(|| block_id.clone());
+        self.effects.push(EditorEffect::SetToggle { block_id, open });
+    }
+
     pub fn new(page_id: impl Into<String>) -> Self {
         Self {
             page_id: page_id.into(),
+            revealed: None,
             effects: Vec::new(),
             input_log: std::collections::VecDeque::new(),
             scroll_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),

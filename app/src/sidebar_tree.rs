@@ -282,20 +282,23 @@ pub fn page_tree_incomplete(map: &RecordMap, page_id: &str) -> bool {
     false
 }
 
-/// Records a page's synced block references need but the record map lacks: the
-/// original `transclusion_container` a reference points at and any block of the
-/// original's content tree. Returns (block id, space id). Bounded walk.
-pub fn missing_synced_records(map: &RecordMap, page_id: &str) -> Vec<(String, Option<String>)> {
+/// Blocks of a page's content tree that the record map lacks and a page chunk
+/// does not deliver: Notion leaves out the children of collapsed toggles (also
+/// toggle headings) inside synced blocks, and a reference's original lives on
+/// another page. Synced content (originals and what references point at) is
+/// always included; other missing blocks only with `include_plain` (i.e. once the
+/// page load is done). Returns (block id, space id). Bounded walk.
+pub fn missing_tree_records(map: &RecordMap, page_id: &str, include_plain: bool) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut visited: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-    // (block id, space id hint, reached through a synced original)
+    // (block id, space id hint, inside synced content)
     let mut stack: Vec<(String, Option<String>, bool)> = vec![(page_id.to_owned(), None, false)];
     while let Some((id, space, synced)) = stack.pop() {
         if visited.len() > 5000 || !visited.insert(id.clone()) {
             continue;
         }
         let Some(record) = map.get("block", &id) else {
-            if synced && !out.iter().any(|(missing, _)| missing == &id) {
+            if (synced || include_plain) && !out.iter().any(|(missing, _)| missing == &id) {
                 out.push((id, space));
             }
             continue;
@@ -314,6 +317,7 @@ pub fn missing_synced_records(map: &RecordMap, page_id: &str) -> Vec<(String, Op
             }
             continue;
         }
+        let synced = synced || kind == "transclusion_container";
         if let Some(children) = value["content"].as_array() {
             stack.extend(
                 children

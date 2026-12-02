@@ -92,7 +92,7 @@ fn insert(state: &mut EditorMut<'_>, id: &str, a: usize, b: usize, value: &str, 
                 let opens_toggle = filter.transactions().flat_map(|tx| &tx.operations)
                     .any(|op| op.args["toggleable"].as_bool() == Some(true));
                 if apply(state, filter, true, now) {
-                    if opens_toggle { state.editor.effects.push(EditorEffect::SetToggle { block_id: id.to_owned(), open: true }); }
+                    if opens_toggle { state.editor.set_toggle(id.to_owned(), true); }
                     if let Some(prior) = prior {
                         match self::filter::inline_inverse(
                             state.records,
@@ -279,6 +279,7 @@ fn stage_action(
 }
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     log_input(&mut state, ev);
+    state.editor.revealed = None;
     if state.editor.block_menu.is_some() && matches!(ev.key, Key::Escape) {
         state.editor.block_menu = None;
         return true;
@@ -594,10 +595,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                     }
                     _ if block.block_type() == "toggle" || block.format()["toggleable"].as_bool() == Some(true) => {
                         let open = !state.env.toggles_open.contains(&id);
-                        state
-                            .editor
-                            .effects
-                            .push(EditorEffect::SetToggle { block_id: id, open });
+                        state.editor.set_toggle(id, open);
                     }
                     "page" => state.editor.effects.push(EditorEffect::OpenPage {
                         page_id: id,

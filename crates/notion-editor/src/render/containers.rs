@@ -2,12 +2,53 @@
 //! while the flattened rows retain original block IDs for CRDT edits and navigation.
 use super::*;
 
+/// Toggle reveal: children fade and slide in quickly, and leave a little faster.
+pub(super) const TOGGLE_IN: f32 = 0.14;
+pub(super) const TOGGLE_OUT: f32 = 0.09;
+/// How fast a toggle's children grow open and shrink away.
+const TOGGLE_SPRING: rune::Spring = rune::Spring::new(0.22, 0.0);
+
+/// Per row: (inside an open toggle, inside the toggle just opened). Rows carry depth,
+/// so a stack of open toggle ancestors is enough.
+pub(super) fn toggle_scopes(rows: &[Rc<Row>], revealed: Option<&str>) -> Vec<(bool, bool)> {
+    let mut stack: Vec<(usize, bool, bool)> = Vec::new(); // (depth, is toggle, is revealed)
+    rows.iter()
+        .map(|r| {
+            while stack.last().is_some_and(|(depth, ..)| *depth >= r.depth) {
+                stack.pop();
+            }
+            let inside = stack.iter().any(|(_, toggle, _)| *toggle);
+            let fresh = stack.iter().any(|(_, _, revealed)| *revealed);
+            stack.push((r.depth, r.kind == "toggle" || r.toggleable, revealed == Some(r.id.as_str())));
+            (inside, fresh)
+        })
+        .collect()
+}
+
+/// The reveal transition for a row inside a toggle.
+pub(super) fn reveal(el: El, fresh: bool) -> El {
+    // Opening grows the rows open in the toggle's growth stack; closing removes them
+    // at once (the rows below move up immediately, so a fading row would overlap them).
+    let el = el
+        .transition(rune::Transition::asymmetric(rune::Transition::opacity(), rune::Transition::none()))
+        .transition_motion(
+            rune::Curve::tween(TOGGLE_IN, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        );
+    if fresh { el.enter_in_instant() } else { el }
+}
+
+/// Where a row's group (container or toggle with its children) ends, if it has one.
+pub(super) fn group_end(r: &Row) -> Option<usize> {
+    r.container_end.or(r.toggle_end)
+}
+
 pub(super) fn groups(rows: &[Rc<Row>]) -> Vec<usize> {
     let mut result = Vec::new();
     let mut index = 0;
     while index < rows.len() {
         result.push(index);
-        index = rows[index].container_end.unwrap_or(index + 1);
+        index = group_end(&rows[index]).unwrap_or(index + 1);
     }
     result
 }
@@ -17,15 +58,26 @@ pub(super) fn render(
     p: &Pal, selection: &Option<Selection>,
 ) -> El {
     let r = &rows[index];
-    let end = r.container_end.unwrap_or(index + 1);
-    let mut content = col().w_full();
+    let end = group_end(r).unwrap_or(index + 1);
+    let mut children = Vec::new();
     let mut child = index + 1;
     while child < end {
-        content = content.child(if rows[child].container_end.is_some() {
+        children.push(if group_end(&rows[child]).is_some() {
             render(rows, child, render_one, p, selection)
         } else { render_one(child) });
-        child = rows[child].container_end.unwrap_or(child + 1);
+        child = group_end(&rows[child]).unwrap_or(child + 1);
     }
+    if r.container_end.is_none() {
+        // A toggle: the toggle row and its children in one growth stack, so the
+        // children grow open (and shrink away) and the rows below glide along.
+        return col()
+            .key(format!("toggle-group-{}", r.id))
+            .w_full()
+            .growth(GrowthSpec { spring: TOGGLE_SPRING, ..GrowthSpec::default() })
+            .child(render_one(index))
+            .children(children);
+    }
+    let content = col().w_full().children(children);
     if r.kind == "callout" {
         return col().w_full().py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p));
     }

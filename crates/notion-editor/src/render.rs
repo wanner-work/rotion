@@ -12,7 +12,7 @@ use blocks::block_view;
 use notion_model::{Block, Mark, RecordMap, Segment};
 use notion_ui::{EditorMetrics as M, Pal, TextStyles as T};
 use rune::{El, GrowthSpec, ScrollSpec, Span, col, el, rich, row, text};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use text_view::editable_text;
 pub(crate) use {gutter_view::pick_block, text_view::pick_drag};
@@ -72,6 +72,9 @@ struct Row {
     page_target: Option<String>,
     /// Exclusive flattened end for callout-v2 and synced container occurrences.
     container_end: Option<usize>,
+    /// Exclusive flattened end of a toggle (or toggle heading) and its visible children:
+    /// they render as one growth stack so opening and closing ease instead of jumping.
+    toggle_end: Option<usize>,
 }
 pub(crate) struct DocumentCache {
     rows: Rc<Vec<Rc<Row>>>,
@@ -222,6 +225,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .to_owned(),
         page_target: target,
         container_end: None,
+        toggle_end: None,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -288,6 +292,9 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     visited,
                     out,
                 );
+            }
+            if kind == "toggle" || block.format()["toggleable"].as_bool() == Some(true) {
+                out[start].toggle_end = Some(out.len());
             }
             visited.remove(id);
         }
@@ -581,6 +588,7 @@ pub(crate) fn view<S: 'static>(
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     editor.document_revision.get().hash(&mut hash);
+    editor.revealed.hash(&mut hash);
     for id in env.toggles_open {
         id.hash(&mut hash);
     }
@@ -674,6 +682,14 @@ pub(crate) fn view<S: 'static>(
     let pending_focus = editor.pending_focus.clone();
     let rows = data;
     let groups = containers::groups(&rows);
+    let scopes = containers::toggle_scopes(&rows, editor.revealed.as_deref());
+    // Stable per-row memo keys: the block id, plus its occurrence when a synced
+    // original shows up twice on one page. Row indexes would change on every insert
+    // and remount (cross-fade) every row below it.
+    let occurrence: Vec<usize> = {
+        let mut seen: FxHashMap<&str, usize> = FxHashMap::default();
+        rows.iter().map(|r| { let n = seen.entry(r.id.as_str()).or_insert(0); *n += 1; *n - 1 }).collect()
+    };
     let key_groups = groups.clone();
     let keys = rows.clone();
     let build = rows.clone();
@@ -813,7 +829,7 @@ pub(crate) fn view<S: 'static>(
                             scale.to_bits(),
                         );
                         let rendered = rune::memo(
-                            format!("{root_key}:row:{i}:{}", build[i].id),
+                            format!("{root_key}:row:{}:{}", build[i].id, occurrence.get(i).copied().unwrap_or(0)),
                             row_version,
                             || {
                                 let content = block_view(
@@ -859,6 +875,10 @@ pub(crate) fn view<S: 'static>(
                                 )
                             },
                         );
+                        let rendered = match scopes.get(i) {
+                            Some(&(true, fresh)) => containers::reveal(rendered, fresh),
+                            _ => rendered,
+                        };
                         if i == 0 {
                             if let Some(properties) = properties.and_then(|f| f(state, &build[i].id)) {
                                 return col().w_full().child(rendered).child(properties);
@@ -866,7 +886,7 @@ pub(crate) fn view<S: 'static>(
                         }
                         rendered
                         };
-                        if i < build.len() && build[i].container_end.is_some() {
+                        if i < build.len() && containers::group_end(&build[i]).is_some() {
                             containers::render(&build, i, &render_one, p, &selection)
                         } else { render_one(i) }
                     },

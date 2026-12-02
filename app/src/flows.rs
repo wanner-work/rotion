@@ -213,6 +213,9 @@ impl AppState {
                 }
                 SetToggle { block_id, open } => {
                     self.set_toggle(&block_id, open);
+                    // The click caused this; the tick applies it, so ask for the motion
+                    // (rows below slide, the revealed rows grow open and fade in).
+                    tx.animated();
                 }
                 SearchMentions { req, query } => {
                     self.sync.submit_search(&query, Some(req));
@@ -640,8 +643,10 @@ impl AppState {
                 missing.push((space_id, requests));
             }
         }
-        // Synced block references render their original's content: fetch what's missing.
-        for (id, space) in crate::sidebar_tree::missing_synced_records(&self.records, page_id) {
+        // Blocks the page chunk left out (synced originals, collapsed toggle content):
+        // fetch them record by record. Plain gaps wait until the page load is done.
+        let include_plain = !self.sync.loading_page(page_id);
+        for (id, space) in crate::sidebar_tree::missing_tree_records(&self.records, page_id, include_plain).into_iter().take(400) {
             let Some(space_id) = space.or_else(|| self.active_space.clone()) else { continue };
             if !self.sidebar_requested.insert(format!("{space_id}:block:{id}")) {
                 continue;

@@ -121,11 +121,9 @@ pub(super) fn block_view<S: 'static>(
             if r.checked { p.accent } else { p.text_muted },
         )),
         _ if r.kind == "toggle" || r.toggleable => Some(
-            icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted).rotate(if r.open {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                0.0
-            }),
+            icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted)
+                .rotate(if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .rotate_motion(rune::Curve::tween(super::containers::TOGGLE_IN, rune::Easing::EASE_OUT)),
         ),
         _ => None,
     };
@@ -141,11 +139,9 @@ pub(super) fn block_view<S: 'static>(
         if r.kind == "toggle" || r.toggleable {
             let id = r.id.clone();
             let open = !r.open;
-            mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
-                lens(s).editor.effects.push(EditorEffect::SetToggle {
-                    block_id: id.clone(),
-                    open,
-                })
+            mark = mark.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+                lens(s).editor.set_toggle(id.clone(), open);
+                tx.animated();
             });
         }
         if r.kind == "to_do" && !read_only {
