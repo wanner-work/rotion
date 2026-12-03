@@ -25,7 +25,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         SectionKind::Teamspaces,
         SectionKind::Private,
     ];
-    let mut list = col().w_full().gap(8.0);
+    let mut list = col().w_full().gap(14.0);
     for kind in sections {
         let rows = sidebar_tree::section_rows(&s.records, kind, view.as_ref(), &s.sidebar);
         if rows.is_empty() && kind != SectionKind::Private {
@@ -83,7 +83,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .pt(7.0)
+                .pt(14.0)
                 .pb(6.0)
                 .px(SIDEBAR_PAD)
                 .scroll(rune::ScrollSpec {
