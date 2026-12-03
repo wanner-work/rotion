@@ -18,7 +18,7 @@ export default function AppFrame({ src, alt }: Props) {
       />
       <span
         aria-hidden
-        className="absolute top-[1.75%] left-[1.35%] flex w-[3.7%] justify-between"
+        className="absolute top-[1.5%] left-[1.22%] flex w-[3.7%] justify-between"
       >
         <span className="aspect-square w-[28%] rounded-pill bg-[#ff5f57]" />
         <span className="aspect-square w-[28%] rounded-pill bg-[#febc2e]" />
