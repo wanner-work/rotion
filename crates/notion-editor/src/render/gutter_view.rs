@@ -104,6 +104,8 @@ pub(super) fn wrap<S: 'static>(
         .hover_group_pointer()
         .child(content);
     if !read_only {
+        // A table's row rail sits where the handle would; its handle moves further out.
+        let shift = if r.kind == "table" { -16.0 } else { 0.0 };
         let id = r.id.clone();
         let root = root_key.to_owned();
         let plus_id = id.clone();
@@ -188,14 +190,14 @@ pub(super) fn wrap<S: 'static>(
         wrapper = wrapper
             .child(
                 row()
-                    .absolute(M::PLUS_X, handle_top(&r.kind, space.0))
+                    .absolute(M::PLUS_X + shift, handle_top(&r.kind, space.0))
                     .hover_group_shared(group.clone())
                     .hover_group_pointer()
                     .child(plus),
             )
             .child(
                 row()
-                    .absolute(M::HANDLE_X, handle_top(&r.kind, space.0))
+                    .absolute(M::HANDLE_X + shift, handle_top(&r.kind, space.0))
                     .hover_group_shared(group)
                     .hover_group_pointer()
                     .child(handle),

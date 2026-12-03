@@ -1,0 +1,8 @@
+[
+ { "t": 0.2, "type": "move", "key": "table-cell-row-2-name" },
+ { "t": 0.4, "type": "move", "key": "table-column-menu-stat" },
+ { "t": 0.6, "type": "tap", "key": "table-column-menu-stat" },
+ { "t": 0.9, "type": "mark", "name": "col-menu" },
+ { "t": 1, "type": "move", "key": "table-action-delete-col" },
+ { "t": 1.3, "type": "mark", "name": "danger" }
+]

@@ -1,0 +1,13 @@
+[
+ {"t":0.2,"type":"move","key":"table-cell-row-2-name"},
+ {"t":0.3,"type":"down","key":"table-cell-row-2-name"},
+ {"t":0.45,"type":"move","key":"table-cell-row-3-stat"},
+ {"t":0.55,"type":"up","key":"table-cell-row-3-stat"},
+ {"t":0.8,"type":"mark","name":"selected"},
+ {"t":0.9,"type":"move","key":"table-row-menu-row-3"},
+ {"t":1.0,"type":"down","key":"table-row-menu-row-3"},
+ {"t":1.15,"type":"move","key":"table-row-menu-row-2"},
+ {"t":1.3,"type":"mark","name":"dragging"},
+ {"t":1.4,"type":"up","key":"table-row-menu-row-2"},
+ {"t":1.7,"type":"mark","name":"moved"}
+]

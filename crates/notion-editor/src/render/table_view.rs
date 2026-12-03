@@ -1,5 +1,31 @@
-//! Read-only simple table presentation from legacy column properties.
+//! Simple table: Confluence-style editing around Notion's look.
+//!
+//! While the table is hovered or being edited, a rail runs above the columns and left of
+//! the rows (plus a corner square for the whole table). A rail segment selects its row or
+//! column and opens its menu; dragging it moves the row/column. Between segments, an
+//! insertion dot grows into a "+" and previews a blue line where a new row or column goes.
+//! Destructive menu items tint what they would remove. Cells select by drag, shift-click,
+//! shift+arrows and ⌘A; Backspace clears a selection.
 use super::*;
+use crate::table::{Danger, Menu, MenuKind, Ui};
+
+/// Room inside the scroller, left of the table, for the row rail.
+const L: f32 = 22.0;
+/// Room above the table for the column rail.
+const T: f32 = 16.0;
+/// Rail thickness.
+const RAIL: f32 = 6.0;
+/// Space between the rails and the table, the same on both sides.
+const RAIL_GAP: f32 = 6.0;
+/// Rail position: left of the table (x) and above it (y), in table coordinates.
+const RAIL_X: f32 = -RAIL_GAP - RAIL;
+const RAIL_Y: f32 = -RAIL_GAP - RAIL;
+/// Half the gap between two rail segments.
+const SEG_GAP: f32 = 1.5;
+/// Narrowest a column gets when fitting the table to the page.
+const MIN_COL: f32 = 64.0;
+/// Insertion dot hit area.
+const ZONE: f32 = 14.0;
 
 #[derive(Clone, Debug)]
 pub(super) struct Table {
@@ -62,155 +88,447 @@ fn display_cell(value: &serde_json::Value, records: &RecordMap) -> Vec<Segment> 
     }
     parts
 }
-pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, active: &Option<crate::table::Cell>, menu: &Option<crate::table::Menu>, range: &Option<crate::table::RangeSel>, content_width:f32) -> El {
+
+/// Everything one render of a table needs, computed once.
+struct Ctx<'a, S: 'static> {
+    t: &'a Table,
+    id: &'a str,
+    p: &'a Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    read_only: bool,
+    ui: &'a Ui,
+    rows: Vec<String>,
+    cols: Vec<String>,
+    /// Drawn column widths (live resize applied, the last one stretched to the frame).
+    widths: Vec<f32>,
+    /// Left edge of each column and the right edge of the last, from the table's left.
+    xs: Vec<f32>,
+    frame: f32,
+    focused: bool,
+    /// Drawn points per stored width point.
+    factor: f32,
+    group: String,
+    scroller: String,
+    /// Selected range as (rows, cols) index bounds.
+    range: Option<((usize, usize), (usize, usize))>,
+    /// Cells a hovered destructive item would remove or clear.
+    doomed: Option<((usize, usize), (usize, usize))>,
+}
+impl<S: 'static> Ctx<'_, S> {
+    fn in_range(&self, r: usize, c: usize) -> bool {
+        self.range.is_some_and(|((r0, r1), (c0, c1))| (r0..=r1).contains(&r) && (c0..=c1).contains(&c))
+    }
+    fn doomed(&self, r: usize, c: usize) -> bool {
+        self.doomed.is_some_and(|((r0, r1), (c0, c1))| (r0..=r1).contains(&r) && (c0..=c1).contains(&c))
+    }
+    fn full_rows(&self) -> Option<(usize, usize)> {
+        self.range.filter(|(_, (c0, c1))| *c0 == 0 && *c1 + 1 == self.cols.len()).map(|(r, _)| r)
+    }
+    fn full_cols(&self) -> Option<(usize, usize)> {
+        self.range.filter(|((r0, r1), _)| *r0 == 0 && *r1 + 1 == self.rows.len()).map(|(_, c)| c)
+    }
+}
+
+pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, content_width: f32) -> El {
     let Some(table) = table else { return el(); };
-    let width: f32 = table.columns.iter().map(|(_, w)| w).sum::<f32>().max(content_width);
+    let rows: Vec<String> = table.rows.iter().map(|r| r.0.clone()).collect();
+    let cols: Vec<String> = table.columns.iter().map(|c| c.0.clone()).collect();
+    // Tables always fill the page width: stored widths only set the proportions.
+    let stored: f32 = table.columns.iter().map(|c| c.1).sum();
+    let factor = if stored > 0.0 { content_width / stored } else { 1.0 };
+    let mut widths: Vec<f32> = table.columns.iter().map(|(_, w)| (w * factor).max(MIN_COL)).collect();
+    if let Some(r) = ui.resize.as_ref().filter(|r| r.table == id) {
+        if let Some(j) = cols.iter().position(|c| *c == r.col).filter(|j| j + 1 < widths.len()) {
+            let dx = r.dx.clamp(MIN_COL - widths[j], widths[j + 1] - MIN_COL);
+            widths[j] += dx; widths[j + 1] -= dx;
+        }
+    }
+    let total: f32 = widths.iter().sum();
+    let frame = total.max(content_width);
+    if let Some(last) = widths.last_mut() { *last += frame - total; }
+    let mut xs = vec![0.0];
+    for w in &widths { xs.push(xs.last().unwrap() + w); }
+    let range = ui.range.as_ref().filter(|r| r.table == id).and_then(|r| crate::table::range_bounds(r, &rows, &cols));
+    let menu = ui.menu.as_ref().filter(|m| m.table == id);
+    let doomed = menu.and_then(|m| doomed(m, range, &rows, &cols));
+    let focused = ui.cell.as_ref().is_some_and(|c| c.table == id) || menu.is_some() || ui.moving.as_ref().is_some_and(|m| m.table == id);
+    let cx = Ctx { t: table, id, p, lens, read_only, ui, rows, cols, widths, xs, frame, focused, factor,
+        group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, doomed };
+
     let has_header = table.column_header && !table.rows.is_empty();
-    let mut outer = col().w_full().min_w(width).radius(10.0).border(1.0, p.table_frame_border)
-        .fill(p.table_frame_bg);
+    // Borders take no layout room: header cells start at the frame's edge, body rows under
+    // a header sit in an inner card 2pt in.
+    let body_inset = if has_header { 2.0 } else { 0.0 };
+    let mut outer = col().w(frame).radius(10.0).border(1.0, p.table_frame_border).fill(p.table_frame_bg);
     if has_header {
-        outer = outer.child(table_row(table, 0, id, p, lens, read_only, active, menu, range, width, true));
+        outer = outer.child(table_row(&cx, 0, 0.0, true, (0.0, SEG_GAP)));
     }
     let mut body = col().w_full().radius(8.0).border(1.0, p.table_card_border).fill(p.table_card_bg).shadow(1.0, 1.0, p.table_card_shadow);
     for i in usize::from(has_header)..table.rows.len() {
-        let mut item = table_row(table, i, id, p, lens, read_only, active, menu, range, width, false);
+        // Rail segment ends: flush with the table's outer edge at the ends, an even
+        // gap between rows (a header's card border and padding taken into account).
+        let first = i == usize::from(has_header);
+        let top = if !first || has_header { SEG_GAP } else { 0.0 };
+        let bottom = if i + 1 < table.rows.len() { SEG_GAP } else if has_header { -2.0 } else { 0.0 };
+        let mut item = table_row(&cx, i, body_inset, false, (top, bottom));
         if i > usize::from(has_header) { item = item.border_sides([1.0, 0.0, 0.0, 0.0], p.table_row_divider); }
         body = body.child(item);
     }
     if has_header { outer = outer.child(col().w_full().px(2.0).pb(2.0).child(body)); }
-    else { outer = body.min_w(width); }
-    let group = format!("table-hover-{id}");
-    let mut card = col().w_full().hover_group_shared(group.clone()).hover_group_pointer().child(
-        row().w_full().scroll_x().child(outer));
+    else { outer = body.w(frame); }
+
+    // The stage holds the table plus its rails, in the scroller's padding so nothing clips.
+    let mut stage = col().pl(L).pt(T).child(outer);
     if !read_only {
-        let table_id = id.to_owned(); let last = table.rows.last().map(|r| r.0.clone());
+        stage = column_rail(&cx, stage);
+    }
+    if let Some(m) = ui.moving.as_ref().filter(|m| m.table == id && !m.row) {
+        let from = cx.cols.iter().position(|c| *c == m.id).unwrap_or(0);
+        let x = if m.to > from { cx.xs[m.to + 1] } else { cx.xs[m.to] };
+        stage = stage.child(el().key("table-move-line").absolute(L + x - 1.0, T).size(2.0, 4000.0).fill(p.accent));
+    }
+    if let Some(j) = ui.resize.as_ref().filter(|r| r.table == id).and_then(|r| cx.cols.iter().position(|c| *c == r.col)) {
+        stage = stage.child(el().key("table-resize-line").absolute(L + cx.xs[j + 1], T).size(2.0, 4000.0).fill(p.accent));
+    }
+    // A little room past the right edge too, for the last insertion dot.
+    let scroller = row().key(cx.scroller.clone()).w(content_width + L + ZONE).ml(-L).mt(-T).scroll_x()
+        .hover_group_shared(cx.group.clone()).hover_group_pointer().child(stage);
+    let mut card = col().w_full().child(scroller);
+    if !read_only {
+        let table_id = id.to_owned(); let rows_n = cx.rows.len();
         let plus = row().key("table-add-row").w_full().h(24.0).center().radius(4.0)
-            .hover_fill(p.hover).child(row().hover_group_shared(group.clone()).hover_group_pointer().child(
+            .hover_fill(p.hover).child(row().hover_group_shared(cx.group.clone()).hover_group_pointer().child(
                 notion_ui::icons::ic(&notion_ui::icons::PLUS,14.0,p.text_muted).group_opacity(0.0,1.0)))
-            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::add_row(lens(s),&table_id,last.as_deref(),tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {
+                match crate::table::insert_row_at(lens(s),&table_id,rows_n,None,tx.clock()) { Some(key) => tx.focus(key,false), None => tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false) }
+                tx.instant();
+            });
         let table_id = id.to_owned(); let index=table.columns.len();
-        let plus_col = row().key("table-add-column").absolute(width.max(0.0),0.0).size(24.0,32.0).center().radius(4.0)
-            .hover_fill(p.hover).child(row().hover_group_shared(group.clone()).hover_group_pointer().child(
+        let plus_col = row().key("table-add-column").absolute(frame.max(0.0)+2.0,0.0).size(20.0,32.0).center().radius(4.0)
+            .hover_fill(p.hover).child(row().hover_group_shared(cx.group.clone()).hover_group_pointer().child(
                 notion_ui::icons::ic(&notion_ui::icons::PLUS,14.0,p.text_muted).group_opacity(0.0,1.0)))
-            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::add_column(lens(s),&table_id,index,tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();});
-        card=card.child(plus).child(plus_col);
-        // Row grips: the header row shares its line with the block gutter's + and grip, so
-        // only body rows get one; each lights while its own row is hovered, and all sit past
-        // the block gutter so the two handles never overlap.
-        let handle_x=M::PLUS_X-M::PLUS_SIZE-2.0;
-        for (i,(row_id,_)) in table.rows.iter().enumerate() {
-            if has_header && i==0 {continue;}
-            let y=if has_header && i>0 {32.0+36.0*(i-1) as f32} else {36.0*i as f32};
-            let row_group=format!("table-row-{id}-{row_id}");
-            let tid=id.to_owned();let rid=row_id.clone();
-            let handle=row().key(format!("table-row-menu-{row_id}")).absolute(handle_x,y).size(20.0,30.0).center().radius(4.0).hover_fill(p.hover).raise()
-                .child(row().hover_group_shared(row_group).hover_group_pointer().child(notion_ui::icons::ic(&notion_ui::icons::GRIP_VERTICAL,14.0,p.text_muted).group_opacity(0.0,1.0)))
-                .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:Some(rid.clone()),col:None}));
-            card=card.child(handle);
-            if menu.as_ref().is_some_and(|m|m.table==id && m.row.as_deref()==Some(row_id) && m.col.is_none()) {
-                card=card.child(menu_panel(p,lens,&[("Insert above","above"),("Insert below","below"),("Delete row","delete-row"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(0.0,y+24.0));
-            }
-        }
-        // The header cells hold their own column-menu chevrons (see table_row); only the
-        // open menu panel is placed here, hanging below the header row.
-        let mut x=0.0;
-        let panel_y=if has_header {36.0} else {8.0};
-        for (col,w) in &table.columns {
-            if menu.as_ref().is_some_and(|m|m.table==id && m.col.as_deref()==Some(col)) {
-                card=card.child(menu_panel(p,lens,&[("Insert left","left"),("Insert right","right"),("Delete column","delete-col"),("Toggle header row","header-row"),("Toggle header column","header-col")]).absolute(x,panel_y));
-            }
-            x+=*w;
-        }
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {
+                match crate::table::insert_col_at(lens(s),&table_id,index,None,tx.clock()) { Some(key) => tx.focus(key,false), None => tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false) }
+                tx.instant();
+            });
+        card = card.child(plus).child(plus_col);
+        if focused { card = card.child(header_toolbar(&cx)); }
+        if let Some(menu) = menu { card = card.child(menu_panel(&cx, menu)); }
     }
     card
 }
-fn table_row<S: 'static>(table: &Table, index: usize, id: &str, p: &Pal, lens: fn(&mut S)->EditorMut<'_>, read_only: bool, active: &Option<crate::table::Cell>, menu: &Option<crate::table::Menu>, range: &Option<crate::table::RangeSel>, table_width:f32, header: bool) -> El {
+
+/// Which cells a hovered destructive menu item would hit.
+fn doomed(menu: &Menu, range: Option<((usize, usize), (usize, usize))>, rows: &[String], cols: &[String]) -> Option<((usize, usize), (usize, usize))> {
+    let danger = menu.danger?;
+    let (nr, nc) = (rows.len().checked_sub(1)?, cols.len().checked_sub(1)?);
+    let r = menu.row().and_then(|r| rows.iter().position(|x| x == r));
+    let c = menu.col().and_then(|c| cols.iter().position(|x| x == c));
+    let in_range = |own: Option<usize>, row: bool| range.filter(|((r0, r1), (c0, c1))| own.is_none_or(|o| if row { (*r0..=*r1).contains(&o) } else { (*c0..=*c1).contains(&o) }));
+    Some(match danger {
+        Danger::Table => ((0, nr), (0, nc)),
+        Danger::Row => match in_range(r, true) { Some((rr, _)) => (rr, (0, nc)), None => ((r?, r?), (0, nc)) },
+        Danger::Col => match in_range(c, false) { Some((_, cc)) => ((0, nr), cc), None => ((0, nr), (c?, c?)) },
+        Danger::Cells => match (&menu.kind, range) {
+            (MenuKind::Table, _) => ((0, nr), (0, nc)),
+            (_, Some(range)) if in_range(r, true).is_some() && in_range(c, false).is_some() => range,
+            (MenuKind::Row(_), _) => ((r?, r?), (0, nc)),
+            (MenuKind::Col(_), _) => ((0, nr), (c?, c?)),
+            _ => ((r?, r?), (c?, c?)),
+        },
+    })
+}
+
+/// A rail segment's look: grey, darker on hover, accent when its row/column is selected.
+/// Hidden until the table is hovered, unless the table is being edited.
+fn rail_look<S: 'static>(cx: &Ctx<'_, S>, selected: bool) -> El {
+    let p = cx.p;
+    let fill = if selected { p.accent } else { p.text_faint.alpha(0.22) };
+    let hover = if selected { p.accent } else { p.text_faint.alpha(0.5) };
+    let look = el().w_full().h_full().radius(RAIL / 2.0).fill(fill).hover_fill(hover);
+    row().w_full().h_full().hover_group_shared(cx.group.clone()).hover_group_pointer()
+        .child(look.group_opacity(if cx.focused { 1.0 } else { 0.0 }, 1.0))
+}
+
+/// The column rail, the corner square and the column insertion dots, on the stage.
+fn column_rail<S: 'static>(cx: &Ctx<'_, S>, mut stage: El) -> El {
+    let (p, lens) = (cx.p, cx.lens);
+    let y = T + RAIL_Y;
+    let full_cols = cx.full_cols();
+    let n = cx.cols.len();
+    for (j, col) in cx.cols.iter().enumerate() {
+        // Flush with the table's outer edges, an even gap between columns.
+        let start = if j == 0 { 0.0 } else { cx.xs[j] + SEG_GAP };
+        let end = if j + 1 == n { cx.frame } else { cx.xs[j + 1] - SEG_GAP };
+        let x = L + start;
+        let selected = full_cols.is_some_and(|(a, b)| (a..=b).contains(&j));
+        let (tid, cid, scroller) = (cx.id.to_owned(), col.clone(), cx.scroller.clone());
+        let key = format!("table-column-menu-{col}");
+        let seg = row().key(key.clone()).absolute(x, y).size((end - start).max(RAIL), RAIL)
+            .cursor(rune::Cursor::Pointer).drag_threshold(0.0)
+            .on_drag(move |s: &mut S, ev, tx| rail_drag(lens, s, ev, tx, &tid, &cid, false, &scroller))
+            .child(rail_look(cx, selected));
+        stage = stage.child(seg);
+    }
+    // Corner: the whole table.
+    let all = cx.range.is_some_and(|((r0, r1), (c0, c1))| r0 == 0 && c0 == 0 && r1 + 1 == cx.rows.len() && c1 + 1 == cx.cols.len());
+    let tid = cx.id.to_owned();
+    stage = stage.child(row().key("table-corner").absolute(L + RAIL_X, y).size(RAIL, RAIL)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut S, tx| {
+            let key = crate::table::select_all(lens(s), &tid);
+            lens(s).editor.table_menu = Some(Menu { table: tid.clone(), kind: MenuKind::Table, danger: None });
+            if let Some(key) = key { tx.focus(key, false); }
+            tx.instant();
+        })
+        .child(rail_look(cx, all)));
+    // Insertion dots between (and around) the column segments.
+    for j in 0..=n {
+        let x = L + if j == 0 { 0.0 } else if j == n { cx.frame } else { cx.xs[j] };
+        let g = format!("table-ins-{}-c{j}", cx.id);
+        let tid = cx.id.to_owned();
+        let row_hint = cx.ui.cell.as_ref().filter(|c| c.table == cx.id).map(|c| c.row.clone());
+        let zone = row().key(format!("table-insert-col-{j}")).absolute(x - ZONE / 2.0, y + RAIL / 2.0 - ZONE / 2.0).size(ZONE, ZONE).center()
+            .hover_group_shared(g.clone()).hover_group_pointer().cursor(rune::Cursor::Pointer)
+            .child(plus_dot(p))
+            // Preview of the new column's position, clipped by the scroller to the table.
+            .child(el().absolute(ZONE / 2.0 - 1.0, ZONE / 2.0 + RAIL / 2.0 + RAIL_GAP - 1.0).size(2.0, 4000.0).fill(p.accent).group_opacity(0.0, 1.0))
+            .on_press_tx(move |s: &mut S, tx| {
+                if let Some(key) = crate::table::insert_col_at(lens(s), &tid, j, row_hint.as_deref(), tx.clock()) { tx.focus(key, false); }
+                tx.instant();
+            });
+        stage = stage.child(zone);
+    }
+    stage
+}
+
+/// The "+" an insertion dot grows into while hovered.
+fn plus_dot(p: &Pal) -> El {
+    row().size(16.0, 16.0).radius(8.0).center().fill(p.accent)
+        .child(notion_ui::icons::ic(&notion_ui::icons::PLUS, 12.0, rune::Color::WHITE))
+        .group_opacity(0.0, 1.0)
+}
+
+/// Press, drag and release on a rail segment: a click selects the row/column and opens its
+/// menu, a drag moves it to where it's dropped.
+#[allow(clippy::too_many_arguments)]
+fn rail_drag<S: 'static>(lens: fn(&mut S) -> EditorMut<'_>, s: &mut S, ev: &mut rune::Drag, tx: &mut rune::Tx, table: &str, id: &str, row: bool, scroller: &str) {
+    if ev.cancelled() { lens(s).editor.table_move = None; tx.instant(); return; }
+    let moved = if row { ev.dy.abs() > 4.0 } else { ev.dx.abs() > 4.0 };
+    match ev.phase {
+        rune::Phase::Down => {}
+        rune::Phase::Move if moved => {
+            let point = ev.window_point();
+            // Probe inside the table: right of the row rail, or below the column rail.
+            let probe = if row { [point[0] + 30.0, point[1]] } else { [point[0], point[1] + 24.0] };
+            let (table, id) = (table.to_owned(), id.to_owned());
+            if lens(s).editor.table_move.is_none() {
+                let state = lens(s);
+                let to = crate::table::grid_of(state.records, &table).and_then(|(rows, cols)| if row { rows.iter().position(|x| *x == id) } else { cols.iter().position(|x| *x == id) }).unwrap_or(0);
+                state.editor.table_menu = None;
+                state.editor.table_move = Some(crate::table::Moving { table: table.clone(), row, id: id.clone(), to });
+            }
+            tx.elements_at_in(scroller.to_owned(), probe[0], probe[1], move |s: &mut S, picked, tx| {
+                let state = lens(s);
+                let Some((rows, cols)) = crate::table::grid_of(state.records, &table) else { return };
+                let Some((r, c)) = picked.iter().filter_map(|p| p.key()).find_map(|k| crate::table::parse_cell_key(k, &rows, &cols)) else { return };
+                let to = if row { rows.iter().position(|x| *x == r) } else { cols.iter().position(|x| *x == c) };
+                if let (Some(to), Some(m)) = (to, state.editor.table_move.as_mut()) { if m.to != to { m.to = to; tx.instant(); } }
+            });
+            tx.instant();
+        }
+        rune::Phase::Move => {}
+        rune::Phase::Up => {
+            let state = lens(s);
+            if let Some(m) = state.editor.table_move.take() {
+                let mut state = state;
+                crate::table::move_to(state.reborrow(), &m.table, m.row, &m.id, m.to, tx.clock());
+                if let Some(c) = &state.editor.table_cell { tx.focus(format!("table-input-{}-{}", c.row, c.col), false); }
+            } else {
+                let key = if row { crate::table::select_row(lens(s), table, id) } else { crate::table::select_col(lens(s), table, id) };
+                let kind = if row { MenuKind::Row(id.to_owned()) } else { MenuKind::Col(id.to_owned()) };
+                lens(s).editor.table_menu = Some(Menu { table: table.to_owned(), kind, danger: None });
+                if let Some(key) = key { tx.focus(key, false); }
+            }
+            tx.instant();
+        }
+    }
+}
+
+fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool, pins: (f32, f32)) -> El {
+    let (table, id, p, lens, read_only) = (cx.t, cx.id, cx.p, cx.lens, cx.read_only);
     let (row_id, cells) = &table.rows[index];
-    let _ = menu;
-    let mut line = row().w_full().min_h(if header {32.0} else {36.0});
-    if !read_only { line=line.hover_group_shared(format!("table-row-{id}-{row_id}")).hover_group_pointer(); }
+    let min_h = if header {32.0} else {36.0};
+    let moving_this = cx.ui.moving.as_ref().is_some_and(|m| m.table == id && m.row && m.id == *row_id);
+    let mut line = row().w_full().min_h(min_h);
+    if moving_this { line = line.fill(p.hover); }
     for (j, cell) in cells.iter().enumerate() {
-        let (col_id, width) = &table.columns[j];
-        let selected = active.as_ref().filter(|a| a.table==id && a.row==*row_id && a.col==*col_id);
-        let mut item = col().w(*width).min_h(if header {32.0} else {36.0}).px(12.0).py(if header {4.0} else {6.0});
-        if j+1 == cells.len() {item=item.grow(1.0).min_w(*width);}
+        let col_id = &table.columns[j].0;
+        let width = cx.widths[j];
+        let active = cx.ui.cell.as_ref().filter(|a| a.table==id && a.row==*row_id && a.col==*col_id);
+        let mut item = col().key(format!("table-cell-{row_id}-{col_id}")).w(width).min_h(min_h).px(12.0).py(if header {4.0} else {6.0});
         if table.row_header && j == 0 && !header {item=item.fill(p.hover);}
-        if range.as_ref().is_some_and(|r|r.table==id && crate::table::contains(r,&table.rows.iter().map(|r|r.0.clone()).collect::<Vec<_>>(),&table.columns.iter().map(|c|c.0.clone()).collect::<Vec<_>>(),row_id,col_id)) {item=item.fill(p.selection);}
-        if let Some(cell_state) = selected {
-            let input = rune::text_input(&cell_state.edit, T::BODY)
-                .key(format!("table-input-{row_id}-{col_id}"))
-                .w_full().color(p.text).caret(p.caret,p.text_selection)
-                .on_edit(move |s: &mut S| &mut lens(s).editor.table_cell.as_mut().expect("active table cell").edit)
-                .on_input_change(move |s: &mut S,tx| { crate::table::commit(lens(s),tx.clock()); tx.instant(); })
-                .on_input_copy(move |s: &mut S,_cut,_tx| crate::table::copy(lens(s)))
-                .on_input_paste(move |s: &mut S,content,tx| {let handled=crate::table::paste(lens(s),content.text(),tx.clock()); if handled { if let Some(cell)=&lens(s).editor.table_cell {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);} tx.instant();} handled})
-                .on_input_key(move |s: &mut S,ev,tx| {
-                    if ev.is_command('c') {
-                        if let Some(content)=crate::table::copy(lens(s)) {tx.copy_rich(content);return true;}
-                    }
-                    if ev.is_command('z') {
-                        let mut state = lens(s);
-                        let cell = state.editor.table_cell.clone();
-                        crate::input::history(&mut state, ev.mods.shift, tx.clock());
-                        if let Some(cell) = cell { if crate::table::open(state, &cell.table, &cell.row, &cell.col) {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);} }
-                        tx.instant(); return true;
-                    }
-                    let mark = if ev.is_command('b') { Some(rune_edit::Mark::Bold) }
-                        else if ev.is_command('i') { Some(rune_edit::Mark::Italic) }
-                        else if ev.is_command('u') { Some(rune_edit::Mark::Underline) } else { None };
-                    if let Some(mark) = mark {
-                        if let Some(cell) = lens(s).editor.table_cell.as_mut() { cell.edit.toggle_mark(mark); }
-                        crate::table::commit(lens(s), tx.clock()); tx.instant(); return true;
-                    }
-                    let nav = match ev.key {
-                        rune::Key::Tab => Some((0,if ev.mods.shift {-1} else {1})),
-                        rune::Key::Enter if !ev.mods.shift => Some((1,0)),
-                        rune::Key::Up => Some((-1,0)), rune::Key::Down => Some((1,0)),
-                        rune::Key::Left if lens(s).editor.table_cell.as_ref().is_some_and(|c| c.edit.focus==0 && c.edit.anchor==0) => Some((0,-1)),
-                        rune::Key::Right if lens(s).editor.table_cell.as_ref().is_some_and(|c| c.edit.focus==c.edit.text.len() && c.edit.anchor==c.edit.focus) => Some((0,1)),
-                        rune::Key::Escape => { lens(s).editor.table_cell=None; tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false); tx.instant(); return true; },
-                        _=>None,
-                    };
-                    if let Some((dr,dc))=nav { if let Some(key)=crate::table::navigate(lens(s),dr,dc,tx.clock()) {tx.focus(key,false);} tx.instant(); true } else {false}
-                });
-            item = item.border(1.0,p.accent).radius(4.0).child(input);
+        let moving_col = cx.ui.moving.as_ref().is_some_and(|m| m.table == id && !m.row && m.id == *col_id);
+        if moving_col { item = item.fill(p.hover); }
+        if cx.in_range(index, j) && cx.range.is_some_and(|((r0,r1),(c0,c1))| r0!=r1 || c0!=c1) {item=item.fill(p.selection);}
+        if cx.doomed(index, j) {item=item.fill(p.danger.alpha(0.14));}
+        if let Some(cell_state) = active {
+            item = item.border(if cx.range.is_some_and(|((r0,r1),(c0,c1))| r0!=r1 || c0!=c1) {1.0} else {1.5}, p.accent).radius(4.0).child(cell_input(cell_state, row_id, col_id, p, lens));
         } else {
             item = item.child(cell_lines(cell, p, header));
-            if !read_only {
-                let id=id.to_owned(); let row=row_id.clone(); let col=col_id.clone();
-                item=item.key(format!("table-cell-{row}-{col}")).cursor(rune::Cursor::Text).on_press_tx(move |s: &mut S,tx| {
-                    if tx.mods().shift {if let Some(key)=crate::table::select_range(lens(s),&id,&row,&col) {tx.focus(key,false);tx.instant();return;}}
-                    if crate::table::open(lens(s),&id,&row,&col) {tx.focus(format!("table-input-{row}-{col}"),false); tx.instant();}
-                });
-            }
-        }
-        if header && !read_only {
-            // Column-menu chevron inside the header cell, right-aligned and vertically
-            // centred: shown while this cell is hovered or open for editing, and clear of
-            // the resize strip pinned to the cell's right edge.
-            let head_group=format!("table-head-{id}-{row_id}-{col_id}");
-            item=item.hover_group_shared(head_group.clone()).hover_group_pointer();
-            let mut chevron=notion_ui::icons::ic(&notion_ui::icons::CHEVRON_DOWN,14.0,p.text_muted);
-            if selected.is_none() {chevron=chevron.group_opacity(0.0,1.0);}
-            let tid=id.to_owned(); let cid=col_id.clone();
-            let button=row().key(format!("table-column-menu-{col_id}")).pin(None,Some(0.0),Some(6.0),Some(0.0)).w(20.0).center().radius(4.0).hover_fill(p.hover)
-                .child(row().hover_group_shared(head_group).hover_group_pointer().child(chevron))
-                .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| lens(s).editor.table_menu=Some(crate::table::Menu{table:tid.clone(),row:None,col:Some(cid.clone())}));
-            item=item.child(button);
+            if !read_only { item = item.cursor(rune::Cursor::Text); }
         }
         if !read_only {
-            let table_id=id.to_owned(); let col=col_id.clone();
-            let base=if j+1==cells.len() { (table_width-table.columns.iter().take(j).map(|(_,w)|w).sum::<f32>()).max(*width) } else {*width};
-            let resize=el().key(format!("table-resize-{index}-{col_id}"))
-                .pin(None,Some(0.0),Some(0.0),Some(0.0)).w(6.0)
+            let (tid, rid, cid, scroller) = (id.to_owned(), row_id.clone(), col_id.clone(), cx.scroller.clone());
+            item = item.drag_threshold(0.0).on_drag(move |s: &mut S, ev, tx| cell_drag(lens, s, ev, tx, &tid, &rid, &cid, &scroller));
+            let (tid, row_key, col) = (id.to_owned(), row_id.clone(), col_id.clone());
+            item = item.on_secondary_press(move |s: &mut S, _, tx| {
+                let state = lens(s);
+                let inside = state.editor.table_range.as_ref().filter(|r| r.table == tid).and_then(|r| {
+                    let (rows, cols) = crate::table::grid_of(state.records, &tid)?;
+                    let ((r0, r1), (c0, c1)) = crate::table::range_bounds(r, &rows, &cols)?;
+                    let (ri, ci) = (rows.iter().position(|x| *x == row_key)?, cols.iter().position(|x| *x == col)?);
+                    Some((r0..=r1).contains(&ri) && (c0..=c1).contains(&ci))
+                }).unwrap_or(false);
+                if !inside && crate::table::open(lens(s), &tid, &row_key, &col) { tx.focus(format!("table-input-{row_key}-{col}"), false); }
+                lens(s).editor.table_menu = Some(Menu { table: tid.clone(), kind: MenuKind::Cell { row: row_key.clone(), col: col.clone() }, danger: None });
+                tx.instant();
+            });
+            // Resize strip on the cell's right edge; every strip of the column lights together.
+            if j + 1 < cells.len() {
+            let table_id=id.to_owned(); let col=col_id.clone(); let next=table.columns[j+1].0.clone();
+            let (left_w, right_w, factor) = ((table.columns[j].1 * cx.factor).max(MIN_COL), (table.columns[j+1].1 * cx.factor).max(MIN_COL), cx.factor);
+            let g = format!("table-rs-{id}-{col_id}");
+            let resize=row().key(format!("table-resize-{index}-{col_id}"))
+                .pin(None,Some(0.0),Some(-3.0),Some(0.0)).w(7.0).justify_center()
+                .hover_group_shared(g).hover_group_pointer()
+                .child(el().w(2.0).h_full().fill(p.accent).group_opacity(0.0,1.0))
                 .cursor(rune::Cursor::ResizeColumn).drag_threshold(0.0)
-                .on_drag(move |s: &mut S,ev,tx| { if matches!(ev.phase,rune::Phase::Up) && !ev.cancelled() && ev.dx.abs()>1.0 {crate::table::resize(lens(s),&table_id,&col,base+ev.dx,tx.clock()); tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();} });
+                .on_drag(move |s: &mut S,ev,tx| {
+                    let refocus = crate::table::resize_drag(lens(s),&table_id,(&col,left_w),(&next,right_w),factor,ev.dx,ev.phase,ev.cancelled(),tx.clock());
+                    if matches!(ev.phase, rune::Phase::Up) {
+                        match &lens(s).editor.table_cell { Some(c) if refocus => tx.focus(format!("table-input-{}-{}",c.row,c.col),false), _ => tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false) }
+                    }
+                    tx.instant();
+                });
             item=item.child(resize);
+            }
         }
         line=line.child(item);
     }
+    if !read_only {
+        line = row_rail(cx, line, index, inset, pins);
+    }
+    // Drop line where a dragged row would land.
+    if let Some(m) = cx.ui.moving.as_ref().filter(|m| m.table == id && m.row) {
+        let from = cx.rows.iter().position(|r| *r == m.id).unwrap_or(0);
+        if m.to == index && m.to != from {
+            let bar = el().key("table-move-line").h(2.0).fill(p.accent);
+            line = line.child(if m.to < from { bar.pin(Some(0.0), Some(-1.0), Some(0.0), None) } else { bar.pin(Some(0.0), None, Some(0.0), Some(-1.0)) });
+        }
+    }
     line
 }
+
+/// The row's rail segment and the insertion dot(s) on its edges, pinned left of the row.
+fn row_rail<S: 'static>(cx: &Ctx<'_, S>, mut line: El, index: usize, inset: f32, pins: (f32, f32)) -> El {
+    let (p, lens) = (cx.p, cx.lens);
+    let row_id = &cx.rows[index];
+    let left = RAIL_X - inset;
+    let selected = cx.full_rows().is_some_and(|(a, b)| (a..=b).contains(&index));
+    let (tid, rid, scroller) = (cx.id.to_owned(), row_id.clone(), cx.scroller.clone());
+    line = line.child(row().key(format!("table-row-menu-{row_id}")).pin(Some(left), Some(pins.0), None, Some(pins.1)).w(RAIL)
+        .cursor(rune::Cursor::Pointer).drag_threshold(0.0)
+        .on_drag(move |s: &mut S, ev, tx| rail_drag(lens, s, ev, tx, &tid, &rid, true, &scroller))
+        .child(rail_look(cx, selected)));
+    let col_hint = cx.ui.cell.as_ref().filter(|c| c.table == cx.id).map(|c| c.col.clone());
+    let mut edges = vec![(index, true)];
+    if index + 1 == cx.rows.len() { edges.push((index + 1, false)); }
+    for (at, top) in edges {
+        let zx = left + RAIL / 2.0 - ZONE / 2.0;
+        let g = format!("table-ins-{}-r{at}", cx.id);
+        let tid = cx.id.to_owned(); let col_hint = col_hint.clone();
+        let zone = row().key(format!("table-insert-row-{at}")).size(ZONE, ZONE).center()
+            .hover_group_shared(g).hover_group_pointer().cursor(rune::Cursor::Pointer)
+            .child(plus_dot(p))
+            // Preview line across the table where the new row goes.
+            .child(el().absolute(-zx - inset, ZONE / 2.0 - 1.0).size(cx.frame, 2.0).fill(p.accent).group_opacity(0.0, 1.0))
+            .on_press_tx(move |s: &mut S, tx| {
+                if let Some(key) = crate::table::insert_row_at(lens(s), &tid, at, col_hint.as_deref(), tx.clock()) { tx.focus(key, false); }
+                tx.instant();
+            });
+        let zone = if top { zone.pin(Some(zx), Some(-ZONE / 2.0), None, None) } else { zone.pin(Some(zx), None, None, Some(-ZONE / 2.0)) };
+        line = line.child(zone);
+    }
+    line
+}
+
+/// Press in a cell puts the caret there (shift extends the selection from the caret's cell);
+/// dragging on selects the cells passed over.
+#[allow(clippy::too_many_arguments)]
+fn cell_drag<S: 'static>(lens: fn(&mut S) -> EditorMut<'_>, s: &mut S, ev: &mut rune::Drag, tx: &mut rune::Tx, table: &str, row: &str, col: &str, scroller: &str) {
+    if ev.cancelled() { return; }
+    match ev.phase {
+        rune::Phase::Down => {
+            let state = lens(s);
+            let active = state.editor.table_cell.as_ref().is_some_and(|c| c.table == table);
+            if tx.mods().shift && active {
+                crate::table::drag_to(lens(s), table, row, col);
+                if let Some(c) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}", c.row, c.col), false); }
+            } else if crate::table::open(lens(s), table, row, col) {
+                tx.focus(format!("table-input-{row}-{col}"), false);
+            }
+            tx.instant();
+        }
+        rune::Phase::Move => {
+            if ev.dx.abs() < 3.0 && ev.dy.abs() < 3.0 { return; }
+            let point = ev.window_point();
+            let table = table.to_owned();
+            tx.elements_at_in(scroller.to_owned(), point[0], point[1], move |s: &mut S, picked, tx| {
+                let state = lens(s);
+                let Some((rows, cols)) = crate::table::grid_of(state.records, &table) else { return };
+                if let Some((r, c)) = picked.iter().filter_map(|p| p.key()).find_map(|k| crate::table::parse_cell_key(k, &rows, &cols)) {
+                    let before = format!("{:?}", state.editor.table_range);
+                    crate::table::drag_to(lens(s), &table, &r, &c);
+                    if format!("{:?}", lens(s).editor.table_range) != before { tx.instant(); }
+                }
+            });
+        }
+        rune::Phase::Up => {}
+    }
+}
+
+fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+    rune::text_input(&cell_state.edit, T::BODY)
+        .key(format!("table-input-{row_id}-{col_id}"))
+        .w_full().color(p.text).caret(p.caret,p.text_selection)
+        .on_edit(move |s: &mut S| &mut lens(s).editor.table_cell.as_mut().expect("active table cell").edit)
+        .on_input_change(move |s: &mut S,tx| { lens(s).editor.table_range = None; crate::table::commit(lens(s),tx.clock()); tx.instant(); })
+        .on_input_copy(move |s: &mut S,_cut,_tx| crate::table::copy(lens(s)))
+        .on_input_paste(move |s: &mut S,content,tx| {let handled=crate::table::paste(lens(s),content.text(),tx.clock()); if handled { if let Some(cell)=&lens(s).editor.table_cell {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);} tx.instant();} handled})
+        .on_input_key(move |s: &mut S,ev,tx| {
+            if ev.is_command('c') {
+                if let Some(content)=crate::table::copy(lens(s)) {tx.copy_rich(content);return true;}
+            }
+            if ev.is_command('z') {
+                let mut state = lens(s);
+                let cell = state.editor.table_cell.clone();
+                state.editor.table_range = None;
+                crate::input::history(&mut state, ev.mods.shift, tx.clock());
+                if let Some(cell) = cell { if crate::table::open(state, &cell.table, &cell.row, &cell.col) {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);} }
+                tx.instant(); return true;
+            }
+            let mark = if ev.is_command('b') { Some(rune_edit::Mark::Bold) }
+                else if ev.is_command('i') { Some(rune_edit::Mark::Italic) }
+                else if ev.is_command('u') { Some(rune_edit::Mark::Underline) } else { None };
+            if let Some(mark) = mark {
+                if let Some(cell) = lens(s).editor.table_cell.as_mut() { cell.edit.toggle_mark(mark); }
+                crate::table::commit(lens(s), tx.clock()); tx.instant(); return true;
+            }
+            crate::table::key(lens(s), ev, tx)
+        })
+}
+
 /// A cell for reading: its segments split at newline boundaries into
 /// lines -- Notion keeps soft breaks in a cell as "\n" inside the segment
 /// text -- so each line lays out (and wraps) on its own like in the browser.
@@ -237,11 +555,125 @@ fn cell_lines(cell: &[Segment], p: &Pal, header: bool) -> El {
     }
     stack
 }
-fn menu_panel<S: 'static>(p:&Pal,lens:fn(&mut S)->EditorMut<'_>, items:&[(&str,&'static str)]) -> El {
-    let mut panel=notion_ui::widgets::popover(p).key("table-context-menu").absolute(0.0,24.0).w(200.0).raise()
+
+/// One menu entry: (icon, label, shortcut hint, choice, danger preview, checked).
+type Item = (&'static rune::Icon, String, Option<&'static str>, &'static str, Option<Danger>, bool);
+
+fn menu_panel<S: 'static>(cx: &Ctx<'_, S>, menu: &Menu) -> El {
+    use notion_ui::icons as i;
+    let (p, lens) = (cx.p, cx.lens);
+    let plural = |n: usize, one: &str, many: &str| if n > 1 { format!("{many} ({n})") } else { one.to_owned() };
+    let (nrows, ncols) = match cx.range { Some(((r0, r1), (c0, c1))) => (r1 - r0 + 1, c1 - c0 + 1), None => (1, 1) };
+    let sep: Item = (&i::DOT, String::new(), None, "", None, false);
+    let mut items: Vec<Item> = Vec::new();
+    let (anchor, side) = match &menu.kind {
+        MenuKind::Row(r) => {
+            items.extend([
+                (&i::ARROW_UP, "Insert row above".into(), Some("⌥⌘↑"), "above", None, false),
+                (&i::ARROW_DOWN, "Insert row below".into(), Some("⌥⌘↓"), "below", None, false),
+                sep.clone(),
+                (&i::CHEVRON_UP, "Move up".into(), Some("⇧⌘↑"), "move-up", None, false),
+                (&i::CHEVRON_DOWN, "Move down".into(), Some("⇧⌘↓"), "move-down", None, false),
+                (&i::COPY, "Duplicate row".into(), None, "duplicate-row", None, false),
+            ]);
+            items.extend([
+                sep.clone(),
+                (&i::X, "Clear contents".into(), Some("⌫"), "clear", Some(Danger::Cells), false),
+                (&i::TRASH_2, plural(nrows, "Delete row", "Delete rows"), None, "delete-row", Some(Danger::Row), false),
+            ]);
+            (format!("table-row-menu-{r}"), rune::Side::Bottom)
+        }
+        MenuKind::Col(c) => {
+            items.extend([
+                (&i::ARROW_LEFT, "Insert column left".into(), Some("⌥⌘←"), "left", None, false),
+                (&i::ARROW_RIGHT, "Insert column right".into(), Some("⌥⌘→"), "right", None, false),
+                sep.clone(),
+                (&i::CHEVRON_LEFT, "Move left".into(), Some("⇧⌘←"), "move-left", None, false),
+                (&i::CHEVRON_RIGHT, "Move right".into(), Some("⇧⌘→"), "move-right", None, false),
+                (&i::ARROW_UP, "Sort ascending".into(), None, "sort-asc", None, false),
+                (&i::ARROW_DOWN, "Sort descending".into(), None, "sort-desc", None, false),
+            ]);
+            items.extend([
+                sep.clone(),
+                (&i::X, "Clear contents".into(), Some("⌫"), "clear", Some(Danger::Cells), false),
+                (&i::TRASH_2, plural(ncols, "Delete column", "Delete columns"), None, "delete-col", Some(Danger::Col), false),
+            ]);
+            (format!("table-column-menu-{c}"), rune::Side::Right)
+        }
+        MenuKind::Table => {
+            items.extend([
+                (&i::CHEVRONS_UP_DOWN, "Distribute columns evenly".into(), None, "distribute", None, false),
+                sep.clone(),
+                (&i::X, "Clear contents".into(), Some("⌫"), "clear", Some(Danger::Cells), false),
+                (&i::TRASH_2, "Delete table".into(), None, "delete-table", Some(Danger::Table), false),
+            ]);
+            ("table-corner".to_owned(), rune::Side::Bottom)
+        }
+        MenuKind::Cell { row, col } => {
+            items.extend([
+                (&i::ARROW_UP, "Insert row above".into(), Some("⌥⌘↑"), "above", None, false),
+                (&i::ARROW_DOWN, "Insert row below".into(), Some("⌥⌘↓"), "below", None, false),
+                (&i::ARROW_LEFT, "Insert column left".into(), Some("⌥⌘←"), "left", None, false),
+                (&i::ARROW_RIGHT, "Insert column right".into(), Some("⌥⌘→"), "right", None, false),
+                sep.clone(),
+                (&i::X, "Clear contents".into(), Some("⌫"), "clear", Some(Danger::Cells), false),
+                (&i::TRASH_2, plural(nrows, "Delete row", "Delete rows"), None, "delete-row", Some(Danger::Row), false),
+                (&i::TRASH_2, plural(ncols, "Delete column", "Delete columns"), None, "delete-col", Some(Danger::Col), false),
+            ]);
+            (format!("table-cell-{row}-{col}"), rune::Side::Bottom)
+        }
+    };
+    let mut panel = notion_ui::widgets::popover(p).key("table-context-menu").w(250.0).raise()
+        .anchored(anchor, side, rune::Align::Start, 6.0)
         // Click outside (or Esc) dismisses the menu, like the block menu.
         .modal_tx(true, move |s: &mut S, tx| { lens(s).editor.table_menu = None; tx.instant(); });
-    for (label,choice) in items {let choice=*choice; panel=panel.child(row().key(format!("table-action-{choice}")).w_full().h(30.0).px(8.0).items_center().radius(4.0).hover_fill(p.hover)
-        .child(text(*label).font(T::CHROME).color(p.text)).cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S,tx| {crate::table::menu_action(lens(s),choice,tx.clock());tx.focus(format!("editor-scroll-{}",lens(s).editor.page_id()),false);tx.instant();}));}
+    for (icon, label, hint, choice, danger, checked) in items {
+        if choice.is_empty() { panel = panel.child(el().w_full().h(1.0).my(4.0).fill(p.table_row_divider)); continue; }
+        let tone = if danger == Some(Danger::Row) || danger == Some(Danger::Col) || danger == Some(Danger::Table) { p.danger } else { p.text };
+        let mut item = row().key(format!("table-action-{choice}")).w_full().h(30.0).px(8.0).gap(8.0).items_center().radius(5.0).hover_fill(p.hover)
+            .child(row().w(18.0).center().child(notion_ui::icons::ic(icon, 15.0, if tone == p.danger { p.danger } else { p.text_muted })))
+            .child(text(label).font(T::CHROME).color(tone));
+        item = item.child(row().grow(1.0).justify_end().child(if checked {
+            notion_ui::icons::ic(&i::CHECK, 14.0, p.accent)
+        } else if let Some(hint) = hint { text(hint).font(T::CHROME_SMALL).color(p.text_faint) } else { el() }));
+        if danger.is_some() {
+            item = item.on_hover_change(move |s: &mut S, on, tx| {
+                if let Some(m) = lens(s).editor.table_menu.as_mut() { m.danger = if on { danger } else { None }; }
+                tx.instant();
+            });
+        }
+        panel = panel.child(item.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+            match crate::table::menu_action(lens(s), choice, tx.clock()) {
+                Some(key) => tx.focus(key, false),
+                None => tx.focus(format!("editor-scroll-{}", lens(s).editor.page_id()), false),
+            }
+            tx.instant();
+        }));
+    }
     panel
+}
+/// Floating box above the table while it's being edited: header row and header column.
+fn header_toolbar<S: 'static>(cx: &Ctx<'_, S>) -> El {
+    use notion_ui::icons as i;
+    let (p, lens) = (cx.p, cx.lens);
+    let mut bar = notion_ui::widgets::floating(p, row().padding(3.0).gap(2.0).radius(8.0).items_center())
+        .key("table-header-toolbar")
+        // Right-aligned, floating just above the column rail.
+        .pin(None, Some(RAIL_Y - 6.0 - 30.0), Some(0.0), None)
+        .raise();
+    for (icon, label, column, on) in [(&i::TABLE, "Header row", false, cx.t.column_header), (&i::COLUMNS_2, "Header column", true, cx.t.row_header)] {
+        let tid = cx.id.to_owned();
+        let tone = if on { p.accent } else { p.text_muted };
+        let mut button = row().key(if column { "table-toggle-header-col" } else { "table-toggle-header-row" })
+            .h(24.0).px(8.0).gap(6.0).items_center().radius(5.0).hover_fill(p.hover)
+            .child(notion_ui::icons::ic(icon, 14.0, tone))
+            .child(text(label).font(T::CHROME_SMALL).color(if on { p.accent } else { p.text }));
+        if on { button = button.fill(p.accent.alpha(0.12)); }
+        bar = bar.child(button.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+            crate::table::toggle_header(lens(s), &tid, column, tx.clock());
+            match &lens(s).editor.table_cell { Some(c) => tx.focus(format!("table-input-{}-{}", c.row, c.col), false), None => tx.focus(format!("editor-scroll-{}", lens(s).editor.page_id()), false) }
+            tx.instant();
+        }));
+    }
+    bar
 }

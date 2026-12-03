@@ -115,6 +115,25 @@ fn table_no_header_scene(s: &mut State) {
         s.records.insert(Pointer::block("table", "space"), record);
     }
 }
+fn table_wide_scene(s: &mut State) {
+    table_scene(s);
+    if let Some(mut record) = s.records.record(&Pointer::block("table", "space")).cloned() {
+        record.value["format"]["table_block_column_format"] = json!({"name":{"width":420},"stat":{"width":380},"ownr":{"width":360}});
+        s.records.insert(Pointer::block("table", "space"), record);
+    }
+}
+fn table_mixed_scene(s: &mut State) {
+    let mut records = RecordMap::new();
+    records.insert(Pointer::block("page", "space"), editable(json!({"id":"page","type":"page","space_id":"space","alive":true,"properties":{"title":[["Mixed table"]]},"content":["intro","table"]})));
+    records.insert(Pointer::block("intro", "space"), editable(json!({"id":"intro","type":"text","space_id":"space","parent_id":"page","alive":true,"properties":{"title":[["Columns with uneven widths"]]}})));
+    records.insert(Pointer::block("table", "space"), Record::new(json!({"id":"table","type":"table","space_id":"space","parent_id":"page","alive":true,"content":["m1","m2","m3","m4","m5"],"format":{"table_block_column_order":["a","b","c","d"],"table_block_column_format":{"a":{"width":240},"b":{"width":130},"c":{"width":100},"d":{"width":240}},"table_block_column_header":true}}), None));
+    for (id, cells) in [("m1", ["Name", "Status", "", "Owner"]), ("m2", ["Alpha", "Open", "", "Alex"]), ("m3", ["Beta", "Done", "", "Sam"]), ("m4", ["", "d", "", ""]), ("m5", ["", "", "", ""])] {
+        let props: serde_json::Map<String, serde_json::Value> = ["a", "b", "c", "d"].iter().zip(cells).filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), json!([[v]]))).collect();
+        records.insert(Pointer::block(id, "space"), Record::new(json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":props}), None));
+    }
+    s.records = records;
+    s.editor = Editor::new("page");
+}
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = Pal::from_cx(cx);
     let env = EditorEnv {
@@ -151,7 +170,7 @@ fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
 fn main() {
     let spec = AppSpec {
         poll: Some(poll),
-        scenes: &[("large", large_scene), ("table", table_scene), ("table-no-header", table_no_header_scene), ("page-links", page_links_scene)],
+        scenes: &[("large", large_scene), ("table", table_scene), ("table-no-header", table_no_header_scene), ("table-wide", table_wide_scene), ("table-mixed", table_mixed_scene), ("page-links", page_links_scene)],
         ..AppSpec::new("Rotion", (1000.0, 800.0), init, view)
     };
     rune::App::new(spec)

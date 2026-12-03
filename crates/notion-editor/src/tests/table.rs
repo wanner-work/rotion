@@ -1,0 +1,218 @@
+//! Confluence-style table editing: rails, insertion dots, selections, keyboard.
+use super::*;
+
+fn grid_state(rows: &[(&str, &[&str])], cols: &[&str], header: bool) -> State {
+    let mut s = state();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "Title", &["table"]));
+    let ids: Vec<&str> = rows.iter().map(|r| r.0).collect();
+    s.records.insert(Pointer::block("table", "space"), notion_model::Record::new(json!({"id":"table","type":"table","space_id":"space","parent_id":"page","alive":true,"content":ids,"format":{"table_block_column_order":cols,"table_block_column_header":header}}), None));
+    for (id, values) in rows {
+        let props: serde_json::Map<String, serde_json::Value> = cols.iter().zip(values.iter()).map(|(c, v)| (c.to_string(), json!([[v]]))).collect();
+        s.records.insert(Pointer::block(*id, "space"), notion_model::Record::new(json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":props}), None));
+    }
+    s
+}
+fn abc() -> Runtime<State> {
+    let s = grid_state(&[("r1", &["A1", "B1"]), ("r2", &["A2", "B2"]), ("r3", &["A3", "B3"])], &["ca", "cb"], false);
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt
+}
+fn press(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
+    rt.pointer_move(x, y); rt.frame(0.02);
+    rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.05);
+}
+fn rows(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.records.block("table").unwrap().content_ids().filter(|id| rt.state.records.block(id).is_some_and(|b| b.alive())).map(str::to_owned).collect()
+}
+fn cols(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.records.block("table").unwrap().format()["table_block_column_order"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect()
+}
+fn cell(rt: &Runtime<State>, row: &str, col: &str) -> serde_json::Value {
+    rt.state.records.block(row).unwrap().properties()[col].clone()
+}
+fn cmd() -> Mods { Mods { cmd: true, ..Mods::default() } }
+fn shift() -> Mods { Mods { shift: true, ..Mods::default() } }
+fn cmd_alt() -> Mods { Mods { cmd: true, alt: true, ..Mods::default() } }
+fn cmd_shift() -> Mods { Mods { cmd: true, shift: true, ..Mods::default() } }
+
+#[test]
+fn insertion_dot_adds_row_between_and_focuses_it() {
+    let mut rt = abc();
+    press(&mut rt, "table-insert-row-1");
+    let ids = rows(&rt);
+    assert_eq!(ids.len(), 4);
+    assert_eq!(ids[0], "r1"); assert_eq!(ids[2], "r2");
+    assert_eq!(rt.state.editor.table_cell.as_ref().unwrap().row, ids[1]);
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(cell(&rt, &ids[1], "ca"), json!([["x"]]));
+}
+#[test]
+fn insertion_dot_adds_column_between() {
+    let mut rt = abc();
+    press(&mut rt, "table-insert-col-1");
+    let c = cols(&rt);
+    assert_eq!(c.len(), 3); assert_eq!(c[0], "ca"); assert_eq!(c[2], "cb");
+    assert_eq!(rt.state.editor.table_cell.as_ref().unwrap().col, c[1]);
+    send(&mut rt, Key::Command('z'), cmd());
+    assert_eq!(cols(&rt), ["ca", "cb"]);
+}
+#[test]
+fn column_rail_selects_column_and_offers_sort() {
+    let s = grid_state(&[("h", &["Name", "Qty"]), ("r1", &["b", "10"]), ("r2", &["a", "9"]), ("r3", &["c", "100"])], &["ca", "cb"], true);
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0)); rt.frame(0.0);
+    press(&mut rt, "table-column-menu-cb");
+    let range = rt.state.editor.table_range.clone().expect("column selected");
+    assert_eq!((range.from_row.as_str(), range.to_row.as_str(), range.from_col.as_str(), range.to_col.as_str()), ("h", "r3", "cb", "cb"));
+    assert!(matches!(rt.state.editor.table_menu.as_ref().unwrap().kind, crate::table::MenuKind::Col(ref c) if c == "cb"));
+    press(&mut rt, "table-action-sort-asc");
+    // Numbers sort by value; the header row stays on top.
+    assert_eq!(rows(&rt), ["h", "r2", "r1", "r3"]);
+    send(&mut rt, Key::Command('z'), cmd());
+    assert_eq!(rows(&rt), ["h", "r1", "r2", "r3"]);
+}
+#[test]
+fn row_rail_delete_removes_every_selected_row_in_one_undo() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r1-ca");
+    // Shift+Down twice selects rows 1-3 in column A; select whole rows via the rail instead.
+    press(&mut rt, "table-row-menu-r1");
+    send(&mut rt, Key::Escape, Mods::default());
+    send(&mut rt, Key::Down, shift());
+    let range = rt.state.editor.table_range.clone().unwrap();
+    assert_eq!((range.to_row.as_str(), range.to_col.as_str()), ("r2", "cb"));
+    rt.update(|s, _| { s.editor.table_menu = Some(crate::table::Menu { table: "table".into(), kind: crate::table::MenuKind::Row("r1".into()), danger: None }); });
+    rt.frame(0.05);
+    press(&mut rt, "table-action-delete-row");
+    assert_eq!(rows(&rt), ["r3"]);
+    send(&mut rt, Key::Command('z'), cmd());
+    assert_eq!(rows(&rt), ["r1", "r2", "r3"]);
+}
+#[test]
+fn backspace_clears_a_cell_range() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r1-ca");
+    send(&mut rt, Key::Down, shift());
+    send(&mut rt, Key::Right, shift());
+    let range = rt.state.editor.table_range.clone().unwrap();
+    assert_eq!((range.to_row.as_str(), range.to_col.as_str()), ("r2", "cb"));
+    send(&mut rt, Key::Backspace, Mods::default());
+    for (r, c) in [("r1", "ca"), ("r1", "cb"), ("r2", "ca"), ("r2", "cb")] { assert_eq!(cell(&rt, r, c), json!([]), "{r}/{c}"); }
+    assert_eq!(cell(&rt, "r3", "ca"), json!([["A3"]]));
+    send(&mut rt, Key::Command('z'), cmd());
+    assert_eq!(cell(&rt, "r2", "cb"), json!([["B2"]]));
+}
+#[test]
+fn cmd_a_twice_selects_the_whole_table() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r2-cb");
+    send(&mut rt, Key::Command('a'), cmd());
+    assert!(rt.state.editor.table_range.is_none());
+    send(&mut rt, Key::Command('a'), cmd());
+    let range = rt.state.editor.table_range.clone().expect("table selected");
+    assert_eq!((range.from_row.as_str(), range.from_col.as_str(), range.to_row.as_str(), range.to_col.as_str()), ("r1", "ca", "r3", "cb"));
+}
+#[test]
+fn keyboard_inserts_and_moves_rows_and_columns() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r2-cb");
+    send(&mut rt, Key::Down, cmd_alt());
+    let ids = rows(&rt);
+    assert_eq!(ids.len(), 4); assert_eq!(ids[1], "r2");
+    let cur = rt.state.editor.table_cell.clone().unwrap();
+    assert_eq!((cur.row.as_str(), cur.col.as_str()), (ids[2].as_str(), "cb"));
+    send(&mut rt, Key::Left, cmd_alt());
+    let c = cols(&rt); assert_eq!(c.len(), 3); assert_eq!(c[2], "cb");
+    // Move row r3 (the caret's) up past the new row and r2.
+    press(&mut rt, "table-cell-r3-ca");
+    send(&mut rt, Key::Up, cmd_shift());
+    send(&mut rt, Key::Up, cmd_shift());
+    assert_eq!(rows(&rt)[1], "r3");
+    assert_eq!(rt.state.editor.table_cell.as_ref().unwrap().row, "r3");
+    send(&mut rt, Key::Right, cmd_shift());
+    assert_eq!(cols(&rt)[1], "ca");
+}
+#[test]
+fn enter_on_last_row_adds_a_row_and_escape_enter_round_trips() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r3-ca");
+    send(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rows(&rt).len(), 4);
+    send(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.editor.table_cell.is_none());
+    assert!(matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["table".to_owned()]));
+    send(&mut rt, Key::Enter, Mods::default());
+    let cur = rt.state.editor.table_cell.clone().expect("back in the table");
+    assert_eq!((cur.row.as_str(), cur.col.as_str()), ("r1", "ca"));
+}
+#[test]
+fn dragging_across_cells_selects_a_range() {
+    let mut rt = abc();
+    let (x, y) = rt.find("table-cell-r1-ca").unwrap();
+    let (x2, y2) = rt.find("table-cell-r3-cb").unwrap();
+    rt.pointer_move(x, y); rt.frame(0.02);
+    rt.pointer_down(x, y); rt.frame(0.02);
+    rt.pointer_move((x + x2) / 2.0, (y + y2) / 2.0); rt.frame(0.02);
+    rt.pointer_move(x2, y2); rt.frame(0.02);
+    rt.pointer_up(x2, y2); rt.frame(0.05);
+    let range = rt.state.editor.table_range.clone().expect("range");
+    assert_eq!((range.from_row.as_str(), range.from_col.as_str(), range.to_row.as_str(), range.to_col.as_str()), ("r1", "ca", "r3", "cb"));
+}
+#[test]
+fn dragging_a_row_rail_moves_the_row() {
+    let mut rt = abc();
+    let (x, y) = rt.find("table-row-menu-r1").unwrap();
+    let (_, y3) = rt.find("table-row-menu-r3").unwrap();
+    rt.pointer_move(x, y); rt.frame(0.02);
+    rt.pointer_down(x, y); rt.frame(0.02);
+    rt.pointer_move(x, y + 10.0); rt.frame(0.02);
+    rt.pointer_move(x, y3); rt.frame(0.02); rt.frame(0.02);
+    assert_eq!(rt.state.editor.table_move.as_ref().map(|m| m.to), Some(2));
+    rt.pointer_up(x, y3); rt.frame(0.05);
+    assert_eq!(rows(&rt), ["r2", "r3", "r1"]);
+    assert!(rt.state.editor.table_menu.is_none());
+}
+#[test]
+fn right_click_opens_cell_menu_with_column_insert() {
+    let mut rt = abc();
+    let (x, y) = rt.find("table-cell-r2-ca").unwrap();
+    rt.pointer_move(x, y); rt.frame(0.02);
+    rt.secondary_down(x, y); rt.secondary_up(x, y); rt.frame(0.05);
+    assert!(matches!(rt.state.editor.table_menu.as_ref().unwrap().kind, crate::table::MenuKind::Cell { ref row, .. } if row == "r2"));
+    press(&mut rt, "table-action-right");
+    assert_eq!(cols(&rt).len(), 3);
+    assert_eq!(cols(&rt)[0], "ca");
+}
+#[test]
+fn distribute_evens_widths() {
+    let mut s = grid_state(&[("r1", &["a", "b"])], &["ca", "cb"], false);
+    let mut t = s.records.block("table").unwrap().value().clone();
+    t["format"]["table_block_column_format"] = json!({"ca":{"width":100},"cb":{"width":300}});
+    s.records.insert(Pointer::block("table", "space"), notion_model::Record::new(t, None));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0)); rt.frame(0.0);
+    press(&mut rt, "table-corner");
+    press(&mut rt, "table-action-distribute");
+    let f = rt.state.records.block("table").unwrap().format()["table_block_column_format"].clone();
+    assert_eq!(f["ca"]["width"], json!(200.0)); assert_eq!(f["cb"]["width"], json!(200.0));
+}
+#[test]
+fn adding_a_column_keeps_the_table_width() {
+    let mut rt = abc();
+    let total = |rt: &Runtime<State>| { let t = rt.state.records.block("table").unwrap(); let f = t.format(); cols(rt).iter().map(|c| f["table_block_column_format"][c]["width"].as_f64().unwrap_or(240.0)).sum::<f64>() };
+    assert_eq!(total(&rt), 480.0);
+    press(&mut rt, "table-insert-col-2");
+    assert_eq!(cols(&rt).len(), 3);
+    assert!((total(&rt) - 480.0).abs() <= 1.0, "{}", total(&rt));
+}
+#[test]
+fn header_toolbar_toggles_header_row_and_column() {
+    let mut rt = abc();
+    assert!(rt.find("table-header-toolbar").is_none());
+    press(&mut rt, "table-cell-r2-ca");
+    press(&mut rt, "table-toggle-header-row");
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_header"], json!(true));
+    assert_eq!(rt.state.editor.table_cell.as_ref().unwrap().row, "r2");
+    press(&mut rt, "table-toggle-header-col");
+    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_row_header"], json!(true));
+}

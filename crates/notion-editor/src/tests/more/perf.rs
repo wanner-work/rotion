@@ -522,7 +522,10 @@ fn table_column_resize_emits_format_update() {
     s.records.insert(Pointer::block("r1","space"),notion_model::Record::new(serde_json::json!({"id":"r1","type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{}}),None));
     let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.frame(0.0);
     let (x,y)=rt.find("table-resize-0-col1").unwrap();rt.pointer_move(x,y);rt.frame(0.02);rt.pointer_down(x,y);rt.frame(0.02);rt.pointer_move(x+30.0,y);rt.frame(0.02);rt.pointer_up(x+30.0,y);rt.frame(0.05);
-    assert_eq!(rt.state.records.block("table").unwrap().format()["table_block_column_format"]["col1"]["width"],serde_json::json!(270.0));
+    // The border moves: col1 grows, col2 shrinks by the same amount, the table keeps its width.
+    let f=rt.state.records.block("table").unwrap().format()["table_block_column_format"].clone();
+    let (a,b)=(f["col1"]["width"].as_f64().unwrap(),f["col2"]["width"].as_f64().unwrap());
+    assert!(a>240.0,"{a}"); assert!((a+b-480.0).abs()<=1.0,"{a}+{b}");
 }
 #[test]
 fn table_cell_bold_selection_emits_legacy_annotation() {

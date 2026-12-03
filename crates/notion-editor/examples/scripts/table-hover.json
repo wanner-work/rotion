@@ -1,0 +1,8 @@
+[
+ { "t": 0.2, "type": "move", "key": "table-cell-row-2-stat" },
+ { "t": 0.6, "type": "mark", "name": "hover" },
+ { "t": 0.7, "type": "move", "key": "table-insert-col-2" },
+ { "t": 1, "type": "mark", "name": "insert-col" },
+ { "t": 1.1, "type": "move", "key": "table-insert-row-2" },
+ { "t": 1.4, "type": "mark", "name": "insert-row" }
+]
