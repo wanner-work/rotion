@@ -226,7 +226,9 @@ impl AppState {
                         .and_then(|view| view.space_id().map(str::to_owned))
                 });
                 let Some(space_id) = space_id else { continue };
-                if left_space(&root.value, &space_id) {
+                if left_space(&root.value, &space_id)
+                    || !member_space(&self.records, view_id, &space_id)
+                {
                     continue;
                 }
                 let space = self.records.space(&space_id);
@@ -289,6 +291,20 @@ fn short_space_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// Notion's switcher lists the workspaces the user can see: joined ones whose space record
+/// is readable. user_root also points at spaces never joined (space_view without
+/// `joined`) and at guest spaces whose record holds no name (only a role); those stay out.
+fn member_space(records: &notion_model::RecordMap, view_id: &str, space_id: &str) -> bool {
+    // Records not loaded yet: keep the space rather than hide a real workspace.
+    let unreadable = records
+        .space(space_id)
+        .is_some_and(|space| space.name().is_none_or(str::is_empty));
+    let unjoined = records
+        .get("space_view", view_id)
+        .is_some_and(|view| view.value["joined"].as_bool() != Some(true));
+    !unreadable && !unjoined
+}
+
 fn left_space(root: &serde_json::Value, space_id: &str) -> bool {
     root["left_spaces"]
         .as_array()
@@ -331,6 +347,26 @@ mod workspace_tests {
             missing_spaces(&records, "u"),
             vec![("s2".into(), "v2".into())]
         );
+    }
+
+    #[test]
+    fn unjoined_and_nameless_spaces_are_hidden() {
+        let mut records = notion_model::RecordMap::new();
+        records.merge_response(&serde_json::json!({
+            "space": {
+                "named": {"value":{"value":{"id":"named","version":1,"name":"FEG"}}},
+                "nameless": {"value":{"role":"reader","value":{"id":"nameless","version":1}}}
+            },
+            "space_view": {
+                "v-joined": {"value":{"value":{"id":"v-joined","version":1,"joined":true}}},
+                "v-unjoined": {"value":{"value":{"id":"v-unjoined","version":1}}}
+            }
+        }));
+        assert!(member_space(&records, "v-joined", "named"));
+        assert!(!member_space(&records, "v-joined", "nameless"));
+        assert!(!member_space(&records, "v-unjoined", "named"));
+        // Not loaded yet: keep it rather than hide a real workspace.
+        assert!(member_space(&records, "v-later", "later"));
     }
 }
 

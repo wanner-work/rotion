@@ -152,7 +152,7 @@ pub fn decorate(
             row = row.child(
                 el().key("sidebar-drop-line")
                     .pin(
-                        Some(4.0 + item.depth as f32 * 14.0),
+                        Some(2.0 + item.depth as f32 * 14.0),
                         (target.side == Side::Before).then_some(0.0),
                         Some(0.0),
                         (target.side == Side::After).then_some(0.0),
@@ -641,8 +641,11 @@ mod tests {
     fn pointer_favorite_reorder_shows_line_and_updates_only_bookmarks() {
         let mut rt = runtime();
         let (x, y) = rt.find("sb-Favorites-page-page-home").unwrap();
+        // Upper part of the first favorite row: drops before it.
+        let (_, first_y) = rt.find("sb-Favorites-page-page-projects").unwrap();
+        let target_y = first_y - 10.0;
         rt.pointer_down(x, y);
-        rt.pointer_move(120.0, 110.0);
+        rt.pointer_move(120.0, target_y);
         rt.frame(0.1);
         rt.frame(0.2);
         assert_eq!(
@@ -659,7 +662,7 @@ mod tests {
             Side::Before
         );
         assert!(rt.find("sidebar-drop-line").is_some());
-        rt.pointer_up(120.0, 110.0);
+        rt.pointer_up(120.0, target_y);
         rt.frame(0.3);
         assert_eq!(
             rt.state
@@ -680,11 +683,14 @@ mod tests {
     fn favorite_toggle_retires_stale_reorder_undo() {
         let mut rt = runtime();
         let (x, y) = rt.find("sb-Favorites-page-page-home").unwrap();
+        // Upper part of the first favorite row: drops before it.
+        let (_, first_y) = rt.find("sb-Favorites-page-page-projects").unwrap();
+        let target_y = first_y - 10.0;
         rt.pointer_down(x, y);
-        rt.pointer_move(120.0, 110.0);
+        rt.pointer_move(120.0, target_y);
         rt.frame(0.1);
         rt.frame(0.2);
-        rt.pointer_up(120.0, 110.0);
+        rt.pointer_up(120.0, target_y);
         rt.frame(0.3);
         assert!(rt.state.sidebar.dnd.undo.is_some());
         rt.update(|s, tx| s.toggle_favorite("page-notes", tx));

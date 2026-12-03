@@ -30,7 +30,7 @@ pub use text::{
     annotate_selection, delete_range, insert_mention, remove_annotation, replace_text,
     toggle_annotation, type_text,
 };
-pub use transform::{markdown_shortcut, set_code_language, slash_replace, toggle_todo, turn_into};
+pub use transform::{markdown_prefix_shortcut, markdown_shortcut, set_code_language, slash_replace, toggle_todo, turn_into};
 
 /// Reconstructed ancestor rule (J1-J5): a parent page's `last_edited_time` is
 /// refreshed by an edit only when it is more than this far behind. Observed

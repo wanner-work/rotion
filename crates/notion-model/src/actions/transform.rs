@@ -187,6 +187,47 @@ pub fn markdown_shortcut(
     build(map, context, FILTER, edits, &touched, caret).map(Some)
 }
 
+/// A block marker typed in front of existing text: `#`–`####` + space turn the paragraph into
+/// a heading, `- ` (or `* `, `+ `) into a bulleted and `1. ` (or `a. `, `i. `) into a
+/// numbered list item, `[]` into a to-do. `caret` is the byte offset right after the
+/// typed character; the marker must be everything before it and text must follow.
+pub fn markdown_prefix_shortcut(
+    map: &RecordMap,
+    context: &EditContext,
+    id: &str,
+    caret: usize,
+) -> Result<Option<Action>> {
+    let current = block(map, context, id)?;
+    if current.block_type() != "text" {
+        return Ok(None);
+    }
+    let mut text = editable_text(map, current)?;
+    let visible = text.visible_text();
+    let Some(prefix) = visible.get(..caret) else {
+        return Ok(None);
+    };
+    if caret >= visible.len() {
+        return Ok(None);
+    }
+    let kind = match prefix {
+        "# " => "header",
+        "## " => "sub_header",
+        "### " => "sub_sub_header",
+        "#### " => "header_4",
+        "- " | "* " | "+ " => "bulleted_list",
+        "1. " | "a. " | "i. " => "numbered_list",
+        "[]" | "[] " => "to_do",
+        _ => return Ok(None),
+    };
+    let pointer = context.block(id);
+    let mut edits = vec![Operation::update(pointer.clone(), json!({ "type": kind }))];
+    edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..caret)?));
+    if kind == "numbered_list" {
+        edits.push(clear_list_start(pointer));
+    }
+    build(map, context, FILTER, edits, &[id], CaretHint::text(id, 0)).map(Some)
+}
+
 fn typography_or_inline(
     map: &RecordMap,
     context: &EditContext,

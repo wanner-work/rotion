@@ -275,3 +275,75 @@ fn open_in_notion_uses_the_app_notion_com_page_url() {
         "https://app.notion.com/p/1234567890abcdef1234567890abcdef"
     );
 }
+#[test]
+fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.tabs = crate::tabs::Tabs::default();
+        for page in ["page-db", "page-notes", "page-home"] {
+            s.open_location(crate::tabs::Location::Page(page.into()), true, tx);
+        }
+    });
+    let mut t = 0.1;
+    fn settle(rt: &mut Runtime<AppState>, t: &mut f64) {
+        for _ in 0..10 {
+            rt.frame(*t);
+            *t += 0.02;
+        }
+    }
+    settle(&mut rt, &mut t);
+    let ids = |rt: &Runtime<AppState>| -> Vec<String> {
+        rt.state.tabs.tabs.iter().map(|tab| tab.current().unwrap().location.page_id().to_owned()).collect()
+    };
+    let before = ids(&rt);
+    assert_eq!(before.len(), 3);
+    let active = before[rt.state.tabs.active].clone();
+
+    // Right-click the last tab, "Pin tab": it moves first and shrinks to its icon.
+    let (x, y) = rt.find("tab-2").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt, &mut t);
+    assert_eq!(rt.state.tab_menu, Some(2));
+    let (mx, my) = rt.find("menu-pin-tab").expect("pin item");
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    settle(&mut rt, &mut t);
+    assert!(rt.state.tab_menu.is_none());
+    assert_eq!(ids(&rt), [before[2].clone(), before[0].clone(), before[1].clone()]);
+    assert!(rt.state.tabs.tabs[0].pinned);
+    let (pinned_rect, _) = rt.presented("tab-0").unwrap();
+    let (normal_rect, _) = rt.presented("tab-1").unwrap();
+    assert!(pinned_rect[2] < 40.0 && normal_rect[2] > 100.0, "{pinned_rect:?} {normal_rect:?}");
+    assert!(rt.find("tab-close-0").is_none(), "pinned tabs show only the icon");
+    assert_eq!(ids(&rt)[rt.state.tabs.active], active);
+
+    // Drag the second tab past the third.
+    let (x, y) = rt.find("tab-1").unwrap();
+    let (x2, _) = rt.find("tab-2").unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + (x2 + 40.0 - x) * step as f32 / 10.0, y);
+        rt.frame(t);
+        t += 0.02;
+    }
+    rt.pointer_up(x2 + 40.0, y);
+    settle(&mut rt, &mut t);
+    assert!(rt.state.tab_drag.is_none());
+    assert_eq!(ids(&rt), [before[2].clone(), before[1].clone(), before[0].clone()]);
+    assert_eq!(ids(&rt)[rt.state.tabs.active], active, "the active tab stays active");
+
+    // An unpinned tab can't be dragged in front of a pinned one.
+    let (x, y) = rt.find("tab-2").unwrap();
+    let (x0, _) = rt.find("tab-0").unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + (x0 - 10.0 - x) * step as f32 / 10.0, y);
+        rt.frame(t);
+        t += 0.02;
+    }
+    rt.pointer_up(x0 - 10.0, y);
+    settle(&mut rt, &mut t);
+    assert_eq!(ids(&rt), [before[2].clone(), before[0].clone(), before[1].clone()]);
+    assert!(rt.state.tabs.tabs[0].pinned);
+}

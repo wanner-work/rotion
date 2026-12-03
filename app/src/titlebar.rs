@@ -8,17 +8,20 @@ use notion_ui::{Pal, TextStyles as T, icons, widgets};
 use rune::{Color, Cursor, Cx, El, row, text};
 
 pub const TITLEBAR_H: f32 = 36.0;
-/// One inset for the window's top-left corner: the traffic lights sit this far from the left
-/// and top edges, the sidebar content (search field, rows) starts this far from the left edge,
-/// ends this far before the page panel, and starts this far below the traffic lights.
+/// The traffic lights' distance from the window's top edge.
 /// The titlebar's 6 pt top padding + 30 pt row centres on 21 pt = 14 + 14 / 2, the lights' centre.
 pub const CHROME_INSET: f32 = 14.0;
+/// The traffic lights' (and so the sidebar icons') distance from the window's left edge;
+/// larger than the top inset for more horizontal air, as in opencode.
+pub const LIGHTS_X: f32 = 18.0;
 const TAB_H: f32 = 30.0;
 const TAB_MIN_W: f32 = 120.0;
 const TAB_W: f32 = 200.0;
 const TAB_GAP: f32 = 6.0;
 const NEW_TAB_GAP: f32 = TAB_GAP;
 const NEW_TAB_W: f32 = 28.0;
+/// Pinned tabs show only their icon.
+const PINNED_W: f32 = 36.0;
 
 pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     let lights = cx.titlebar_inset();
@@ -63,8 +66,13 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .unwrap_or(f32::INFINITY);
     // Every tab has the same width, independent of its title and of being active,
     // so switching tabs never resizes anything; tabs only shrink together for space.
-    let preferred = vec![TAB_W; count];
-    let (widths, scrolling) = tab_widths(&preferred, available);
+    // Pinned tabs keep their fixed icon width and come first.
+    let pinned = if all_closed { 0 } else { s.tabs.pinned_count() };
+    let pinned_total = pinned as f32 * (PINNED_W + TAB_GAP);
+    let preferred = vec![TAB_W; count - pinned];
+    let (unpinned_widths, scrolling) = tab_widths(&preferred, (available - pinned_total).max(0.0));
+    let widths: Vec<f32> = std::iter::repeat_n(PINNED_W, pinned).chain(unpinned_widths).collect();
+    let drop_at = drop_slot(s);
     let mut list = row()
         .key("tab-list")
         .role("tablist")
@@ -78,6 +86,13 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         let icon = tab_icon(s, index, pal);
         let previous_active = index.checked_sub(1) == Some(s.tabs.active);
         let separator = index > 0 && !active && !previous_active;
+        let drop = if drop_at == Some(index) {
+            Some(false)
+        } else if drop_at == Some(count) && index + 1 == count {
+            Some(true)
+        } else {
+            None
+        };
         list = list.child(tab(
             s,
             index,
@@ -86,6 +101,7 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
             active,
             separator,
             widths[index],
+            drop,
             pal,
         ));
     }
@@ -129,11 +145,11 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     let gutter = notion_ui::style::SHELL_GUTTER;
     let panel_left = gutter + crate::sidebar::SIDEBAR_W + gutter;
     // Icons sit right-aligned in the zone, next to the tabs. With the sidebar shown, the
-    // toggle's drawn panel glyph (rect at 3/24 minus half its 1.75 stroke, in a 16 pt box) ends
-    // exactly on the search field's right edge, CHROME_INSET before the page panel.
-    let glyph_inset = 16.0 * (3.0 - 1.75 / 2.0) / 24.0;
-    let toggle_pad = (36.0 - 16.0) / 2.0;
-    let zone_pr = if s.sidebar_hidden { 8.0 } else { CHROME_INSET - glyph_inset - toggle_pad };
+    // toggle (36 pt wide) is centred on the sidebar's right icon column (the workspace
+    // switcher's chevron, the rows' "…" button): gutter + sidebar pad + the switcher's 7 pt
+    // right padding + half the 14 pt chevron before the panel.
+    let switcher_chevron_center = gutter + crate::sidebar::SIDEBAR_PAD + 7.0 + 14.0 / 2.0;
+    let zone_pr = if s.sidebar_hidden { 8.0 } else { switcher_chevron_center - 36.0 / 2.0 };
     let mut zone = row()
         .key("titlebar-zone")
         .h(TAB_H)
@@ -243,15 +259,19 @@ fn history_nav(s: &AppState, pal: &'static Pal) -> El {
 
 #[allow(clippy::too_many_arguments)]
 fn tab(
-    _s: &AppState,
+    s: &AppState,
     index: usize,
     title: String,
     icon: Option<El>,
     active: bool,
     separator: bool,
     width: f32,
+    // A drop indicator while a tab is dragged: `Some(false)` before this tab, `Some(true)` after.
+    drop: Option<bool>,
     pal: &'static Pal,
 ) -> El {
+    let pinned = s.tabs.tabs.get(index).is_some_and(|tab| tab.pinned);
+    let dragged = s.tab_drag.as_ref().is_some_and(|drag| drag.source == index && drag.moved);
     let mut close = row()
         .key(format!("tab-close-{index}"))
         .size(18.0, 18.0)
@@ -269,13 +289,7 @@ fn tab(
         .no_focus_ring()
         .cursor(Cursor::Pointer)
         .no_window_drag()
-        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
-            s.tabs.close(index);
-            s.restore_active_scroll(tx);
-            s.open_current_page(tx);
-            s.persist_tabs();
-            tx.instant();
-        })
+        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| close_tab(s, index, tx))
         .child(icons::ic(&icons::X, 12.0, pal.text_faint));
     if !active {
         close = close
@@ -289,7 +303,7 @@ fn tab(
         .role("tab")
         .label(title.clone())
         .h(TAB_H)
-        .px(10.0)
+        .px(if pinned { 0.0 } else { 10.0 })
         .gap(6.0)
         .center_y()
         .radius(8.0)
@@ -308,7 +322,16 @@ fn tab(
         .press_on_return()
         .focus_selected(active)
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-        .cursor(Cursor::Pointer)
+        .cursor(if s.tab_drag.as_ref().is_some_and(|drag| drag.moved) { Cursor::Grabbing } else { Cursor::Pointer })
+        .opacity(if dragged { 0.4 } else { 1.0 })
+        .drag_threshold(5.0)
+        .on_drag(move |s: &mut AppState, event, tx| drag_tab(s, index, event, tx))
+        .on_secondary_press(move |s: &mut AppState, _press: rune::PointerPress, tx| {
+            s.row_menu = None;
+            s.workspace_menu = false;
+            s.tab_menu = Some(index);
+            tx.instant();
+        })
         .on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
                 s.tabs.activate(index);
@@ -328,9 +351,152 @@ fn tab(
                 .a11y_hidden(),
         );
     }
+    if let Some(after) = drop {
+        let x = if after { width + TAB_GAP / 2.0 - 1.0 } else { -TAB_GAP / 2.0 - 1.0 };
+        tab = tab.child(
+            row()
+                .key(format!("tab-drop-{index}"))
+                .absolute(x, (TAB_H - 18.0) / 2.0)
+                .size(2.0, 18.0)
+                .radius(1.0)
+                .fill(pal.accent)
+                .inert()
+                .a11y_hidden(),
+        );
+    }
+    if pinned {
+        // Icon only: the page's icon (or a neutral page/database glyph), the title as tooltip.
+        let icon = icon.unwrap_or_else(|| {
+            let database = s.tabs.tabs[index].current().is_some_and(|entry| entry.location.is_db());
+            let glyph = if database { &icons::DATABASE } else { &icons::FILE_TEXT };
+            icons::ic(glyph, 15.0, if active { pal.text } else { pal.text_muted })
+        });
+        return tab
+            .help(title)
+            .child(row().grow(1.0).h(TAB_H).center().child(row().size(16.0, 16.0).center().child(icon)));
+    }
     tab.children(icon.map(|icon| row().size(16.0, 16.0).center().child(icon)))
         .child(tab_title_label(&title, active, pal))
         .child(close)
+}
+
+/// Closes tab `index` (close button, context menu, ⌘W) and shows the newly active one.
+pub fn close_tab(s: &mut AppState, index: usize, tx: &mut rune::Tx) {
+    s.tab_menu = None;
+    s.tab_drag = None;
+    s.tabs.close(index);
+    s.restore_active_scroll(tx);
+    s.open_current_page(tx);
+    s.persist_tabs();
+    tx.instant();
+}
+
+/// A tab dragged along the strip; it lands before slot `target` on release.
+#[derive(Clone, Debug)]
+pub struct TabDrag {
+    pub source: usize,
+    pub target: Option<usize>,
+    /// Past the drag threshold (a plain click never dims the tab).
+    pub moved: bool,
+}
+
+/// The slot the drop indicator shows, only when dropping there would move the tab.
+fn drop_slot(s: &AppState) -> Option<usize> {
+    let drag = s.tab_drag.as_ref()?;
+    let target = drag.target?;
+    (drag.moved && target != drag.source && target != drag.source + 1).then_some(target)
+}
+
+fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut rune::Tx) {
+    if event.cancelled() {
+        s.tab_drag = None;
+        tx.instant();
+        return;
+    }
+    match event.phase {
+        rune::Phase::Down => {
+            s.tab_menu = None;
+            s.tab_drag = Some(TabDrag { source: index, target: None, moved: false });
+        }
+        rune::Phase::Move => {
+            if let Some(drag) = &mut s.tab_drag {
+                drag.moved = true;
+            }
+            pick_slot(event.window_point(), false, tx);
+            tx.instant();
+        }
+        rune::Phase::Up => {
+            if s.tab_drag.as_ref().is_some_and(|drag| drag.moved) {
+                pick_slot(event.window_point(), true, tx);
+            } else {
+                s.tab_drag = None;
+            }
+        }
+    }
+}
+
+/// Finds the slot under the pointer: before the hovered tab on its left half, after it on
+/// its right half, kept within the dragged tab's group (pinned or not).
+fn pick_slot(point: [f32; 2], release: bool, tx: &mut rune::Tx) {
+    tx.elements_at_in("tab-list", point[0], point[1], move |s: &mut AppState, picked, tx| {
+        let Some(mut drag) = s.tab_drag.clone() else { return };
+        let hit = (0..s.tabs.tabs.len()).find_map(|index| {
+            let key = format!("tab-{index}");
+            picked.iter().find(|p| p.key() == Some(key.as_str())).map(|p| (index, p.rect()))
+        });
+        if let Some((index, rect)) = hit {
+            let slot = if point[0] < rect[0] + rect[2] / 2.0 { index } else { index + 1 };
+            let group = s.tabs.group_range(drag.source);
+            drag.target = Some(slot.clamp(group.start, group.end));
+        }
+        if release {
+            s.tab_drag = None;
+            if let Some(target) = drag.target
+                && s.tabs.move_tab(drag.source, target)
+            {
+                s.persist_tabs();
+            }
+        } else {
+            s.tab_drag = Some(drag);
+        }
+        tx.instant();
+    });
+}
+
+/// A tab's context menu: pin or unpin, close.
+pub fn tab_menu(s: &AppState, index: usize, pal: &'static Pal) -> El {
+    use crate::sidebar::{menu_row, menu_separator};
+    let tab = &s.tabs.tabs[index];
+    let pinned = tab.pinned;
+    let has_page = tab.current().is_some();
+    widgets::popover(pal)
+        .key("tab-menu")
+        .w(208.0)
+        .children(has_page.then(|| {
+            menu_row(
+                pal,
+                "menuitem",
+                icons::ic(if pinned { &icons::PIN_OFF } else { &icons::PIN }, 15.0, pal.text_muted),
+                if pinned { "Unpin tab" } else { "Pin tab" },
+                false,
+                false,
+            )
+            .key("menu-pin-tab")
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.tab_menu = None;
+                s.tabs.set_pinned(index, !pinned);
+                s.persist_tabs();
+                tx.instant();
+            })
+        }))
+        .children(has_page.then(|| menu_separator(pal)))
+        .child(
+            menu_row(pal, "menuitem", icons::ic(&icons::X, 15.0, pal.text_muted), "Close tab", false, false)
+                .key("menu-close-tab")
+                .cursor(Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx| close_tab(s, index, tx)),
+        )
 }
 
 fn tab_title_label(title: &str, active: bool, pal: &'static Pal) -> El {

@@ -190,7 +190,7 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
     row()
         .h(crate::style::SIDEBAR_ROW_H)
         .w_full()
-        .pl(4.0 + item.depth as f32 * 14.0)
+        .pl(2.0 + item.depth as f32 * 14.0)
         .pr(4.0)
         .center_y()
         .gap(2.0)
@@ -204,8 +204,8 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
         .hover_fill(if item.selected { p.active } else { p.hover })
         .hover_motion(HOVER_FADE, HOVER_FADE)
         // Notion style: no separate chevron column. The disclosure arrow replaces the
-        // page icon while the row is hovered (only when the row has children), so icons
-        // line up with the section labels.
+        // page icon while the row is hovered (only when the row has children). Section
+        // labels are inset to this icon column (see app sidebar `section_header`).
         .child({
             let slot = row().size(22.0, 24.0).center();
             match item.chevron {

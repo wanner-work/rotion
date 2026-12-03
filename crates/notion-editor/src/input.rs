@@ -118,7 +118,15 @@ fn insert(state: &mut EditorMut<'_>, id: &str, a: usize, b: usize, value: &str, 
             }
         } else if !caret_at_end {
             if let Some(Selection::Text { focus, .. }) = state.editor.selection.clone() {
-                self::filter::inline_at_cursor(state, id, focus, now);
+                // `# `, `- `, `1. ` or `[]` typed at the start of an existing paragraph turns it into a
+                // heading or list item.
+                if let Ok(Some(filter)) =
+                    actions::markdown_prefix_shortcut(state.records, &state.env.ctx, id, focus)
+                {
+                    apply(state, filter, true, now);
+                } else {
+                    self::filter::inline_at_cursor(state, id, focus, now);
+                }
             }
         }
         update_slash(state);

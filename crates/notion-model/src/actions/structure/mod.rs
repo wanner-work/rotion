@@ -34,6 +34,12 @@ pub fn enter(
     if offset > source.len() {
         return Err(ModelError::InvalidRange);
     }
+    // Like Notion: Enter at the very start of a filled heading, list item, quote, callout,
+    // toggle … pushes the block down instead of moving its text into a plain paragraph.
+    // An empty line (same kind for list items) appears above, the caret stays put.
+    if offset == 0 && !source.is_empty() && !matches!(kind, "text" | "page") {
+        return insert_before(map, context, current);
+    }
 
     // A callout's own line continues inside the callout (its first child), like Notion.
     let child = kind == "page" || kind == "callout" || ((kind == "toggle" || current.format()["toggleable"].as_bool() == Some(true)) && toggle_open);
@@ -175,6 +181,22 @@ pub fn delete_forward(
         );
     }
     merge(map, context, source, target, action)
+}
+
+/// A new empty block right before `current` (a list item for list items, text otherwise);
+/// the caret stays at the start of `current`.
+fn insert_before(map: &RecordMap, context: &EditContext, current: Block<'_>) -> Result<Action> {
+    let parent = parent(map, context, current)?;
+    let new_id = context.new_block_id()?;
+    let target = CrdtText::for_block_property(&new_id, "title");
+    let kind = current.block_type();
+    let new_type = if is_list(kind) { kind } else { "text" };
+    let ops = vec![
+        create_block(context, &new_id, new_type, &target, None, false),
+        set_parent(context, &new_id, parent.id),
+        list(context, parent.id, "listBefore", &new_id, Some(current.id)),
+    ];
+    build(map, context, "Text.handleEnter", ops, &[new_id.as_str(), parent.id], CaretHint::text(current.id, 0))
 }
 
 /// A new empty text block right after `current`, caret in it.

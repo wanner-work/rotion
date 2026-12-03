@@ -8,7 +8,7 @@ use crate::{palette, session, sidebar, titlebar};
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
 use rune::{Cx, El, col, row, text};
 
-pub use crate::titlebar::{CHROME_INSET, TITLEBAR_H};
+pub use crate::titlebar::{CHROME_INSET, LIGHTS_X, TITLEBAR_H};
 
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let pal = Pal::from_cx(cx);
@@ -75,6 +75,16 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 .anchored(menu.row_key.clone(), rune::Side::Bottom, rune::Align::End, 6.0)
                 .modal_tx(true, |s: &mut AppState, tx| {
                     s.row_menu = None;
+                    tx.instant();
+                }),
+        );
+    }
+    if let Some(index) = s.tab_menu.filter(|index| *index < s.tabs.tabs.len()) {
+        root = root.child(
+            crate::titlebar::tab_menu(s, index, pal)
+                .anchored(format!("tab-{index}"), rune::Side::Bottom, rune::Align::Start, 6.0)
+                .modal_tx(true, |s: &mut AppState, tx| {
+                    s.tab_menu = None;
                     tx.instant();
                 }),
         );

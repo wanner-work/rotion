@@ -828,6 +828,8 @@ pub(crate) fn view<S: 'static>(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        // Fade the top/bottom edge only while content is hidden behind it.
+        .scroll_edge_fade(24.0)
         .items_center()
         .child(
             col()

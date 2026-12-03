@@ -149,6 +149,54 @@ fn quote_enter_continues_with_text_and_empty_quote_becomes_text() {
 }
 
 #[test]
+fn list_markers_typed_before_existing_text_convert_the_paragraph() {
+    for (typed, expected) in [
+        ("- ", "bulleted_list"),
+        ("* ", "bulleted_list"),
+        ("[]", "to_do"),
+        ("1. ", "numbered_list"),
+        ("a. ", "numbered_list"),
+        ("# ", "header"),
+        ("## ", "sub_header"),
+        ("### ", "sub_sub_header"),
+        ("#### ", "header_4"),
+    ] {
+        let mut rt = page(&[("b", "text", "page", "Einkaufen", &[], json!({}))], &["b"], "b");
+        press(&mut rt, Key::Home);
+        for c in typed.chars() {
+            press(&mut rt, Key::Text(c.to_string()));
+        }
+        assert_eq!(kind(&rt.state, "b"), expected, "{typed:?}");
+        assert_eq!(value(&rt.state, "b"), "Einkaufen", "{typed:?}");
+        assert_eq!(caret(&rt.state), Some(("b".into(), 0)), "{typed:?}");
+    }
+
+    // Undo brings back the paragraph with the typed marker.
+    let mut rt = page(&[("b", "text", "page", "Einkaufen", &[], json!({}))], &["b"], "b");
+    press(&mut rt, Key::Home);
+    press(&mut rt, Key::Text("-".into()));
+    press(&mut rt, Key::Text(" ".into()));
+    send(&mut rt, Key::Command('z'), Mods { cmd: true, ..Mods::default() });
+    assert_eq!(kind(&rt.state, "b"), "text");
+    assert_eq!(value(&rt.state, "b"), "- Einkaufen");
+
+    // Not at the very start, or in a block that is already a list: nothing changes.
+    let mut rt = page(&[("b", "text", "page", "Ein kaufen", &[], json!({}))], &["b"], "b");
+    press(&mut rt, Key::Home);
+    press(&mut rt, Key::Right);
+    press(&mut rt, Key::Text("-".into()));
+    press(&mut rt, Key::Text(" ".into()));
+    assert_eq!(kind(&rt.state, "b"), "text");
+    assert_eq!(value(&rt.state, "b"), "E- in kaufen");
+    let mut rt = page(&[("b", "bulleted_list", "page", "Einkaufen", &[], json!({}))], &["b"], "b");
+    press(&mut rt, Key::Home);
+    press(&mut rt, Key::Text("[".into()));
+    press(&mut rt, Key::Text("]".into()));
+    assert_eq!(kind(&rt.state, "b"), "bulleted_list");
+    assert_eq!(value(&rt.state, "b"), "[]Einkaufen");
+}
+
+#[test]
 fn quote_markdown_shortcut_and_slash() {
     let mut rt = page(&[("b", "text", "page", "", &[], json!({}))], &["b"], "b");
     press(&mut rt, Key::Text("\"".into()));

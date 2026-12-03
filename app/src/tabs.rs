@@ -40,6 +40,8 @@ pub struct Tab {
     pub entries: Vec<Entry>,
     pub cursor: usize,
     pub editor: Editor,
+    /// Pinned tabs sit before all others and show only their icon.
+    pub pinned: bool,
 }
 
 impl Tab {
@@ -56,7 +58,7 @@ impl Tab {
             }
             None => (Vec::new(), Editor::new("")),
         };
-        Tab { id, entries, cursor: 0, editor }
+        Tab { id, entries, cursor: 0, editor, pinned: false }
     }
 
     pub fn current(&self) -> Option<&Entry> {
@@ -193,6 +195,64 @@ impl Tabs {
         }
     }
 
+    /// How many tabs are pinned; they always occupy the first slots.
+    pub fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|tab| tab.pinned).count()
+    }
+
+    /// The slots tab `index` may move within: pinned tabs stay among the pinned ones,
+    /// the others after them.
+    pub fn group_range(&self, index: usize) -> std::ops::Range<usize> {
+        let pinned = self.pinned_count();
+        if self.tabs.get(index).is_some_and(|tab| tab.pinned) {
+            0..pinned
+        } else {
+            pinned..self.tabs.len()
+        }
+    }
+
+    /// Moves tab `from` so it lands before the tab currently at `to` (`to == len`: the end),
+    /// clamped to its group. The active tab stays active. Returns whether anything moved.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.tabs.len() {
+            return false;
+        }
+        let group = self.group_range(from);
+        let to = to.clamp(group.start, group.end);
+        // Removing `from` first shifts every later slot one to the left.
+        let dest = if to > from { to - 1 } else { to };
+        if dest == from {
+            return false;
+        }
+        let active_id = self.active_tab().map(|tab| tab.id);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(dest, tab);
+        self.reselect(active_id);
+        true
+    }
+
+    /// Pins or unpins tab `index`: pinning appends it to the pinned group, unpinning puts it
+    /// first among the unpinned tabs. Returns the tab's new index.
+    pub fn set_pinned(&mut self, index: usize, pinned: bool) -> Option<usize> {
+        let tab = self.tabs.get(index)?;
+        if tab.pinned == pinned {
+            return Some(index);
+        }
+        let active_id = self.active_tab().map(|tab| tab.id);
+        let mut tab = self.tabs.remove(index);
+        tab.pinned = pinned;
+        let dest = self.pinned_count();
+        self.tabs.insert(dest, tab);
+        self.reselect(active_id);
+        Some(dest)
+    }
+
+    fn reselect(&mut self, active_id: Option<u64>) {
+        if let Some(index) = active_id.and_then(|id| self.tabs.iter().position(|tab| tab.id == id)) {
+            self.active = index;
+        }
+    }
+
     pub fn save_active_scroll(&mut self) {
         if let Some(tab) = self.active_tab_mut() {
             tab.save_scroll();
@@ -224,6 +284,9 @@ impl Tabs {
 pub struct TabsSnapshot {
     pub entries: Vec<(Vec<Entry>, usize)>,
     pub active: usize,
+    /// Per tab, parallel to `entries` (missing in snapshots from older versions).
+    #[serde(default)]
+    pub pinned: Vec<bool>,
 }
 
 impl Tabs {
@@ -231,12 +294,14 @@ impl Tabs {
         TabsSnapshot {
             entries: self.tabs.iter().map(|tab| (tab.entries.clone(), tab.cursor)).collect(),
             active: self.active,
+            pinned: self.tabs.iter().map(|tab| tab.pinned).collect(),
         }
     }
 
     pub fn restore(snapshot: TabsSnapshot) -> Tabs {
         let mut tabs = Tabs::default();
-        for (entries, cursor) in snapshot.entries {
+        for (index, (entries, cursor)) in snapshot.entries.into_iter().enumerate() {
+            let pinned = snapshot.pinned.get(index).copied().unwrap_or(false);
             if entries.is_empty() {
                 tabs.next_id += 1;
                 tabs.tabs.push(Tab::new(tabs.next_id - 1, None));
@@ -246,6 +311,7 @@ impl Tabs {
             let mut tab = Tab::new(tabs.next_id, None);
             tab.entries = entries;
             tab.cursor = cursor;
+            tab.pinned = pinned;
             tab.rebind_editor();
             tabs.next_id += 1;
             tabs.tabs.push(tab);
@@ -254,6 +320,10 @@ impl Tabs {
             tabs.new_tab();
         }
         tabs.active = snapshot.active.min(tabs.tabs.len() - 1);
+        // Pinned tabs always come first (a stable sort keeps each group's order).
+        let active_id = tabs.active_tab().map(|tab| tab.id);
+        tabs.tabs.sort_by_key(|tab| !tab.pinned);
+        tabs.reselect(active_id);
         tabs
     }
 }

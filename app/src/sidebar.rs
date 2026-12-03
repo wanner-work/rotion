@@ -10,6 +10,10 @@ use rune::{Color, Cx, El, col, row, text};
 
 const SECTION_H: f32 = 24.0;
 pub const SIDEBAR_W: f32 = 240.0;
+/// Horizontal inset of the sidebar rows from the sidebar column, left and right alike.
+/// Chosen so the row icons (gutter 6 + pad + row pl 2 + half the 22 pt icon column) centre
+/// under the traffic lights (LIGHTS_X + 7), as in opencode.
+pub const SIDEBAR_PAD: f32 = crate::titlebar::LIGHTS_X + 7.0 - notion_ui::style::SHELL_GUTTER - 2.0 - 11.0;
 
 pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     let scroll = s.sidebar.dnd.scroll.clone();
@@ -53,7 +57,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(
             col()
                 .w_full()
-                .px(8.0)
+                .px(SIDEBAR_PAD)
                 .child(quick_find_row(pal)),
         )
         .child(
@@ -81,15 +85,17 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 .min_h(0.0)
                 .pt(7.0)
                 .pb(6.0)
-                .px(8.0)
+                .px(SIDEBAR_PAD)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
+                // Fade the top/bottom edge only while rows are hidden behind it.
+                .scroll_edge_fade(24.0)
                 .child(list),
         )
         .child(sidebar_footer(s, pal))
         // Workspace switcher at the bottom of the sidebar; search is the first row.
-        .child(col().w_full().px(8.0).pb(8.0).child(workspace_switcher(s, pal)));
+        .child(col().w_full().px(SIDEBAR_PAD).pb(8.0).child(workspace_switcher(s, pal)));
 
     col()
         .key("sidebar")
@@ -113,7 +119,9 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
         .key("workspace-switcher")
         .w_full()
         .h(32.0)
-        .px(7.0)
+        // Even 6 pt around the 20 pt icon: left as top and bottom.
+        .pl(6.0)
+        .pr(7.0)
         .gap(8.0)
         .center_y()
         .fill(if s.workspace_menu {
@@ -155,20 +163,21 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
 }
 
 fn quick_find_row(pal: &'static Pal) -> El {
+    // A plain sidebar row (opencode style): no field chrome, so the magnifier and
+    // "Search" share the page rows' icon and title axes.
     row()
         .key("sidebar-search")
         .w_full()
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
+        .h(notion_ui::style::SIDEBAR_ROW_H)
+        .pl(2.0)
+        .pr(6.0)
+        .gap(2.0)
         .center_y()
-        // Looks like an input field (hairline border, faint fill); still opens Quick Find.
-        .radius(7.0)
-        .fill(pal.bg)
-        .border(1.0, pal.border)
-        .hover_fill(pal.bg.mix(pal.text, 0.03))
+        .radius(6.0)
+        .hover_group()
+        .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
-        .cursor(rune::Cursor::Text)
+        .cursor(rune::Cursor::Pointer)
         .role("button")
         .label("Quick find")
         .focusable(true)
@@ -177,14 +186,18 @@ fn quick_find_row(pal: &'static Pal) -> El {
         .on_press_tx(|s: &mut AppState, tx| {
             crate::menu_quick_find(s, tx);
         })
-        .child(icons::ic(&icons::SEARCH, 15.0, pal.text_faint))
+        .child(row().size(22.0, 24.0).center().child(icons::ic(&icons::SEARCH, 15.0, pal.text_muted)))
         .child(
             text("Search")
                 .font(T::CHROME)
-                .color(pal.text_faint)
+                .color(pal.text_muted)
                 .grow(1.0),
         )
-        .child(widgets::kbd(pal, "⌘K"))
+        .child(
+            widgets::kbd(pal, "⌘K")
+                .group_opacity(0.0, 1.0)
+                .opacity_motion(HOVER_FADE),
+        )
 }
 
 fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
@@ -192,8 +205,9 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
         .key(format!("section-{:?}", kind.label()))
         .w_full()
         .h(SECTION_H)
-        // The label starts on the search field's outer edge.
-        .pr(8.0)
+        // The label starts on the traffic lights' left edge (gutter 6 + pad 6 + 6 = 18).
+        .pl(6.0)
+        .pr(4.0)
         .center_y()
         .child(
             text(kind.label())
@@ -345,13 +359,13 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
 }
 
 fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
-    let mut footer = col().w_full().px(8.0).pb(8.0).gap(4.0);
+    let mut footer = col().w_full().px(SIDEBAR_PAD).pb(8.0).gap(4.0);
     if s.wq.is_read_only() {
         footer = footer.child(
             col()
                 .key("write-paused-banner")
                 .w_full()
-                .px(8.0)
+                .px(6.0)
                 .gap(6.0)
                 .child(
                     text("Writes paused")
@@ -577,7 +591,7 @@ static STAR_FILLED: rune::Icon = rune::Icon {
     body: r#"<g fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></g>"#,
 };
 
-fn menu_row(
+pub(crate) fn menu_row(
     pal: &'static Pal,
     role: &'static str,
     icon: El,
@@ -620,6 +634,6 @@ fn menu_row(
         .children(active.then(|| icons::ic(&icons::CHECK, 14.0, pal.text_muted)))
 }
 
-fn menu_separator(pal: &'static Pal) -> El {
+pub(crate) fn menu_separator(pal: &'static Pal) -> El {
     row().w_full().h(1.0).my(4.0).fill(pal.border)
 }

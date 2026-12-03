@@ -82,6 +82,19 @@ pub(super) fn wrap<S: 'static>(
     if r.kind == "page_title" {
         return content;
     }
+    // The click target follows the hover area: a press anywhere the gutter shows
+    // (block padding, beside short lines) places the caret in the block's text,
+    // as a press on the text does. Controls inside keep their own handlers.
+    let content = if super::text_view::is_text_kind(&r.kind) {
+        col()
+            .w_full()
+            .drag_threshold(0.0)
+            .cursor(rune::Cursor::Text)
+            .on_drag(super::text_view::text_drag(&r.id, root_key, lens))
+            .child(content)
+    } else {
+        content
+    };
     // Pointer-only shared group: the gutter shows on row hover, never from the
     // caret's keyboard focus.
     let group = format!("editor-gutter-{}", r.id);

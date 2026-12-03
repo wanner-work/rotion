@@ -248,6 +248,27 @@ fn split_renders_moved_annotated_text_and_allows_typing() {
 }
 
 #[test]
+fn enter_at_start_of_heading_pushes_it_down() {
+    let mut map = RecordMap::new();
+    root(&mut map, "root", &["a"]);
+    let ctx = context();
+    let mut text = CrdtText::empty();
+    text.insert_text(&ctx.client_id, 0, "Title").unwrap();
+    add_block(&mut map, "a", "header", "root", &[], &text);
+    let action = actions::enter(&map, &ctx, "a", 0, false).unwrap();
+    let CaretHint::Text { block_id, offset } = &action.caret else { panic!("text caret required") };
+    assert_eq!((block_id.as_str(), *offset), ("a", 0));
+    action.apply(&mut map).unwrap();
+    assert_eq!(map.block("a").unwrap().block_type(), "header");
+    assert_eq!(text_of(&map, "a"), "Title");
+    let ids: Vec<String> = map.block("root").unwrap().content_ids().map(str::to_owned).collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[1], "a");
+    assert_eq!(map.block(&ids[0]).unwrap().block_type(), "text");
+    assert_eq!(text_of(&map, &ids[0]), "");
+}
+
+#[test]
 fn multi_block_indent_outdent_and_duplicate() {
     let mut map = RecordMap::new();
     root(&mut map, "root", &["a", "b", "c", "d"]);

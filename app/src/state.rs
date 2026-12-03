@@ -109,6 +109,10 @@ pub struct AppState {
     pub workspace_menu: bool,
     /// A sidebar row's context menu.
     pub row_menu: Option<RowMenu>,
+    /// A tab's context menu (the tab's index).
+    pub tab_menu: Option<usize>,
+    /// A tab being dragged to a new position in the strip.
+    pub tab_drag: Option<crate::titlebar::TabDrag>,
     /// The sync indicator's details popover.
     pub sync_info: bool,
     /// A running cache rebuild of a page and its subpages.

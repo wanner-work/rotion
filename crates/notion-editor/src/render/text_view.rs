@@ -91,25 +91,7 @@ pub(super) fn editable_text<S: 'static>(
     document_key: &str,
 ) -> El {
     let text_key = format!("text-{}", r.id);
-    let id = r.id.clone();
-    let root = document_key.to_owned();
-    let is_text = matches!(
-        r.kind.as_str(),
-        "page_title"
-            | "text"
-            | "header"
-            | "sub_header"
-            | "sub_sub_header"
-            | "header_4"
-            | "bulleted_list"
-            | "numbered_list"
-            | "to_do"
-            | "toggle"
-            | "quote"
-            | "code"
-            | "equation"
-            | "callout"
-    );
+    let is_text = is_text_kind(&r.kind);
     let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
     if r.block_color != "default"
         && !r.block_color.ends_with("_background")
@@ -139,86 +121,7 @@ pub(super) fn editable_text<S: 'static>(
     if is_text {
         content = content
             .drag_threshold(0.0)
-            .on_drag(move |s: &mut S, drag, tx| {
-                if drag.cancelled() || drag.phase == rune::Phase::Up {
-                    lens(s).editor.drag_point = None;
-                    lens(s).editor.drag_anchor = None;
-                    return;
-                }
-                let point = drag.window_point();
-                lens(s).editor.drag_point = Some(point);
-                tx.wake_after(std::time::Duration::from_millis(16));
-                let phase = drag.phase;
-                let mut clicks = drag.clicks;
-                if phase == rune::Phase::Down {
-                    let now = tx.clock();
-                    let editor = &mut lens(s).editor;
-                    let run = match &editor.last_press {
-                        Some((block, at, p, n))
-                            if block == &id
-                                && now - at < 0.5
-                                && (p[0] - point[0]).abs() < 5.0
-                                && (p[1] - point[1]).abs() < 5.0 => n + 1,
-                        _ => 1,
-                    };
-                    editor.last_press = Some((id.clone(), now, point, run));
-                    clicks = clicks.max(run);
-                }
-                if phase == rune::Phase::Move
-                    && (drag.y < 0.0 || drag.y > drag.h || drag.x < 0.0 || drag.x > drag.w)
-                {
-                    pick_drag(tx, root.clone(), point, lens);
-                    return;
-                }
-                let block = id.clone();
-                let key = text_key.clone();
-                let cmd = tx.mods().cmd;
-                if phase == rune::Phase::Down {
-                    lens(s).editor.code_menu = None;
-                    lens(s).editor.table_cell = None;
-                    lens(s).editor.table_range = None;
-                    tx.focus(root.clone(), false);
-                }
-                tx.text_flow(key, move |s: &mut S, flow, tx| {
-                    let Some(flow) = flow else {
-                        return;
-                    };
-                    let mut state = lens(s);
-                    let visible = state
-                        .records
-                        .block(&block)
-                        .and_then(|b| b.crdt().ok())
-                        .map(|v| v.visible_text())
-                        .unwrap_or_default();
-                    let hit = flow.layout.view().hit(
-                        (point[0] - flow.origin[0]) * flow.scale,
-                        (point[1] - flow.origin[1]) * flow.scale,
-                    );
-                    let at = crate::input::boundary(
-                        &visible,
-                        model_offset(state.editor, state.records, &block, hit.index),
-                    );
-                    // ⌘-click on a link or page mention opens it in a new tab.
-                    if phase == rune::Phase::Down && cmd {
-                        if let Some(effect) = link_effect(state.records, &block, at) {
-                            state.editor.effects.push(effect);
-                            tx.instant();
-                            return;
-                        }
-                    }
-                    if phase == rune::Phase::Down {
-                        crate::input::begin_text_drag(&mut state, block, at, clicks);
-                    } else {
-                        crate::input::extend_text_drag(&mut state, block, at);
-                    }
-                    state.editor.goal_x = None;
-                    if phase == rune::Phase::Down {
-                        state.editor.select_all_armed = false;
-                        state.editor.typing_marks.clear();
-                    }
-                    tx.instant();
-                });
-            });
+            .on_drag(text_drag(&r.id, document_key, lens));
     }
     let mut wrapper = row().grow(1.0).shrink().child(content);
     if let (Some((_, focus)), Some(layout)) = (selected, layout) {
@@ -278,6 +181,120 @@ pub(super) fn editable_text<S: 'static>(
         }
     }
     wrapper
+}
+
+/// Blocks whose text takes the caret on a click.
+pub(super) fn is_text_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "page_title"
+            | "text"
+            | "header"
+            | "sub_header"
+            | "sub_sub_header"
+            | "header_4"
+            | "bulleted_list"
+            | "numbered_list"
+            | "to_do"
+            | "toggle"
+            | "quote"
+            | "code"
+            | "equation"
+            | "callout"
+    )
+}
+
+/// Caret placement and drag selection for a text block's text. The text itself
+/// and the block's whole hover area (padding, the space right of short lines)
+/// use it, so a click lands wherever the gutter handle shows.
+pub(super) fn text_drag<S: 'static>(
+    block_id: &str,
+    document_key: &str,
+    lens: fn(&mut S) -> EditorMut<'_>,
+) -> impl Fn(&mut S, &mut rune::Drag, &mut rune::Tx) + 'static {
+    let id = block_id.to_owned();
+    let text_key = format!("text-{id}");
+    let root = document_key.to_owned();
+    move |s: &mut S, drag, tx| {
+        if drag.cancelled() || drag.phase == rune::Phase::Up {
+            lens(s).editor.drag_point = None;
+            lens(s).editor.drag_anchor = None;
+            return;
+        }
+        let point = drag.window_point();
+        lens(s).editor.drag_point = Some(point);
+        tx.wake_after(std::time::Duration::from_millis(16));
+        let phase = drag.phase;
+        let mut clicks = drag.clicks;
+        if phase == rune::Phase::Down {
+            let now = tx.clock();
+            let editor = &mut lens(s).editor;
+            let run = match &editor.last_press {
+                Some((block, at, p, n))
+                    if block == &id
+                        && now - at < 0.5
+                        && (p[0] - point[0]).abs() < 5.0
+                        && (p[1] - point[1]).abs() < 5.0 => n + 1,
+                _ => 1,
+            };
+            editor.last_press = Some((id.clone(), now, point, run));
+            clicks = clicks.max(run);
+        }
+        if phase == rune::Phase::Move
+            && (drag.y < 0.0 || drag.y > drag.h || drag.x < 0.0 || drag.x > drag.w)
+        {
+            pick_drag(tx, root.clone(), point, lens);
+            return;
+        }
+        let block = id.clone();
+        let key = text_key.clone();
+        let cmd = tx.mods().cmd;
+        if phase == rune::Phase::Down {
+            lens(s).editor.code_menu = None;
+            lens(s).editor.table_cell = None;
+            lens(s).editor.table_range = None;
+            tx.focus(root.clone(), false);
+        }
+        tx.text_flow(key, move |s: &mut S, flow, tx| {
+            let Some(flow) = flow else {
+                return;
+            };
+            let mut state = lens(s);
+            let visible = state
+                .records
+                .block(&block)
+                .and_then(|b| b.crdt().ok())
+                .map(|v| v.visible_text())
+                .unwrap_or_default();
+            let hit = flow.layout.view().hit(
+                (point[0] - flow.origin[0]) * flow.scale,
+                (point[1] - flow.origin[1]) * flow.scale,
+            );
+            let at = crate::input::boundary(
+                &visible,
+                model_offset(state.editor, state.records, &block, hit.index),
+            );
+            // ⌘-click on a link or page mention opens it in a new tab.
+            if phase == rune::Phase::Down && cmd {
+                if let Some(effect) = link_effect(state.records, &block, at) {
+                    state.editor.effects.push(effect);
+                    tx.instant();
+                    return;
+                }
+            }
+            if phase == rune::Phase::Down {
+                crate::input::begin_text_drag(&mut state, block, at, clicks);
+            } else {
+                crate::input::extend_text_drag(&mut state, block, at);
+            }
+            state.editor.goal_x = None;
+            if phase == rune::Phase::Down {
+                state.editor.select_all_armed = false;
+                state.editor.typing_marks.clear();
+            }
+            tx.instant();
+        });
+    }
 }
 
 /// The open action for a link or page mention at text offset `at` (new tab).

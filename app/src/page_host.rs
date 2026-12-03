@@ -253,6 +253,8 @@ fn fallback_page(s: &AppState, page_id: &str, pal: &'static Pal) -> El {
         .min_h(0.0)
         .fill(pal.bg)
         .scroll(rune::ScrollSpec { stick_bottom: false })
+        // Fade the top/bottom edge only while content is hidden behind it (like the sidebar).
+        .scroll_edge_fade(24.0)
         .child(
             col()
                 .w_full()

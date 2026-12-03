@@ -137,3 +137,62 @@ fn snapshot_round_trips() {
     assert_eq!(restored.tabs[0].editor.page_id(), "a");
     assert_eq!(restored.tabs[1].current().unwrap().location, page("c"));
 }
+
+fn strip(ids: &[&str]) -> Tabs {
+    let mut tabs = Tabs::default();
+    for id in ids {
+        tabs.open_new(page(id));
+    }
+    tabs
+}
+
+fn order(tabs: &Tabs) -> Vec<String> {
+    tabs.tabs.iter().map(|tab| tab.current().unwrap().location.page_id().to_owned()).collect()
+}
+
+#[test]
+fn move_tab_reorders_and_keeps_active() {
+    let mut tabs = strip(&["a", "b", "c", "d"]);
+    tabs.activate(1);
+    assert!(tabs.move_tab(1, 4));
+    assert_eq!(order(&tabs), ["a", "c", "d", "b"]);
+    assert_eq!(tabs.active, 3);
+    assert!(tabs.move_tab(2, 0));
+    assert_eq!(order(&tabs), ["d", "a", "c", "b"]);
+    assert_eq!(tabs.active, 3);
+    assert!(!tabs.move_tab(1, 2), "dropping right after itself is a no-op");
+}
+
+#[test]
+fn pinned_tabs_stay_first() {
+    let mut tabs = strip(&["a", "b", "c", "d"]);
+    tabs.activate(2);
+    assert_eq!(tabs.set_pinned(2, true), Some(0));
+    assert_eq!(order(&tabs), ["c", "a", "b", "d"]);
+    assert_eq!(tabs.active, 0);
+    assert_eq!(tabs.set_pinned(3, true), Some(1));
+    assert_eq!(order(&tabs), ["c", "d", "a", "b"]);
+    assert_eq!(tabs.pinned_count(), 2);
+    // Unpinned tabs can't move in front of pinned ones, nor pinned ones behind.
+    tabs.move_tab(3, 0);
+    assert_eq!(order(&tabs), ["c", "d", "b", "a"]);
+    tabs.move_tab(0, 4);
+    assert_eq!(order(&tabs), ["d", "c", "b", "a"]);
+    // Unpinning puts the tab first among the unpinned ones.
+    assert_eq!(tabs.set_pinned(0, false), Some(1));
+    assert_eq!(order(&tabs), ["c", "d", "b", "a"]);
+    assert_eq!(tabs.pinned_count(), 1);
+}
+
+#[test]
+fn pins_survive_a_restore() {
+    let mut tabs = strip(&["a", "b", "c"]);
+    tabs.set_pinned(2, true);
+    let json = serde_json::to_string(&tabs.snapshot()).unwrap();
+    let restored = Tabs::restore(serde_json::from_str(&json).unwrap());
+    assert_eq!(order(&restored), ["c", "a", "b"]);
+    assert!(restored.tabs[0].pinned && !restored.tabs[1].pinned);
+    // Older snapshots without the field restore unpinned.
+    let old: TabsSnapshot = serde_json::from_str(r#"{"entries":[[[{"location":{"Page":"a"}}],0]],"active":0}"#).unwrap();
+    assert!(!Tabs::restore(old).tabs[0].pinned);
+}

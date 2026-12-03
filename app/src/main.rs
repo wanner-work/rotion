@@ -59,7 +59,7 @@ fn main() {
         return;
     }
     let app = App::new(spec())
-        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(shell::CHROME_INSET, shell::CHROME_INSET))
+        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(shell::LIGHTS_X, shell::CHROME_INSET))
         .standard_menus()
         .menu_item(rune::MenuItem::new("Check for Updates…", updater::menu_check).id("check-for-updates"))
         .menu_item(
@@ -218,10 +218,18 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// ⌘K: the search; the chosen page opens in the current tab.
 pub fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
+    open_quick_find(s, false, tx);
+}
+
+/// Opens the same search palette for ⌘K and ⌘T; `new_tab` only decides
+/// where the chosen page opens.
+fn open_quick_find(s: &mut AppState, new_tab: bool, tx: &mut Tx) {
     s.row_menu = None;
+    s.tab_menu = None;
     s.workspace_menu = false;
-    s.quick_find.open(false);
+    s.quick_find.open(new_tab);
     s.quick_find_changed();
     tx.focus_when_shown("quick-find-input", false);
     tx.instant();
@@ -237,18 +245,11 @@ pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
 /// ⌘T / "+": open the search without creating a tab yet; the chosen page
 /// then opens in a new tab (closing the search creates nothing).
 pub(crate) fn menu_new_tab(s: &mut AppState, tx: &mut Tx) {
-    s.row_menu = None;
-    s.workspace_menu = false;
-    s.quick_find.open(true);
-    tx.instant();
+    open_quick_find(s, true, tx);
 }
 
 fn menu_close_tab(s: &mut AppState, tx: &mut Tx) {
-    s.tabs.close(s.tabs.active);
-    s.restore_active_scroll(tx);
-    s.open_current_page(tx);
-    s.persist_tabs();
-    tx.instant();
+    titlebar::close_tab(s, s.tabs.active, tx);
 }
 
 fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
