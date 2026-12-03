@@ -72,6 +72,36 @@ pub struct DbState {
     /// Only optimistic edits need client ordering; settled queries keep server order.
     pub optimistic: bool,
     pub loading: bool,
+    /// The server has more rows than the query returned ("Load more").
+    pub has_more: bool,
+    /// A "Load more" query is in flight.
+    pub loading_more: bool,
+    /// Row limit asked for by "Load more"; 0 = the view's own load limit.
+    pub limit: u32,
+    /// The view's own load limit, the step "Load more" adds (Notion: 50).
+    pub page_size: u32,
+    /// The server's compiled query for the view (`compiledRequest`): sort,
+    /// filter and source, re-sent with a larger limit by "Load more".
+    pub compiled: Option<Value>,
+}
+
+/// Rows "Load more" adds when the server did not report the view's limit.
+pub const DEFAULT_PAGE_SIZE: u32 = 50;
+
+impl DbState {
+    /// The limit for the next "Load more": one page beyond what is shown.
+    pub fn next_limit(&self) -> u32 {
+        let step = if self.page_size == 0 { DEFAULT_PAGE_SIZE } else { self.page_size };
+        self.limit.max(step).max(self.rows.len() as u32) + step
+    }
+
+    /// Back to the view's first page (another view, or a fresh open).
+    pub fn reset_paging(&mut self) {
+        self.has_more = false;
+        self.loading_more = false;
+        self.limit = 0;
+        self.compiled = None;
+    }
 }
 
 /// The collection id a database block points at.

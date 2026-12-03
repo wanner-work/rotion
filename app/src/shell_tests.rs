@@ -347,3 +347,50 @@ fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
     assert_eq!(ids(&rt), [before[2].clone(), before[0].clone(), before[1].clone()]);
     assert!(rt.state.tabs.tabs[0].pinned);
 }
+
+/// Notion's "Load more": a query with hasMore shows the row; pressing it asks for one
+/// more page with the view's compiled request, and later refreshes keep that limit.
+#[test]
+fn database_load_more_asks_for_the_next_page() {
+    let mut rt = runtime();
+    let install = scene::scenes().iter().find(|(name, _)| *name == "db-more").unwrap().1;
+    rt.update(|s, _| install(s));
+    rt.update(|s, _| {
+        if let Some(state) = s.db.get_mut("page-db") { state.has_more = false; state.compiled = None; state.page_size = 0; }
+    });
+    let view = crate::db::view_ids(&rt.state.records, "page-db")[0].clone();
+    let response = |rows: &[&str], more: bool, limit: u32| serde_json::json!({
+        "result": {"type": "reducer", "reducerResults": {"collection_group_results": {"type": "results", "blockIds": rows, "hasMore": more}}},
+        "compiledRequest": {"collectionView": {"id": view.clone()}, "loader": {"sort": [], "reducers": {"collection_group_results": {"type": "results", "limit": limit}}}},
+        "recordMap": {}
+    });
+    let first = response(&["row-1", "row-2"], true, 2);
+    let kind = crate::sync::JobKind::QueryDb { block_id: "page-db".into(), view_id: view.clone() };
+    rt.update(|s, tx| { s.apply_job(kind.clone(), Ok(first.clone()), tx); });
+    rt.frame(0.1);
+    let state = rt.state.db["page-db"].clone();
+    assert!(state.has_more);
+    assert_eq!(state.page_size, 2);
+    assert_eq!(state.next_limit(), 4);
+    let (x, y) = rt.find("db-load-more").expect("Load more row");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    // No client in tests: the query is not sent, but the state asks for the next page.
+    let state = rt.state.db["page-db"].clone();
+    assert_eq!(state.limit, 4);
+    assert!(state.loading_more);
+    // The bigger answer replaces the rows; without hasMore the row goes away.
+    let all = response(&["row-1", "row-2", "row-3"], false, 4);
+    rt.update(|s, tx| { s.apply_job(kind.clone(), Ok(all.clone()), tx); });
+    rt.frame(0.3);
+    let state = rt.state.db["page-db"].clone();
+    assert_eq!(state.rows, vec!["row-1", "row-2", "row-3"]);
+    assert!(!state.loading_more && !state.has_more);
+    assert_eq!(state.page_size, 2, "a Load more answer does not change the step");
+    assert!(rt.find("db-load-more").is_none());
+    // An answer for a view the user already left is ignored.
+    let stale = crate::sync::JobKind::QueryDb { block_id: "page-db".into(), view_id: "other-view".into() };
+    rt.update(|s, tx| { s.apply_job(stale, Ok(response(&["row-9"], true, 2)), tx); });
+    assert_eq!(rt.state.db["page-db"].rows.len(), 3);
+}

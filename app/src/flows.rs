@@ -300,7 +300,7 @@ impl AppState {
     // Job results.
     // ==================================================================
 
-    fn apply_job(
+    pub(crate) fn apply_job(
         &mut self,
         kind: crate::sync::JobKind,
         result: Result<Value, notion_api::Error>,
@@ -325,11 +325,12 @@ impl AppState {
                     let id = id.clone();
                     self.rebuild_page_done(&id, None, tx);
                 }
-                if let crate::sync::JobKind::QueryDb { block_id } = &kind {
+                if let crate::sync::JobKind::QueryDb { block_id, .. } = &kind {
                     self.page_errors
                         .insert(block_id.clone(), format!("Could not load database: {err}"));
                     if let Some(state) = self.db.get_mut(block_id) {
                         state.loading = false;
+                        state.loading_more = false;
                     }
                 }
                 // Never let a failed poll block the next one.
@@ -451,19 +452,32 @@ impl AppState {
                 self.quick_find.mix_hits(local, remote);
                 true
             }
-            crate::sync::JobKind::QueryDb { block_id, .. } => {
+            crate::sync::JobKind::QueryDb { block_id, view_id: queried_view } => {
                 self.page_errors.remove(&block_id);
                 let merged = self.merge_records(&value);
-                let mut rows =
-                    value["result"]["reducerResults"]["collection_group_results"]["blockIds"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|id| id.as_str().map(str::to_owned))
-                        .collect::<Vec<_>>();
+                let results = &value["result"]["reducerResults"]["collection_group_results"];
+                let mut rows = results["blockIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>();
                 let has_rows = !rows.is_empty();
                 if let Some(state) = self.db.get_mut(&block_id) {
                     let view_id = crate::db::view_ids(&self.records, &block_id).get(state.view_index).cloned().unwrap_or_default();
+                    // A late answer for a view the user already left must not replace its rows.
+                    if view_id != queried_view {
+                        return merged > 0;
+                    }
+                    state.has_more = results["hasMore"].as_bool().unwrap_or(false);
+                    state.loading_more = false;
+                    let compiled = &value["compiledRequest"];
+                    if compiled["loader"].is_object() {
+                        let limit = compiled["loader"]["reducers"]["collection_group_results"]["limit"].as_u64().unwrap_or(0) as u32;
+                        // The initial load reports the view's own limit: the "Load more" step.
+                        if state.limit == 0 && limit > 0 { state.page_size = limit; }
+                        state.compiled = Some(compiled.clone());
+                    }
                     let changed = state.rows != rows;
                     let pending = self.pending_writes.values().any(|p| p.iter().any(|(table, id)| table == "block" && state.rows.contains(id)));
                     if pending && state.optimistic {
@@ -683,7 +697,20 @@ impl AppState {
             }
         }
         state.loading = true;
-        self.sync.submit_query_db(block_id, view_id);
+        // After "Load more" a refresh keeps the larger limit, or the list would shrink.
+        let more = (state.limit > 0).then(|| state.compiled.clone().map(|c| (c, state.limit))).flatten();
+        self.sync.submit_query_db(block_id, view_id, more);
+    }
+
+    /// "Load more": query the view again with one more page of rows.
+    pub fn load_more_db_rows(&mut self, block_id: &str) {
+        let Some(state) = self.db.get_mut(block_id) else { return };
+        if state.loading_more || !state.has_more { return; }
+        let Some(compiled) = state.compiled.clone() else { return };
+        let Some(view_id) = crate::db::view_ids(&self.records, block_id).get(state.view_index).cloned() else { return };
+        state.limit = state.next_limit();
+        state.loading_more = true;
+        self.sync.submit_query_db(block_id, &view_id, Some((compiled, state.limit)));
     }
 
     /// Persist a view's rows (bounded: 400 views, 5000 rows each).

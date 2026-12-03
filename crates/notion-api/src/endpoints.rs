@@ -482,6 +482,13 @@ impl Client {
         self.post_json("queryCollection?src=initial_load", &body, &[])
     }
 
+    /// POST queryCollection with the view's compiled request (from the initial
+    /// load's `compiledRequest`) and a larger limit: "Load more".
+    pub fn query_collection_more(&self, compiled_request: &Value, limit: u32) -> Result<Value, Error> {
+        let body = query_collection_more_body(compiled_request, limit);
+        self.post_json("queryCollection", &body, &[])
+    }
+
     /// POST queryCollection with the legacy loader body (explicit reducer,
     /// sort and search query). Both 'collection' and 'source' key variants
     /// work server-side; we send the 'collection' variant.

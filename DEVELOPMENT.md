@@ -49,7 +49,9 @@ The binary ships Rune's tooling in debug builds:
 
 Scenes: `onboarding`, `onboarding-token` (token form open, with an error; check it at
 `--size 720x480` too), `shell` (sidebar + tabs + page), `quick-find` (Cmd-P palette),
-`db` (database table with view tabs), `db-menu` (row actions),
+`db` (database table with view tabs), `db-menu` (row actions), `db-more` (the "Load more" row:
+the query said `hasMore`; pressing it re-sends the server's `compiledRequest` with one more page as
+the limit, and refreshes keep that limit),
 `db-new-tab` (focused new database page), `sidebar-dnd` (isolated sidebar fixture for drag & drop;
 `app/scripts/sidebar-dnd-nest.json` nests a page with hover-expand, marks `drag` / `expanded` /
 `dropped`; `sidebar-dnd-favorite.json` reorders Favorites; wire shapes in

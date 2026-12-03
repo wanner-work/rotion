@@ -234,6 +234,16 @@ pub fn query_collection_legacy_body(
     body
 }
 
+/// A "Load more" queryCollection body: the server's own compiled request for
+/// the view (the initial load's `compiledRequest`: source, collectionView and
+/// loader with the view's sort, filter and search) with a larger reducer limit.
+/// Re-sending the compiled request keeps sort and filter exactly the server's.
+pub fn query_collection_more_body(compiled_request: &Value, limit: u32) -> Value {
+    let mut body = compiled_request.clone();
+    body["loader"]["reducers"]["collection_group_results"] = json!({"type": "results", "limit": limit});
+    body
+}
+
 /// One url entry for getSignedFileUrls: the file url plus the block whose
 /// permissions decide whether the signature is granted.
 /// NOTE: no capture of this endpoint exists in fixtures/notion-capture; the

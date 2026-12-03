@@ -75,6 +75,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                     }
                     if let Some(state) = s.db.get_mut(&tabs_block) {
                         state.rows.clear();
+                        state.reset_paging();
                     }
                     s.start_db_query(&tabs_block, &view);
                     tx.instant();
@@ -204,6 +205,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                             },
                         )
                 })
+                .children(state.has_more.then(|| load_more_row(block_id, &kp, state.loading_more, pal)))
                 .child({
                     let block = block_id.to_owned(); let view = view_id.clone();
                     row().w_full().h(32.0).py(1.0).child(
@@ -352,6 +354,28 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
     } else {
         cell
     }
+}
+
+/// Notion's "Load more" row under the loaded rows: the server has more.
+fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El {
+    let block = block_id.to_owned();
+    row().w_full().h(32.0).py(1.0).child(
+        row()
+            .key(format!("{kp}db-load-more"))
+            .label("Load more")
+            .w_full().h(30.0).px(8.0).gap(8.0).center_y().radius(6.0)
+            .hover_fill(pal.hover)
+            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+            .cursor(rune::Cursor::Pointer)
+            .focusable(true).press_on_return()
+            .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.load_more_db_rows(&block);
+                tx.instant();
+            })
+            .child(icons::ic(&icons::ARROW_DOWN, 14.0, pal.text_faint))
+            .child(text(if busy { "Loading…" } else { "Load more" }).font(T::CHROME).color(pal.text_faint)),
+    )
 }
 
 fn empty_state(pal: &'static Pal) -> El {

@@ -27,6 +27,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("searching", searching),
         ("db", db),
         ("db-menu", db_menu),
+        ("db-more", db_more),
         ("db-dates", db_dates),
         ("db-new-tab", db_new_tab),
         ("db-props", crate::db::properties_scene::install),
@@ -221,6 +222,16 @@ fn db(s: &mut AppState) {
         s.records.apply_operations(&[notion_model::Operation::update(notion_model::Pointer::block(id, "space-1"), json!({"crdt_data":crdt.to_data(), "crdt_format_version":1}))]).unwrap();
     }
     s.db.insert("page-db".into(), state);
+}
+
+/// The database with more rows on the server: the "Load more" row shows.
+fn db_more(s: &mut AppState) {
+    db(s);
+    if let Some(state) = s.db.get_mut("page-db") {
+        state.has_more = true;
+        state.compiled = Some(json!({"loader": {"reducers": {"collection_group_results": {"type": "results", "limit": 3}}}}));
+        state.page_size = 3;
+    }
 }
 
 fn db_dates(s: &mut AppState) {

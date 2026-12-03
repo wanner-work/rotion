@@ -193,6 +193,26 @@ fn query_collection_legacy_matches_c_fixture() {
 }
 
 #[test]
+fn query_collection_more_keeps_the_compiled_view_query() {
+    // L5-db-sorted-insert.json: the initial load's compiledRequest.
+    let compiled = json!({
+        "collectionView": {"id": "view-1", "spaceId": "space-1"},
+        "source": {"type": "collection", "id": "collection-1", "spaceId": "space-1"},
+        "loader": {"userId": "user-1", "userTimeZone": "Europe/Zurich", "archiveStatus": "NON_ARCHIVED", "searchQuery": "",
+            "sort": [{"property": "Q<]s", "direction": "descending"}],
+            "filter": {"operator": "and", "filters": []},
+            "reducers": {"collection_group_results": {"type": "results", "limit": 50}}},
+        "clientType": "notion_app"
+    });
+    let body = query_collection_more_body(&compiled, 100);
+    assert_eq!(body["loader"]["reducers"]["collection_group_results"], json!({"type": "results", "limit": 100}));
+    assert_eq!(body["loader"]["sort"], compiled["loader"]["sort"]);
+    assert_eq!(body["loader"]["filter"], compiled["loader"]["filter"]);
+    assert_eq!(body["source"], compiled["source"]);
+    assert_eq!(body["collectionView"], compiled["collectionView"]);
+}
+
+#[test]
 fn upload_body_matches_d_fixture() {
     // D-upload.json notes.endpoint: bucket secure, block record, length.
     let body = get_upload_space_file_url_body(

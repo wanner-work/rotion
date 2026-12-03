@@ -38,7 +38,7 @@ pub enum JobKind {
     /// token to answer is carried along.
     Search { query: String, mention_req: Option<u64> },
     /// queryCollection initial load for one database view.
-    QueryDb { block_id: String },
+    QueryDb { block_id: String, view_id: String },
     /// Cache rebuild: a full reload of one page whose records replace the local ones.
     RebuildPage(String),
 }
@@ -95,7 +95,7 @@ impl SyncEngine {
         self.jobs.values().any(|job| match job {
             JobKind::LoadPage(page) | JobKind::RebuildPage(page) => page == id,
             JobKind::SyncRecords(ids) => ids.iter().any(|page| page == id),
-            JobKind::QueryDb { block_id } => block_id == id,
+            JobKind::QueryDb { block_id, .. } => block_id == id,
             _ => false,
         })
     }
@@ -219,15 +219,21 @@ impl SyncEngine {
         )
     }
 
-    pub fn submit_query_db(&mut self, block_id: &str, view_id: &str) -> Option<u64> {
+    /// Query one database view. With `more` (the view's compiled request and a
+    /// row limit) it re-sends that request with the larger limit ("Load more"),
+    /// otherwise it runs the initial load with the view's own limit.
+    pub fn submit_query_db(&mut self, block_id: &str, view_id: &str, more: Option<(serde_json::Value, u32)>) -> Option<u64> {
         self.client.as_ref()?;
         let block_id = block_id.to_owned();
         let view_id = view_id.to_owned();
         self.submit(
-            JobKind::QueryDb { block_id: block_id.clone() },
-            Box::new(move |c| {
-                let space_id = c.space_id().unwrap_or_default();
-                c.query_collection_initial_load(&view_id, &block_id, &space_id, "Europe/Zurich")
+            JobKind::QueryDb { block_id: block_id.clone(), view_id: view_id.clone() },
+            Box::new(move |c| match more {
+                Some((compiled, limit)) => c.query_collection_more(&compiled, limit),
+                None => {
+                    let space_id = c.space_id().unwrap_or_default();
+                    c.query_collection_initial_load(&view_id, &block_id, &space_id, "Europe/Zurich")
+                }
             }),
         )
     }
