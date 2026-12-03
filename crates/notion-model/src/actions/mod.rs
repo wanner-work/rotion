@@ -24,13 +24,14 @@ pub use structure::{
 };
 pub use table::{
     table_add_column, table_add_row, table_create, table_delete_column, table_delete_row,
-    table_header, table_resize_column, table_set_cell,
+    table_duplicate_row, table_header, table_move_column, table_move_row, table_reorder_rows,
+    table_resize_column, table_set_cell, table_set_widths,
 };
 pub use text::{
     annotate_selection, delete_range, insert_mention, remove_annotation, replace_text,
     toggle_annotation, type_text,
 };
-pub use transform::{markdown_prefix_shortcut, markdown_shortcut, set_code_language, slash_replace, toggle_todo, turn_into};
+pub use transform::{markdown_prefix_shortcut, markdown_shortcut, set_code_language, set_page_icon, slash_replace, toggle_todo, turn_into};
 
 /// Reconstructed ancestor rule (J1-J5): a parent page's `last_edited_time` is
 /// refreshed by an edit only when it is more than this far behind. Observed

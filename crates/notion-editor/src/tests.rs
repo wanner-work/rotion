@@ -5,6 +5,8 @@ use serde_json::json;
 mod word_drag;
 mod blocks;
 mod clipboard;
+mod table;
+mod icon;
 struct State {
     editor: Editor,
     records: RecordMap,

@@ -258,7 +258,8 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
 
 ### 7.14 Seitenkopf
 - **Titel:** editierbar, ebenfalls als CRDT.
-- **Icon und Cover:** werden nur angezeigt. Properties von DB-Einträgen stehen read-only über dem Inhalt.
+- **Icon:** wie Notion 78 pt über dem Titel (Emoji, Bild-URL, Notion-`/icons/…`, Upload). Ohne Icon erscheint beim Hovern „Add icon“ (setzt ein zufälliges Emoji). Ein Klick aufs Icon öffnet den Picker: Tabs „Emoji“ (Filter nach Name/Shortcode, Recent, Notions Kategorien, Random), „Icons“ (Notions eigene Icons `/icons/<name>_<farbe>.svg` in zehn Farben, Filter, Recent, Random; im Dark Mode lädt die App `?mode=dark` wie Notion) und „Link“ (Bild-URL), dazu „Remove“. Gespeichert als `format.page_icon` (`update` auf `["format"]`, `pageActions.setIcon`), mit Undo; Sidebar, Tabs, Breadcrumbs und Seitenlinks zeigen dasselbe Icon.
+- **Cover:** wird nur berücksichtigt (Abstand), nicht gezeichnet. Properties von DB-Einträgen stehen read-only über dem Inhalt.
 
 ### 7.15 Weitere Blocktypen (Anzeige)
 - **Einfache Tabellen** (`table`): read-only.
@@ -293,4 +294,4 @@ Notion ist die Referenz, auch bei Eigenheiten. Ausnahme sind offensichtliche Bug
   - `<R>` steht für die User-ID **oder** einen kurzen Literalwert, den browse redigiert hat.
 
 ## 11. Nicht in V1
-Board-, Kalender- und Gallery-Ansichten · Bearbeiten von DB-Properties · Bearbeiten von Icon und Cover · Kommentare · Spalten-Layout · Equations · Seitenformat (Font, Small text, Full width) · Spalten per Drag · ⌥-Drag zum Duplizieren · ⌘/-Aktionsmenü · Marquee-Select vom Rand · ⌘⌥T · Reminder-Mentions · WebSocket-Echtzeit (P3) · Sidebar-Bereich „Shared“ · Rechtschreibprüfung · Text-Kontextmenü · VoiceOver · RTL · Signierung, Notarisierung, Auto-Update · AI-Funktionen.
+Board-, Kalender- und Gallery-Ansichten · Bearbeiten von DB-Properties · Bearbeiten des Covers · Icon-Upload · Kommentare · Spalten-Layout · Equations · Seitenformat (Font, Small text, Full width) · Spalten per Drag · ⌥-Drag zum Duplizieren · ⌘/-Aktionsmenü · Marquee-Select vom Rand · ⌘⌥T · Reminder-Mentions · WebSocket-Echtzeit (P3) · Sidebar-Bereich „Shared“ · Rechtschreibprüfung · Text-Kontextmenü · VoiceOver · RTL · Signierung, Notarisierung, Auto-Update · AI-Funktionen.

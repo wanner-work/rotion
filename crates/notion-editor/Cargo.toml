@@ -14,3 +14,4 @@ serde_json.workspace = true
 uuid.workspace = true
 unicode-segmentation = "1.13"
 time = { version = "0.3", features = ["local-offset"] }
+emojis = "0.9.1"

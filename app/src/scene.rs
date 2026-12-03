@@ -15,6 +15,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("sidebar-dnd", crate::sidebar_dnd::fixture),
         ("many-tabs", many_tabs),
         ("workspaces", workspaces),
+        ("page-icon-image", page_icon_image),
+        ("page-icon-notion", page_icon_notion),
         ("sync-info", sync_info),
         ("slash", slash),
         ("no-tabs", no_tabs),
@@ -130,6 +132,40 @@ fn workspaces(s: &mut AppState) {
         SpaceInfo { id: "space-4".into(), name: "Built-in icon".into(), icon: Some("/icons/music_gray.svg".into()), space_view_id: None },
     ]);
     s.workspace_menu = true;
+}
+
+/// The Home page with an image icon (a URL), decoded offline: the 78 pt header icon, the
+/// sidebar row, tab and breadcrumb.
+fn page_icon_image(s: &mut AppState) {
+    install_world(s);
+    let url = "https://example.com/icon.png";
+    s.icons.fixture(url, br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="6" fill="#477adc"/><circle cx="16" cy="16" r="9" fill="#f7d57a"/></svg>"##);
+    let mut home = s.records.get("block", "page-home").map(|r| r.value.clone()).unwrap_or_default();
+    home["format"]["page_icon"] = json!(url);
+    home["version"] = json!(home["version"].as_u64().unwrap_or(0) + 1);
+    s.merge_records(&json!({"recordMap": {"block": {"page-home": {"value": {"value": home}}}}}));
+}
+
+/// Home with Notion's built-in `/icons/rocket_blue.svg`. Notion's drawings are not in the repo:
+/// set `ROTION_ICON_FIXTURES` to a folder of `<name>_<color>.svg` files (from
+/// www.notion.so/icons/…, `.dark.svg` for `?mode=dark`) to see them offline.
+fn page_icon_notion(s: &mut AppState) {
+    install_world(s);
+    if let Some(dir) = std::env::var_os("ROTION_ICON_FIXTURES") {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let Ok(bytes) = std::fs::read(entry.path()) else { continue };
+            let url = match file.strip_suffix(".dark.svg") {
+                Some(stem) => format!("/icons/{stem}.svg?mode=dark"),
+                None => format!("/icons/{file}"),
+            };
+            s.icons.fixture(&url, &bytes);
+        }
+    }
+    let mut home = s.records.get("block", "page-home").map(|r| r.value.clone()).unwrap_or_default();
+    home["format"]["page_icon"] = json!("/icons/rocket_blue.svg");
+    home["version"] = json!(home["version"].as_u64().unwrap_or(0) + 1);
+    s.merge_records(&json!({"recordMap": {"block": {"page-home": {"value": {"value": home}}}}}));
 }
 
 fn launching(s: &mut AppState) {

@@ -3,6 +3,8 @@ use notion_model::{EditContext, RecordMap, Transaction};
 use rustc_hash::FxHashSet;
 use std::path::PathBuf;
 mod gutter;
+mod icon;
+mod notion_icons;
 mod input;
 mod mention;
 mod menus;
@@ -26,6 +28,10 @@ pub struct EditorMut<'a> {
     pub env: EditorEnvOwned,
 }
 impl EditorMut<'_> {
+    /// A shorter-lived copy of this handle, for helpers that consume one.
+    pub(crate) fn reborrow(&mut self) -> EditorMut<'_> {
+        EditorMut { editor: self.editor, records: self.records, env: self.env.clone() }
+    }
     /// Forward a root-level paste event to this editor, when the host receives one.
     pub fn on_paste(self, content: &rune::ClipboardContent, tx: &mut rune::Tx) {
         if self.env.read_only {
@@ -103,6 +109,31 @@ pub struct MentionResult {
     pub title: String,
     pub icon: Option<String>,
 }
+/// Draws an image icon: (state, icon, block id, size, dark) → element, `None` while loading.
+pub type IconHook<S> = fn(&S, &str, &str, f32, bool) -> Option<rune::El>;
+
+/// Host renderers the editor calls while building rows (all optional).
+pub struct EditorHooks<S> {
+    /// Inline database blocks (`collection_view`): called with the app state and the block id.
+    pub embed: Option<fn(&S, &str) -> Option<rune::El>>,
+    /// Read-only page properties, mounted directly below the title (database entry pages).
+    pub properties: Option<fn(&S, &str) -> Option<rune::El>>,
+    /// An image page icon (a URL, Notion's `/icons/…` or an `attachment:`), called with the
+    /// icon, the block it belongs to, the size in points and dark mode; `None` while it loads.
+    pub icon: Option<IconHook<S>>,
+}
+impl<S> Default for EditorHooks<S> {
+    fn default() -> Self {
+        Self { embed: None, properties: None, icon: None }
+    }
+}
+impl<S> Clone for EditorHooks<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S> Copy for EditorHooks<S> {}
+
 pub struct Editor {
     page_id: String,
     /// The last text press (block, time, window point, run length): counts double and
@@ -125,6 +156,8 @@ pub struct Editor {
     slash: Option<menus::Slash>,
     /// The code block whose language picker is open.
     code_menu: Option<String>,
+    /// The open page icon picker.
+    icon_picker: Option<icon::IconPicker>,
     focused: bool,
     pending_focus: std::rc::Rc<std::cell::Cell<bool>>,
     select_all_armed: bool,
@@ -140,6 +173,8 @@ pub struct Editor {
     table_cell: Option<table::Cell>,
     table_menu: Option<table::Menu>,
     table_range: Option<table::RangeSel>,
+    table_resize: Option<table::Resize>,
+    table_move: Option<table::Moving>,
     document: std::cell::RefCell<Option<render::DocumentCache>>,
     dirty_rows: std::cell::RefCell<rustc_hash::FxHashSet<String>>,
     dirty_structure: std::cell::Cell<bool>,
@@ -177,6 +212,7 @@ impl Editor {
             drag_anchor: None,
             slash: None,
             code_menu: None,
+            icon_picker: None,
             focused: false,
             pending_focus: std::rc::Rc::new(std::cell::Cell::new(false)),
             select_all_armed: false,
@@ -192,6 +228,8 @@ impl Editor {
             table_cell: None,
             table_menu: None,
             table_range: None,
+            table_resize: None,
+            table_move: None,
             document: std::cell::RefCell::new(None),
             dirty_rows: std::cell::RefCell::new(rustc_hash::FxHashSet::default()),
             dirty_structure: std::cell::Cell::new(true),
@@ -209,7 +247,7 @@ impl Editor {
         cx: &mut rune::Cx<S>,
         lens: fn(&mut S) -> EditorMut<'_>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, None, None)
+        render::view(self, records, env, pal, cx, lens, EditorHooks::default())
     }
     /// Like [`Editor::view`], but inline database blocks (`collection_view`) are rendered by the
     /// host through `embed` (called with the app state and the block id while the row is built).
@@ -222,7 +260,7 @@ impl Editor {
         lens: fn(&mut S) -> EditorMut<'_>,
         embed: fn(&S, &str) -> Option<rune::El>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, Some(embed), None)
+        render::view(self, records, env, pal, cx, lens, EditorHooks { embed: Some(embed), ..EditorHooks::default() })
     }
     /// Host-supplied read-only page properties, mounted directly below the title.
     /// Used by database entry pages opened in normal page tabs.
@@ -236,7 +274,19 @@ impl Editor {
         embed: fn(&S, &str) -> Option<rune::El>,
         properties: fn(&S, &str) -> Option<rune::El>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, Some(embed), Some(properties))
+        render::view(self, records, env, pal, cx, lens, EditorHooks { embed: Some(embed), properties: Some(properties), icon: None })
+    }
+    /// The page view with every host renderer in [`EditorHooks`].
+    pub fn view_with_hooks<S: 'static>(
+        &self,
+        records: &RecordMap,
+        env: &EditorEnv<'_>,
+        pal: &notion_ui::Pal,
+        cx: &mut rune::Cx<S>,
+        lens: fn(&mut S) -> EditorMut<'_>,
+        hooks: EditorHooks<S>,
+    ) -> rune::El {
+        render::view(self, records, env, pal, cx, lens, hooks)
     }
     pub fn drain_effects(&mut self) -> Vec<EditorEffect> {
         std::mem::take(&mut self.effects)

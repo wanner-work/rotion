@@ -4,12 +4,13 @@ mod code_view;
 mod containers;
 mod equation;
 mod gutter_view;
+mod icon_view;
 mod mention_view;
 mod table_view;
 mod text_view;
 mod toolbar_view;
 use crate::input::Selection;
-use crate::{Editor, EditorEffect, EditorEnv, EditorMut};
+use crate::{Editor, EditorEffect, EditorEnv, EditorHooks, EditorMut};
 use blocks::block_view;
 use notion_model::{Block, Mark, RecordMap, Segment};
 use notion_ui::{EditorMetrics as M, Pal, TextStyles as T};
@@ -686,9 +687,9 @@ pub(crate) fn view<S: 'static>(
     pal: &Pal,
     cx: &mut rune::Cx<S>,
     lens: fn(&mut S) -> EditorMut<'_>,
-    embed: Option<fn(&S, &str) -> Option<El>>,
-    properties: Option<fn(&S, &str) -> Option<El>>,
+    hooks: EditorHooks<S>,
 ) -> El {
+    let EditorHooks { embed, properties, icon: icon_hook } = hooks;
     let mut data = document(editor, records, env.toggles_open);
     let mut painted_selection = editor.selection.clone();
     if !editor.preedit.is_empty() {
@@ -722,7 +723,8 @@ pub(crate) fn view<S: 'static>(
     format!("{:?}{:?}", editor.block_menu, editor.block_drag).hash(&mut hash);
     format!("{:?}{}", editor.link_prompt, editor.toolbar_color).hash(&mut hash);
     format!("{:?}", editor.mention).hash(&mut hash);
-    format!("{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range).hash(&mut hash);
+    format!("{:?}", editor.icon_picker).hash(&mut hash);
+    format!("{:?}{:?}{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range, editor.table_resize, editor.table_move).hash(&mut hash);
     editor.preedit.hash(&mut hash);
     editor.focused.hash(&mut hash);
     editor.viewport[3].to_bits().hash(&mut hash);
@@ -801,9 +803,15 @@ pub(crate) fn view<S: 'static>(
     let toolbar_color = editor.toolbar_color;
     let mention = editor.mention.clone();
     let table_cell = editor.table_cell.clone();
-    let table_menu = editor.table_menu.clone();
-    let table_range = editor.table_range.clone();
+    let table_ui = crate::table::Ui {
+        cell: editor.table_cell.clone(),
+        menu: editor.table_menu.clone(),
+        range: editor.table_range.clone(),
+        resize: editor.table_resize.clone(),
+        moving: editor.table_move.clone(),
+    };
     let code_menu = editor.code_menu.clone();
+    let icon_picker = editor.icon_picker.clone();
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
@@ -941,6 +949,15 @@ pub(crate) fn view<S: 'static>(
                             .as_ref()
                             .filter(|prompt| prompt.block == build[i].id);
                         let row_mention = mention.as_ref().filter(|menu| menu.block == build[i].id);
+                        let row_picker = icon_picker.as_ref().filter(|picker| picker.block == build[i].id);
+                        // Image icons come from the host; whether one has loaded is part of the
+                        // row's version so it redraws when the picture arrives.
+                        let image = |icon: &str, size: f32| {
+                            let owner = build[i].page_target.as_deref().unwrap_or(&build[i].id);
+                            icon_hook.and_then(|f| f(state, icon, owner, size, p.dark))
+                        };
+                        let image_ready = icon_view::image_size(&build[i])
+                            .map(|(icon, size)| image(icon, size).is_some());
                         let space = blocks::spacing(
                             i.checked_sub(1).map(|j| build[j].kind.as_str()),
                             &build[i].kind,
@@ -952,9 +969,9 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}", row_mention),
+                            format!("{:?}{:?}", row_mention, image_ready),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
-                            format!("{:?}{:?}", table_menu.as_ref().filter(|c| c.table == build[i].id), table_range.as_ref().filter(|c| c.table == build[i].id)),
+                            table_ui.version(&build[i].id),
                             read_only,
                             p.dark,
                             geometry,
@@ -975,11 +992,10 @@ pub(crate) fn view<S: 'static>(
                                     scale,
                                     &root_key,
                                     &slash,
-                                    &table_cell,
-                                    &table_menu,
-                                    &table_range,
+                                    &table_ui,
                                     content_width,
                                     &code_menu,
+                                    &image,
                                 );
                                 let content = toolbar_view::wrap(
                                     content,
@@ -1009,8 +1025,12 @@ pub(crate) fn view<S: 'static>(
                             },
                         );
                         if i == 0 {
-                            if let Some(properties) = properties.and_then(|f| f(state, &build[i].id)) {
-                                return col().w_full().child(rendered).child(properties);
+                            let properties = properties.and_then(|f| f(state, &build[i].id));
+                            let picker = row_picker
+                                .filter(|_| !read_only)
+                                .map(|picker| icon_view::picker_overlay(&build[i], picker, p, lens, icon_hook, &root_key));
+                            if properties.is_some() || picker.is_some() {
+                                return col().w_full().child(rendered).children(properties).children(picker);
                             }
                         }
                         rendered

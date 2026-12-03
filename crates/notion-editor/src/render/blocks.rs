@@ -39,25 +39,14 @@ pub(super) fn block_view<S: 'static>(
     scale: f32,
     document_key: &str,
     slash: &Option<crate::menus::Slash>,
-    table_cell: &Option<crate::table::Cell>,
-    table_menu: &Option<crate::table::Menu>,
-    table_range: &Option<crate::table::RangeSel>,
+    table_ui: &crate::table::Ui,
     content_width: f32,
     code_menu: &Option<String>,
+    image: &dyn Fn(&str, f32) -> Option<El>,
 ) -> El {
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
-        let mut header = col()
-            .w_full()
-            .pt(if r.cover { 24.0 } else { M::TITLE_TOP_PADDING })
-            .pb(24.0);
-        if let Some(icon) = r
-            .icon
-            .as_ref()
-            .filter(|i| !i.starts_with("http") && !i.starts_with('/'))
-        {
-            header = header.child(text(icon.clone()).font(T::TITLE).pb(12.0));
-        }
+        let header = super::icon_view::title_header(r, p, lens, read_only, image, document_key);
         return header.child(editable_text(
             r,
             "New page",
@@ -180,7 +169,7 @@ pub(super) fn block_view<S: 'static>(
         // Legacy callouts keep their text on the callout itself; same look as callout v2.
         "callout" => line.child(super::containers::callout(r, content, p)),
         "bookmark" => line.child(bookmark(r, p, lens)),
-        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_cell, table_menu, table_range, (content_width - indent).max(0.0))),
+        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0))),
         "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
@@ -227,20 +216,7 @@ pub(super) fn block_view<S: 'static>(
                     .hover_fill(p.hover)
                     .cursor(rune::Cursor::Pointer)
                     .child(
-                        match r
-                            .icon
-                            .clone()
-                            .filter(|icon| !icon.starts_with("http") && !icon.starts_with('/'))
-                        {
-                            Some(emoji) => {
-                                row().w(M::MARKER_WIDTH).child(text(emoji).font(T::BODY))
-                            }
-                            None => row().w(M::MARKER_WIDTH).child(notion_ui::icons::ic(
-                                &notion_ui::icons::FILE_TEXT,
-                                20.0,
-                                p.text_muted,
-                            )),
-                        },
+                        row().w(M::MARKER_WIDTH).child(super::icon_view::link_icon(r, p, image)),
                     )
                     .child(
                         row()

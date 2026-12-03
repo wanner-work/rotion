@@ -97,6 +97,21 @@ pub fn set_code_language(map: &RecordMap, context: &EditContext, id: &str, langu
     build(map, context, "CodeBlock.setLanguage", vec![update], &[id], CaretHint::Keep)
 }
 
+/// Set or remove (`None`) a page's icon: an emoji, an image URL or Notion's `/icons/...` path,
+/// stored in `format.page_icon` like Notion does.
+pub fn set_page_icon(map: &RecordMap, context: &EditContext, id: &str, icon: Option<&str>) -> Result<Action> {
+    let current = block(map, context, id)?;
+    if !current.alive() {
+        return Err(ModelError::Unavailable("page is deleted"));
+    }
+    let icon = icon.map(str::trim).filter(|icon| !icon.is_empty());
+    if current.icon() == icon {
+        return Err(ModelError::Unavailable("icon unchanged"));
+    }
+    let update = Operation::new(context.block(id), &["format"], "update", json!({ "page_icon": icon }));
+    build(map, context, "pageActions.setIcon", vec![update], &[id], CaretHint::Keep)
+}
+
 /// Apply a filter after the typed characters have already been applied and queued.
 pub fn markdown_shortcut(
     map: &RecordMap,

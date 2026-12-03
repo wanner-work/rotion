@@ -52,7 +52,11 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                     read_only: s.read_only(),
                 };
                 INLINE_PAL.with(|cell| cell.set(Some(pal)));
-                tab.editor.view_with_page_properties(records, &env, pal, cx, AppState::editor_lens, inline_db, entry_properties)
+                tab.editor.view_with_hooks(records, &env, pal, cx, AppState::editor_lens, notion_editor::EditorHooks {
+                    embed: Some(inline_db),
+                    properties: Some(entry_properties),
+                    icon: Some(crate::icon_view::editor_image),
+                })
             } else {
                 fallback_page(s, page_id, pal)
             }

@@ -9,7 +9,8 @@ use crate::state::AppState;
 use notion_ui::{Pal, TextStyles as T, icons};
 use rune::{El, el, row, text};
 
-const MAX_ENTRIES: usize = 256;
+/// Decoded icons kept (the Icons tab of the page icon picker alone shows hundreds).
+const MAX_ENTRIES: usize = 1024;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,6 +63,13 @@ enum Status {
 struct Entry {
     status: Status,
     used: u64,
+    /// Decode size in points (small for chrome, large for the page header).
+    decode: f32,
+}
+
+/// Images decode at one of two sizes: chrome rows (≤ 32 pt) and the 78 pt page icon.
+fn decode_size(size: f32) -> f32 {
+    if size > 32.0 { 80.0 } else { 24.0 }
 }
 
 /// Network and disk access run on a fixed worker pool. The UI holds only
@@ -134,8 +142,10 @@ impl IconCache {
         table: &str,
         id: &str,
         space: &str,
+        size: f32,
     ) -> Option<rune::Image> {
-        let key = request_key(icon, table, id, space);
+        let decode = decode_size(size);
+        let key = cache_key(icon, table, id, space, decode);
         let mut now = self.clock.borrow_mut();
         *now += 1;
         let mut entries = self.entries.borrow_mut();
@@ -180,6 +190,7 @@ impl IconCache {
                 Entry {
                     status: Status::Pending,
                     used: *now,
+                    decode,
                 },
             );
         }
@@ -196,7 +207,7 @@ impl IconCache {
                 }
                 if let Some(entry) = entries.get_mut(&result.key) {
                     entry.status = match result.bytes {
-                        Some(bytes) => Status::Decoding(self.cache.load_scaled(bytes, 24.0, 2.0)),
+                        Some(bytes) => Status::Decoding(self.cache.load_scaled(bytes, entry.decode, 2.0)),
                         None => Status::Failed,
                     };
                     changed = true;
@@ -225,19 +236,26 @@ impl IconCache {
 
     /// Deterministic, offline image fixture for headless scenes.
     pub fn fixture(&self, url: &str, bytes: &[u8]) {
-        let image = self.cache.load_scaled(bytes.to_vec(), 24.0, 2.0);
-        if image.wait().is_ok() {
-            self.entries.borrow_mut().insert(
-                request_key(url, "space", "space-2", "space-2"),
-                Entry {
-                    status: Status::Ready(image),
-                    used: 0,
-                },
-            );
+        // Both decode sizes: chrome rows and the page header.
+        for decode in [24.0, 80.0] {
+            let image = self.cache.load_scaled(bytes.to_vec(), decode, 2.0);
+            if image.wait().is_ok() {
+                self.entries.borrow_mut().insert(
+                    cache_key(url, "space", "space-2", "space-2", decode),
+                    Entry {
+                        status: Status::Ready(image),
+                        used: 0,
+                        decode,
+                    },
+                );
+            }
         }
     }
 }
 
+fn cache_key(url: &str, table: &str, id: &str, space: &str, decode: f32) -> String {
+    format!("{}\0{decode}", request_key(url, table, id, space))
+}
 fn request_key(url: &str, table: &str, id: &str, space: &str) -> String {
     if needs_signature(url) {
         format!("{url}\0{table}\0{id}\0{space}")
@@ -311,12 +329,36 @@ fn fetch(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
     Some(bytes)
 }
 fn rendered(s: &AppState, icon: &str, table: &str, id: &str, space: &str, size: f32) -> Option<El> {
-    let image = s.icons.image(s, icon, table, id, space)?;
+    let image = s.icons.image(s, icon, table, id, space, size)?;
     Some(
         el().size(size, size)
             .radius(4.0)
             .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
     )
+}
+
+/// An image page icon for the editor (`notion_editor::EditorHooks::icon`): `None` while it
+/// loads or when `icon` is not an image.
+pub fn editor_image(s: &AppState, icon: &str, block_id: &str, size: f32, dark: bool) -> Option<El> {
+    if !matches!(classify(Some(icon)), IconKind::Url | IconKind::Builtin | IconKind::Attachment) {
+        return None;
+    }
+    let space = s
+        .records
+        .get("block", block_id)
+        .and_then(|record| record.space_id())
+        .or(s.active_space.as_deref())
+        .unwrap_or_default();
+    rendered(s, &themed(icon, dark), "block", block_id, space, size)
+}
+
+/// Notion draws its built-in icons lighter in dark mode (`?mode=dark` on notion.so).
+fn themed(icon: &str, dark: bool) -> std::borrow::Cow<'_, str> {
+    if dark && icon.starts_with("/icons/") && !icon.contains('?') {
+        format!("{icon}?mode=dark").into()
+    } else {
+        icon.into()
+    }
 }
 
 pub fn page(s: &AppState, icon: Option<&str>, page_id: &str, pal: &'static Pal, size: f32) -> El {
@@ -334,7 +376,7 @@ pub fn record(
         IconKind::Emoji(icon) => text(icon.to_owned()).font(T::CHROME),
         IconKind::Url | IconKind::Builtin | IconKind::Attachment => rendered(
             s,
-            icon.unwrap_or_default(),
+            &themed(icon.unwrap_or_default(), pal.dark),
             table,
             page_id,
             s.records
@@ -463,7 +505,7 @@ mod tests {
             cache
                 .entries
                 .borrow()
-                .get("https://example.com/a.svg")
+                .get(&cache_key("https://example.com/a.svg", "space", "space-2", "space-2", 24.0))
                 .map(|e| &e.status),
             Some(Status::Ready(_))
         ));

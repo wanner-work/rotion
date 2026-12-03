@@ -755,3 +755,26 @@ fn table_header_and_resize_use_format_keys() {
     resize.apply(&mut map).unwrap();map.apply_operations(&resize.inverse).unwrap();
     assert!(map.block("table").unwrap().format()["table_block_column_format"].is_null());
 }
+
+#[test]
+fn page_icon_set_change_remove_and_undo() {
+    let mut map = RecordMap::new();
+    root(&mut map, "page", &[]);
+    let set = actions::set_page_icon(&map, &context(), "page", Some("🌻")).unwrap();
+    let op = &set.transaction.operations[0];
+    assert_eq!((op.command.as_str(), op.path.as_slice()), ("update", &["format".to_owned()][..]));
+    assert_eq!(op.args, json!({"page_icon": "🌻"}));
+    set.apply(&mut map).unwrap();
+    assert_eq!(map.block("page").unwrap().icon(), Some("🌻"));
+    assert!(actions::set_page_icon(&map, &context(), "page", Some("🌻")).is_err(), "unchanged icon is a no-op");
+
+    let url = actions::set_page_icon(&map, &context(), "page", Some(" https://example.com/a.png ")).unwrap();
+    url.apply(&mut map).unwrap();
+    assert_eq!(map.block("page").unwrap().icon(), Some("https://example.com/a.png"));
+
+    let remove = actions::set_page_icon(&map, &context(), "page", None).unwrap();
+    remove.apply(&mut map).unwrap();
+    assert_eq!(map.block("page").unwrap().icon(), None);
+    map.apply_with_inverse(&remove.inverse, &ClientId::new()).unwrap();
+    assert_eq!(map.block("page").unwrap().icon(), Some("https://example.com/a.png"), "undo restores the icon");
+}

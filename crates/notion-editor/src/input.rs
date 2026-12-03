@@ -13,6 +13,10 @@ pub(crate) use history::toggle_todo;
 pub(crate) use history::history;
 pub(crate) use history::stop_typing;
 use history::run;
+/// A structural, undoable edit from outside the input module (e.g. the page icon).
+pub(crate) fn run_action(state: &mut EditorMut<'_>, action: notion_model::Result<Action>, now: f64) -> bool {
+    run(state, action, true, now)
+}
 mod selection;
 mod code;
 pub(crate) use code::{add_first_child, set_code_language};
@@ -416,6 +420,15 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
             _ => {}
         }
     }
+    // Undo also works without a caret, e.g. right after picking a page icon.
+    if state.editor.selection.is_none() && ev.is_command('z') && !state.env.read_only {
+        let stack = if ev.mods.shift { &state.editor.redo } else { &state.editor.undo };
+        if stack.is_empty() {
+            return false;
+        }
+        history(&mut state, ev.mods.shift, now);
+        return true;
+    }
     let Some(selection) = state.editor.selection.clone() else {
         return false;
     };
@@ -554,6 +567,10 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 let refs: Vec<_> = ids.iter().map(String::as_str).collect();
                 let action = actions::delete_blocks(state.records, &state.env.ctx, &refs);
                 run(&mut state, action, true, now);
+            }
+            Key::Enter if ids.len() == 1 && state.records.block(&ids[0]).is_some_and(|b| b.block_type() == "table") => {
+                let table = ids[0].clone();
+                crate::table::enter_table(state.reborrow(), &table);
             }
             Key::Enter if !ids.is_empty() => {
                 state.editor.selection = Some(Selection::caret(ids[0].clone(), 0))
