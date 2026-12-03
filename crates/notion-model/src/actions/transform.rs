@@ -138,7 +138,7 @@ pub fn markdown_shortcut(
     edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..visible.len())?));
     let mut next = None;
     match kind {
-        "numbered_list" => edits.push(clear_list_start(pointer)),
+        "numbered_list" => edits.push(numbered_format(pointer.clone(), &visible)),
         "divider" => {
             let parent = parent(map, context, current)?;
             let new_id = context.new_block_id()?;
@@ -223,9 +223,22 @@ pub fn markdown_prefix_shortcut(
     let mut edits = vec![Operation::update(pointer.clone(), json!({ "type": kind }))];
     edits.extend(Operation::texts(&pointer, "deleteText", text.delete_text(0..caret)?));
     if kind == "numbered_list" {
-        edits.push(clear_list_start(pointer));
+        edits.push(numbered_format(pointer, prefix));
     }
     build(map, context, FILTER, edits, &[id], CaretHint::text(id, 0)).map(Some)
+}
+
+/// The format of a numbered list typed as `1. `, `a. ` or `i. `: `a.` and `i.` pick
+/// letters or roman numerals (Notion's `list_format`); `1.` keeps the default (numbers,
+/// letters deeper in a numbered list), as Notion sends it.
+fn numbered_format(pointer: Pointer, marker: &str) -> Operation {
+    let mut format = json!({ "list_start_index": null });
+    match marker {
+        "a. " => format["list_format"] = json!("letters"),
+        "i. " => format["list_format"] = json!("roman"),
+        _ => {}
+    }
+    Operation::new(pointer, &["format"], "update", format)
 }
 
 fn typography_or_inline(

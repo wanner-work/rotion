@@ -900,14 +900,12 @@ fn token_card(s: &AppState, b: &Brand, error: Option<El>) -> El {
         .children(error)
         .child(submit)
 }
-/// The launch phase shows the app's empty shell (titlebar, sidebar with its search field,
-/// page panel), so the window has its final layout from the first frame.
+/// The launch phase shows the app's empty shell (titlebar, sidebar column, page panel), so
+/// the window has its final layout from the first frame.
 pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
     let gutter = notion_ui::style::SHELL_GUTTER;
-    let sidebar = col().w(crate::sidebar::SIDEBAR_W).h_full().px(8.0).child(
-        row().w_full().h(30.0).radius(7.0).fill(p.bg).border(1.0, p.border),
-    );
+    let sidebar = col().w(crate::sidebar::SIDEBAR_W).h_full();
     let panel = col()
         .grow(1.0)
         .min_w(0.0)

@@ -105,9 +105,6 @@ pub struct MentionResult {
 }
 pub struct Editor {
     page_id: String,
-    /// The toggle the user just opened: its newly mounted children play the
-    /// reveal transition even in an instant commit. Cleared by the next key.
-    revealed: Option<String>,
     /// The last text press (block, time, window point, run length): counts double and
     /// triple clicks across re-renders (the selection toolbar wraps the text after a
     /// double click, which restarts the runtime's own click count).
@@ -155,17 +152,14 @@ impl Editor {
     pub fn input_log(&self) -> Vec<String> {
         self.input_log.iter().cloned().collect()
     }
-    /// Open or close a toggle (or toggle heading) and remember an opened one for
-    /// the reveal animation of its children.
+    /// Open or close a toggle (or toggle heading).
     pub(crate) fn set_toggle(&mut self, block_id: String, open: bool) {
-        self.revealed = open.then(|| block_id.clone());
         self.effects.push(EditorEffect::SetToggle { block_id, open });
     }
 
     pub fn new(page_id: impl Into<String>) -> Self {
         Self {
             page_id: page_id.into(),
-            revealed: None,
             last_press: None,
             effects: Vec::new(),
             input_log: std::collections::VecDeque::new(),
@@ -357,7 +351,8 @@ impl Editor {
             ) || (op.command == "update"
                 && (op.args.get("type").is_some()
                     || op.args.get("parent_id").is_some()
-                    || op.args.get("alive").is_some()))
+                    || op.args.get("alive").is_some()
+                    || op.args.get("list_format").is_some()))
             {
                 self.dirty_structure.set(true);
             }

@@ -28,7 +28,7 @@ impl PasteBlock {
 
 /// Block types a paste can create.
 pub fn pasteable_kind(kind: &str) -> bool {
-    (is_text(kind) && kind != "page") || kind == "divider"
+    (is_text(kind) && kind != "page") || kind == "divider" || kind == "transclusion_reference"
 }
 
 /// Where new blocks go, relative to an existing block (as siblings).
@@ -113,7 +113,10 @@ fn create_tree(
         annotate(&mut text, client, &pointer, 0, &pasted.text, &pasted.spans, ops)?;
     }
     edited.push(id.clone());
-    *last = Some((id.clone(), pasted.text.len()));
+    if pasted.kind != "transclusion_reference" {
+        // A synced reference has no text of its own to put the caret in.
+        *last = Some((id.clone(), pasted.text.len()));
+    }
     for child in &pasted.children {
         create_tree(context, client, &id, "listAfter", None, child, ops, edited, last)?;
     }

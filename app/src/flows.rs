@@ -214,9 +214,8 @@ impl AppState {
                 }
                 SetToggle { block_id, open } => {
                     self.set_toggle(&block_id, open);
-                    // The click caused this; the tick applies it, so ask for the motion
-                    // (rows below slide, the revealed rows grow open and fade in).
-                    tx.animated();
+                    // Toggles open and close without animation.
+                    tx.instant();
                 }
                 SearchMentions { req, query } => {
                     self.sync.submit_search(&query, Some(req));

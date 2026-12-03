@@ -4,7 +4,7 @@ mod bottom;
 mod table_slash;
 pub(crate) use bottom::click_below;
 mod filter;
-pub(crate) use clipboard::{copy_selection, paste};
+pub(crate) use clipboard::{copy_selection, copy_synced, paste};
 mod format;
 pub(crate) use format::{LinkPrompt, annotate, commit_link, open_link};
 mod history;
@@ -383,7 +383,6 @@ fn stage_action(
 }
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     log_input(&mut state, ev);
-    state.editor.revealed = None;
     if state.editor.code_menu.take().is_some() && matches!(ev.key, Key::Escape) {
         return true;
     }

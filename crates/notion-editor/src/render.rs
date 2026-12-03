@@ -61,6 +61,11 @@ struct Row {
     kind: String,
     depth: usize,
     number: usize,
+    /// Numbered-list style: 0 numbers, 1 letters, 2 roman (`number_label` cycles mod 3).
+    /// The list's first item's `format.list_format`, else its numbered-list nesting level.
+    number_style: usize,
+    /// Bullet style: 0 disc, 1 circle, 2 square, by bulleted-list nesting level.
+    bullet_style: usize,
     open: bool,
     /// Toggle heading (`format.toggleable` on H1–H4): chevron + collapsible children.
     toggleable: bool,
@@ -85,9 +90,35 @@ struct Row {
     /// Exclusive flattened end of a block that draws its children inside itself (a
     /// callout with its own text, a quote): its children share its depth.
     box_end: Option<usize>,
+    /// A synced block (original or reference): the original and the page it lives on.
+    sync: Option<SyncOrigin>,
     /// Depth of the innermost enclosing callout, quote or synced block: rows indent
     /// by `depth - base` inside it, the box itself carries the outer indent.
     base: usize,
+}
+#[derive(Clone, Debug)]
+struct SyncOrigin {
+    /// The original (`transclusion_container`).
+    container: String,
+    /// The page the original lives on, when it is loaded.
+    page: Option<String>,
+    page_title: String,
+}
+impl SyncOrigin {
+    fn of(records: &RecordMap, container: &str) -> Self {
+        let mut page = None;
+        let mut at = records.block(container).and_then(|b| b.parent_id()).map(str::to_owned);
+        for _ in 0..64 {
+            let Some(block) = at.as_deref().and_then(|id| records.block(id)) else { break };
+            if matches!(block.block_type(), "page" | "collection_view_page") {
+                page = Some(block.id.to_owned());
+                break;
+            }
+            at = block.parent_id().filter(|p| *p != block.id).map(str::to_owned);
+        }
+        let page_title = page.as_deref().map(|id| records.display_title(id)).unwrap_or_default();
+        Self { container: container.to_owned(), page, page_title }
+    }
 }
 pub(crate) struct DocumentCache {
     rows: Rc<Vec<Rc<Row>>>,
@@ -131,6 +162,9 @@ fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -
                 );
                 apply_mention_labels(&mut row, &editor.mention_labels);
                 row.base = previous.base;
+                row.number_style = previous.number_style;
+                row.bullet_style = previous.bullet_style;
+                row.sync = previous.sync.clone();
                 if index == 0 {
                     row.kind = "page_title".into();
                 }
@@ -239,6 +273,8 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         kind: block.block_type().to_owned(),
         depth,
         number,
+        number_style: 0,
+        bullet_style: 0,
         open,
         toggleable: block.format()["toggleable"].as_bool() == Some(true),
         checked: block.checked(),
@@ -259,6 +295,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         container_end: None,
         toggle_end: None,
         box_end: None,
+        sync: None,
         base: 0,
     }
 }
@@ -274,11 +311,14 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
         parent: Block<'_>,
         depth: usize,
         base: usize,
+        // Enclosing (numbered, bulleted) list levels.
+        level: [usize; 2],
         toggles: &FxHashSet<String>,
         visited: &mut FxHashSet<String>,
         out: &mut Vec<Row>,
     ) {
         let mut number = 0;
+        let mut style = level[0] % 3;
         for id in parent.content_ids() {
             if !visited.insert(id.to_owned()) {
                 continue;
@@ -295,19 +335,33 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             } else {
                 0
             };
+            if number == 1 {
+                style = list_style(block).unwrap_or(level[0] % 3);
+            }
             let open = toggles.contains(id);
             let start = out.len();
             out.push(row_data(block, records, depth, number, open));
             out[start].base = base;
+            out[start].number_style = style;
+            out[start].bullet_style = level[1] % 3;
+            // Only lists nested in lists of the same kind change their markers (letters,
+            // circles, ...); a list inside a toggle or heading is a top-level list.
+            let inner = [
+                level[0] + usize::from(kind == "numbered_list"),
+                level[1] + usize::from(kind == "bulleted_list"),
+            ];
             let container = matches!(kind, "transclusion_container" | "transclusion_reference")
                 || (kind == "callout" && block.format()["callout_version"].as_u64() == Some(2));
             if container {
                 let source = if kind == "transclusion_reference" {
                     block.format()["transclusion_reference_pointer"]["id"].as_str().and_then(|id| records.block(id))
                 } else { Some(block) };
+                if let Some(source) = source.filter(|_| kind != "callout") {
+                    out[start].sync = Some(SyncOrigin::of(records, source.id));
+                }
                 if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
                     let added = visited.insert(source.id.to_owned());
-                    children(records, source, depth, depth, toggles, visited, out);
+                    children(records, source, depth, depth, inner, toggles, visited, out);
                     if added { visited.remove(source.id); }
                 }
                 out[start].container_end = Some(out.len());
@@ -316,7 +370,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             }
             // A callout with its own text and a quote draw their children inside themselves.
             if matches!(kind, "callout" | "quote") && block.content_ids().next().is_some() {
-                children(records, block, depth, depth, toggles, visited, out);
+                children(records, block, depth, depth, inner, toggles, visited, out);
                 if out.len() > start + 1 {
                     out[start].box_end = Some(out.len());
                 }
@@ -334,6 +388,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     block,
                     depth.saturating_add(1),
                     base,
+                    inner,
                     toggles,
                     visited,
                     out,
@@ -345,7 +400,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             visited.remove(id);
         }
     }
-    children(records, page, 0, 0, toggles, &mut visited, &mut rows);
+    children(records, page, 0, 0, [0, 0], toggles, &mut visited, &mut rows);
     rows
 }
 pub(crate) fn visible_ids(
@@ -481,8 +536,17 @@ pub(crate) fn display_offset(
         })
         .unwrap_or(0)
 }
-fn number_label(n: usize, depth: usize) -> String {
-    match depth % 3 {
+/// A numbered list's explicit format (`format.list_format`, set on its first item).
+fn list_style(block: Block<'_>) -> Option<usize> {
+    match block.format()["list_format"].as_str()? {
+        "numbers" => Some(0),
+        "letters" => Some(1),
+        "roman" => Some(2),
+        _ => None,
+    }
+}
+fn number_label(n: usize, style: usize) -> String {
+    match style % 3 {
         1 => {
             let mut n = n.max(1);
             let mut s = String::new();
@@ -650,7 +714,6 @@ pub(crate) fn view<S: 'static>(
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     editor.document_revision.get().hash(&mut hash);
-    editor.revealed.hash(&mut hash);
     for id in env.toggles_open {
         id.hash(&mut hash);
     }
@@ -750,7 +813,6 @@ pub(crate) fn view<S: 'static>(
     let pending_focus = editor.pending_focus.clone();
     let rows = data;
     let groups = containers::groups(&rows);
-    let scopes = containers::toggle_scopes(&rows, editor.revealed.as_deref());
     // Stable per-row memo keys: the block id, plus its occurrence when a synced
     // original shows up twice on one page. Row indexes would change on every insert
     // and remount (cross-fade) every row below it.
@@ -946,10 +1008,6 @@ pub(crate) fn view<S: 'static>(
                                 )
                             },
                         );
-                        let rendered = match scopes.get(i) {
-                            Some(&(true, fresh)) => containers::reveal(rendered, fresh),
-                            _ => rendered,
-                        };
                         if i == 0 {
                             if let Some(properties) = properties.and_then(|f| f(state, &build[i].id)) {
                                 return col().w_full().child(rendered).child(properties);
@@ -958,7 +1016,7 @@ pub(crate) fn view<S: 'static>(
                         rendered
                         };
                         if i < build.len() && containers::group_end(&build[i]).is_some() {
-                            containers::render(&build, i, &render_one, p, &selection)
+                            containers::render(&build, i, &render_one, p, lens, &selection)
                         } else { render_one(i) }
                     },
                 )

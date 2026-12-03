@@ -149,6 +149,28 @@ fn quote_enter_continues_with_text_and_empty_quote_becomes_text() {
 }
 
 #[test]
+fn typed_list_marker_sets_the_list_format() {
+    for (typed, format) in [("1. ", json!(null)), ("a. ", json!("letters")), ("i. ", json!("roman"))] {
+        let mut rt = page(&[("b", "text", "page", "", &[], json!({}))], &["b"], "b");
+        for c in typed.chars() {
+            press(&mut rt, Key::Text(c.to_string()));
+        }
+        assert_eq!(kind(&rt.state, "b"), "numbered_list", "{typed:?}");
+        assert_eq!(rt.state.records.block("b").unwrap().format()["list_format"], format, "{typed:?}");
+
+        // Typed in front of existing text, too.
+        let mut rt = page(&[("b", "text", "page", "Einkaufen", &[], json!({}))], &["b"], "b");
+        press(&mut rt, Key::Home);
+        for c in typed.chars() {
+            press(&mut rt, Key::Text(c.to_string()));
+        }
+        assert_eq!(kind(&rt.state, "b"), "numbered_list", "{typed:?}");
+        assert_eq!(value(&rt.state, "b"), "Einkaufen", "{typed:?}");
+        assert_eq!(rt.state.records.block("b").unwrap().format()["list_format"], format, "{typed:?}");
+    }
+}
+
+#[test]
 fn list_markers_typed_before_existing_text_convert_the_paragraph() {
     for (typed, expected) in [
         ("- ", "bulleted_list"),

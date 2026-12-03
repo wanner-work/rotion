@@ -2,41 +2,6 @@
 //! while the flattened rows retain original block IDs for CRDT edits and navigation.
 use super::*;
 
-/// Toggle reveal: children fade and slide in quickly (collapsing is instant).
-pub(super) const TOGGLE_IN: f32 = 0.14;
-/// How fast a toggle's children grow open and shrink away.
-const TOGGLE_SPRING: rune::Spring = rune::Spring::new(0.22, 0.0);
-
-/// Per row: (inside an open toggle, inside the toggle just opened). Rows carry depth,
-/// so a stack of open toggle ancestors is enough.
-pub(super) fn toggle_scopes(rows: &[Rc<Row>], revealed: Option<&str>) -> Vec<(bool, bool)> {
-    let mut stack: Vec<(usize, bool, bool)> = Vec::new(); // (depth, is toggle, is revealed)
-    rows.iter()
-        .map(|r| {
-            while stack.last().is_some_and(|(depth, ..)| *depth >= r.depth) {
-                stack.pop();
-            }
-            let inside = stack.iter().any(|(_, toggle, _)| *toggle);
-            let fresh = stack.iter().any(|(_, _, revealed)| *revealed);
-            stack.push((r.depth, r.kind == "toggle" || r.toggleable, revealed == Some(r.id.as_str())));
-            (inside, fresh)
-        })
-        .collect()
-}
-
-/// The reveal transition for a row inside a toggle.
-pub(super) fn reveal(el: El, fresh: bool) -> El {
-    // Opening grows the rows open in the toggle's growth stack; closing removes them
-    // at once (the rows below move up immediately, so a fading row would overlap them).
-    let el = el
-        .transition(rune::Transition::asymmetric(rune::Transition::opacity(), rune::Transition::none()))
-        .transition_motion(
-            rune::Curve::tween(TOGGLE_IN, rune::Easing::EASE_OUT),
-            rune::Anim::INSTANT,
-        );
-    if fresh { el.enter_in_instant() } else { el }
-}
-
 /// Where a row's group (container or toggle with its children) ends, if it has one.
 pub(super) fn group_end(r: &Row) -> Option<usize> {
     r.container_end.or(r.toggle_end).or(r.box_end)
@@ -52,9 +17,9 @@ pub(super) fn groups(rows: &[Rc<Row>]) -> Vec<usize> {
     result
 }
 
-pub(super) fn render(
+pub(super) fn render<S: 'static>(
     rows: &[Rc<Row>], index: usize, render_one: &impl Fn(usize) -> El,
-    p: &Pal, selection: &Option<Selection>,
+    p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, selection: &Option<Selection>,
 ) -> El {
     let r = &rows[index];
     let end = group_end(r).unwrap_or(index + 1);
@@ -62,7 +27,7 @@ pub(super) fn render(
     let mut child = index + 1;
     while child < end {
         children.push(if group_end(&rows[child]).is_some() {
-            render(rows, child, render_one, p, selection)
+            render(rows, child, render_one, p, lens, selection)
         } else { render_one(child) });
         child = group_end(&rows[child]).unwrap_or(child + 1);
     }
@@ -82,12 +47,10 @@ pub(super) fn render(
             .child(col().w_full().pl(M::QUOTE_BORDER + M::QUOTE_PADDING_LEFT).children(children));
     }
     if r.container_end.is_none() {
-        // A toggle: the toggle row and its children in one growth stack, so the
-        // children grow open (and shrink away) and the rows below glide along.
+        // A toggle: the toggle row and its children; opening and closing is instant.
         return col()
             .key(format!("toggle-group-{}", r.id))
             .w_full()
-            .growth(GrowthSpec { spring: TOGGLE_SPRING, ..GrowthSpec::default() })
             .child(render_one(index))
             .children(children);
     }
@@ -95,29 +58,97 @@ pub(super) fn render(
     if r.kind == "callout" {
         return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p));
     }
+    // The caret inside shows the toolbar (not the frame), like Notion.
     let active = rows[index + 1..end].iter().any(|r| match selection {
         Some(Selection::Text { block, .. }) => block == &r.id,
         Some(Selection::Cross { focus_block, .. }) => focus_block == &r.id,
         _ => false,
     });
-    let border = p.notion_color("orange");
-    let label = if r.kind == "transclusion_reference" { "Synced" } else { "Original" };
     let unavailable = index + 1 == end;
-    // Notion: an orange 2 px frame while hovered or editing inside, no extra row.
-    // The frame sits under the content and a little outside it, so text stays aligned.
-    let frame = el().pin(Some(-8.0), Some(0.0), Some(-8.0), Some(0.0)).radius(6.0)
-        .border(2.0, border)
-        .group_opacity(if active { 1.0 } else { 0.0 }, 1.0);
-    let mut panel = col().w_full().pl(indent).py(4.0).hover_group().child(frame);
+    let mut panel = col().w_full().pl(indent).py(4.0);
     if unavailable {
         panel = panel.child(text("Loading synced content…").font(T::BODY).color(p.text_muted).padding(8.0));
     } else { panel = panel.child(content); }
-    panel.child(
-        row().pin(None, Some(-9.0), Some(2.0), None).px(6.0).h(18.0).center_y().radius(4.0)
-            .fill(border)
-            .group_opacity(if active { 1.0 } else { 0.0 }, 1.0)
-            .child(text(label).font(T::CHROME_SMALL).color(rune::Color::WHITE)),
-    )
+    let key = format!("synced-{}-{index}", r.id);
+    let toolbar = synced_toolbar(r, &key, p, lens).group_opacity(if active { 1.0 } else { 0.0 }, 1.0);
+    panel.children(synced_frame(&key, toolbar, p))
+}
+
+/// Notion's synced block toolbar above the block's top right: where the content comes from
+/// (a reference opens its original's page) and "Copy synced block".
+fn synced_toolbar<S: 'static>(r: &Row, key: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+    use notion_ui::icons;
+    let origin = r.sync.clone();
+    let mut bar = row().key(format!("{key}-toolbar")).h(32.0).px(3.0).gap(2.0).center_y().radius(6.0)
+        .fill(p.bg).border(1.0, p.border).shadow(3.0, 10.0, p.shadow).raise();
+    let source = match &origin {
+        Some(o) if r.kind == "transclusion_reference" => {
+            let title = if o.page_title.is_empty() { "another page".to_owned() } else { o.page_title.clone() };
+            let page = o.page.clone();
+            let mut source = row().key(format!("{key}-source")).h(26.0).px(6.0).gap(6.0).center_y().radius(4.0)
+                .child(icons::ic(&icons::ARROW_UP_RIGHT, 14.0, p.text_muted))
+                .child(text(format!("Synced from {title}")).font(T::CHROME).color(p.text_muted).truncate().max_w(260.0));
+            if let Some(page) = page {
+                source = source.hover_fill(p.hover).cursor(rune::Cursor::Pointer).help("Open the original")
+                    .on_press_tx(move |s: &mut S, tx| {
+                        lens(s).editor.effects.push(EditorEffect::OpenPage { page_id: page.clone(), new_tab: tx.mods().cmd });
+                    });
+            }
+            source
+        }
+        _ => row().h(26.0).px(6.0).center_y()
+            .child(text("Original synced block").font(T::CHROME).color(p.text_muted)),
+    };
+    bar = bar.child(source);
+    if let Some(origin) = origin {
+        let container = origin.container;
+        bar = bar
+            .child(el().w(1.0).h(16.0).fill(p.border))
+            .child(
+                notion_ui::widgets::icon_button(p, "Copy synced block", icons::ic(&icons::COPY, 15.0, p.text_muted),
+                    move |s: &mut S, tx| { crate::input::copy_synced(lens(s), &container, tx); })
+                    .key(format!("{key}-copy"))
+                    .size(26.0, 26.0),
+            );
+    }
+    bar
+}
+
+/// The synced block's frame: a thin, rounded blue outline with the toolbar, only while the
+/// pointer is near the block's edge (or on the toolbar). Four bands along the outline (10 pt
+/// wide, centred on it) share one hover group, so hovering the content leaves it hidden. Each
+/// band shows its own piece of one rounded outline, clipped to the band: the top and bottom
+/// bands run the full width (corners included), the side bands fill in between, so no part is
+/// drawn twice.
+fn synced_frame(key: &str, toolbar: El, p: &Pal) -> Vec<El> {
+    const BAND: f32 = 10.0;
+    const LINE: f32 = 1.5;
+    const RADIUS: f32 = 8.0;
+    // The outline's distance from the panel: outside it left and right, inside its 4 pt
+    // vertical padding top and bottom, so the gap to the content is about the same all round.
+    const SIDE: f32 = 12.0;
+    const INSET_Y: f32 = 4.0;
+    let half = BAND / 2.0;
+    let color = p.accent.alpha(0.5);
+    // A piece of the outline: the band's clip shows only the part along this band.
+    let piece = || el().radius(RADIUS).border(LINE, color);
+    let clipped = |piece: El| el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).clip_rounded(0.0)
+        .group_opacity(0.0, 1.0).child(piece);
+    let shared = format!("{key}-edge");
+    let band = || el().hover_group_shared(shared.clone());
+    let tall = 4.0 * RADIUS;
+    vec![
+        // Top, with the toolbar resting just above the outline at its right end.
+        band().pin(Some(-SIDE - half), Some(INSET_Y - half), Some(-SIDE - half), None).h(BAND)
+            .child(clipped(piece().pin(Some(half), Some(half), Some(half), None).h(tall)))
+            .child(el().pin(None, None, Some(half), Some(BAND - 1.0)).child(toolbar)),
+        band().pin(Some(-SIDE - half), None, Some(-SIDE - half), Some(INSET_Y - half)).h(BAND)
+            .child(clipped(piece().pin(Some(half), None, Some(half), Some(half)).h(tall))),
+        band().pin(Some(-SIDE - half), Some(INSET_Y + half), None, Some(INSET_Y + half)).w(BAND)
+            .child(clipped(piece().pin(Some(half), Some(-BAND), None, Some(-BAND)).w(tall))),
+        band().pin(None, Some(INSET_Y + half), Some(-SIDE - half), Some(INSET_Y + half)).w(BAND)
+            .child(clipped(piece().pin(None, Some(-BAND), Some(half), Some(-BAND)).w(tall))),
+    ]
 }
 
 /// Notion's callout (N1): 10 px radius, 12 px padding, a 24 px icon box nudged 7.5 px

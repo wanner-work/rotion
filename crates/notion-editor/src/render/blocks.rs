@@ -102,14 +102,14 @@ pub(super) fn block_view<S: 'static>(
     }
     use notion_ui::icons;
     let marker = match r.kind.as_str() {
-        // Notion cycles disc, circle and square with the nesting level.
-        "bulleted_list" => Some(match r.depth % 3 {
+        // Notion cycles disc, circle and square with the bulleted-list nesting level.
+        "bulleted_list" => Some(match r.bullet_style {
             0 => el().size(6.0, 6.0).radius(3.0).fill(p.text),
             1 => el().size(6.0, 6.0).radius(3.0).border(1.25, p.text),
             _ => el().size(5.5, 5.5).fill(p.text),
         }),
         "numbered_list" => Some(
-            text(number_label(r.number, r.depth))
+            text(number_label(r.number, r.number_style))
                 .font(T::BODY)
                 .color(p.text),
         ),
@@ -123,8 +123,7 @@ pub(super) fn block_view<S: 'static>(
         }),
         _ if r.kind == "toggle" || r.toggleable => Some(
             icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted)
-                .rotate(if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .rotate_motion(rune::Curve::tween(super::containers::TOGGLE_IN, rune::Easing::EASE_OUT)),
+                .rotate(if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 }),
         ),
         _ => None,
     };
@@ -142,7 +141,7 @@ pub(super) fn block_view<S: 'static>(
             let open = !r.open;
             mark = mark.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                 lens(s).editor.set_toggle(id.clone(), open);
-                tx.animated();
+                tx.instant();
             });
         }
         if r.kind == "to_do" && !read_only {

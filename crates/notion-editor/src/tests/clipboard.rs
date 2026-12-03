@@ -253,3 +253,49 @@ fn paste_over_a_cross_block_selection_is_one_undo_step() {
     assert_eq!(value(&rt.state, "callout"), "Note");
     assert_eq!(value(&rt.state, "para"), "Hello world");
 }
+#[test]
+fn copy_synced_block_pastes_a_synced_reference() {
+    let mut s = state();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "Title", &["sync", "para", "empty"]));
+    for record in [
+        rec("sync", "transclusion_container", "page", "", &["sa"], json!({})),
+        rec("sa", "text", "sync", "Shared text", &[], json!({})),
+        rec("para", "text", "page", "Hello", &[], json!({})),
+        rec("empty", "text", "page", "", &[], json!({})),
+    ] {
+        let id = record.value["id"].as_str().unwrap().to_owned();
+        s.records.insert(Pointer::block(&id, "space"), record);
+    }
+    let board = rune::clipboard::memory();
+    let mut rt = Runtime::new(s, view, (1000.0, 1200.0), Env::new(false, 1.0));
+    rt.use_clipboard(&board);
+    rt.frame(0.0);
+    rt.update(|s, _| s.editor.focused = true);
+    // The caret inside the synced block shows its toolbar; its copy button copies it.
+    select(&mut rt, input::Selection::caret("sa".into(), 2));
+    let (x, y) = rt.find("synced-sync-1-copy").expect("copy button");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    let content = board.content().unwrap();
+    assert_eq!(content.text(), "Shared text", "other apps get the content");
+
+    // Into an empty line: a synced reference above it, the caret stays in the line.
+    paste_at(&mut rt, "empty", 0);
+    let ids = top(&rt.state);
+    assert_eq!(ids.len(), 4);
+    let reference = ids[2].clone();
+    assert_eq!(ids[3], "empty");
+    assert_eq!(kind(&rt.state, &reference), "transclusion_reference");
+    let block = rt.state.records.block(&reference).unwrap();
+    assert_eq!(block.format()["transclusion_reference_pointer"], json!({"id":"sync","spaceId":"space","table":"block"}));
+    assert!(matches!(&rt.state.editor.selection, Some(input::Selection::Text { block, .. }) if block == "empty"));
+
+    // Into a line with text: below it.
+    paste_at(&mut rt, "para", 5);
+    let ids = top(&rt.state);
+    assert_eq!(ids.len(), 5);
+    assert_eq!(ids[1], "para");
+    assert_eq!(kind(&rt.state, &ids[2]), "transclusion_reference");
+    assert_eq!(value(&rt.state, "para"), "Hello");
+}

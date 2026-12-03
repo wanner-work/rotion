@@ -367,6 +367,60 @@ pub(crate) fn copy_selection(state: EditorMut<'_>, tx: &mut Tx, cut: bool) -> bo
         }
         _ => return false,
     };
+    if !write(&state, pieces, inline, None, tx) {
+        return false;
+    }
+    if cut && !state.env.read_only {
+        let ev = rune::KeyEvent {
+            key: rune::Key::Backspace,
+            mods: rune::Mods::default(),
+        };
+        key(state, &ev, tx.clock());
+    }
+    true
+}
+
+/// "Copy synced block": the clipboard carries a reference to the synced original (a paste
+/// in Rotion creates a synced copy, as in Notion) and the block's content as text and HTML
+/// for other apps. `container` is the original (`transclusion_container`).
+pub(crate) fn copy_synced(state: EditorMut<'_>, container: &str, tx: &mut Tx) -> bool {
+    let Some(original) = state.records.block(container) else {
+        return false;
+    };
+    let reference = PasteBlock {
+        kind: "transclusion_reference".into(),
+        format: serde_json::json!({
+            "transclusion_reference_pointer": {
+                "id": container,
+                "spaceId": original.space_id().unwrap_or_default(),
+                "table": "block",
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+        ..PasteBlock::default()
+    };
+    let children: Vec<String> = original.content_ids().map(str::to_owned).collect();
+    let pieces = selected_tree(state.records, &children)
+        .into_iter()
+        .map(|id| {
+            let len = length(state.records, &id);
+            (id, 0..len, true)
+        })
+        .collect();
+    write(&state, pieces, false, Some(vec![reference]), tx)
+}
+
+/// Put the copied pieces on the clipboard as markdown, HTML and Rotion's block payload
+/// (`payload` replaces the blocks the payload carries).
+fn write(
+    state: &EditorMut<'_>,
+    pieces: Vec<(String, std::ops::Range<usize>, bool)>,
+    inline: bool,
+    payload: Option<Vec<PasteBlock>>,
+    tx: &mut Tx,
+) -> bool {
     // Nest each block under the closest copied ancestor.
     let mut depths: rustc_hash::FxHashMap<String, usize> = rustc_hash::FxHashMap::default();
     let mut flat = Vec::new();
@@ -386,26 +440,20 @@ pub(crate) fn copy_selection(state: EditorMut<'_>, tx: &mut Tx, cut: bool) -> bo
         }
     }
     let tree = markdown::nest(flat, |copied| &mut copied.children);
-    if tree.is_empty() {
+    if tree.is_empty() && payload.is_none() {
         return false;
     }
-    let (text, html) = if inline {
+    let (text, html) = if inline && !tree.is_empty() {
         (tree[0].md.clone(), format!("<p>{}</p>", tree[0].html))
     } else {
         let mut lines = Vec::new();
         markdown_lines(&tree, 0, &mut lines);
         (lines.join("\n"), html_blocks(&tree))
     };
-    let data = payload::encode(&payload::Payload { inline, blocks: tree.iter().map(to_paste).collect() });
+    let blocks = payload.unwrap_or_else(|| tree.iter().map(to_paste).collect());
+    let data = payload::encode(&payload::Payload { inline, blocks });
     let html = format!("<div {}=\"{data}\">{html}</div>", payload::ATTRIBUTE);
     tx.copy_rich(ClipboardContent::new(text).with_html(html));
-    if cut && !state.env.read_only {
-        let ev = rune::KeyEvent {
-            key: rune::Key::Backspace,
-            mods: rune::Mods::default(),
-        };
-        key(state, &ev, tx.clock());
-    }
     true
 }
 
@@ -561,6 +609,13 @@ fn paste_into_text(
     let kind = current.block_type().to_owned();
     let len = current.crdt()?.len();
     let empty = len == 0 || (range.start == 0 && range.end >= len);
+    if blocks.iter().any(|b| b.kind == "transclusion_reference") {
+        // A synced copy goes in as its own block: above an empty line (the caret stays in
+        // it), else below the line.
+        let position = if len == 0 { PastePosition::Before(target) } else { PastePosition::After(target) };
+        let action = actions::insert_blocks(staged, context, position, &blocks)?;
+        return stage(staged, action);
+    }
     let first = &blocks[0];
     let simple = blocks.len() == 1 && first.children.is_empty() && first.kind != "divider";
     if simple && (!empty || first.kind == "text") {
