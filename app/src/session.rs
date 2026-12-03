@@ -64,17 +64,25 @@ impl AppState {
             return;
         };
         std::thread::Builder::new()
-            .name("notion-keychain".into())
+            .name("notion-startup".into())
             .spawn(move || {
-                let event = match keychain::load_session() {
-                    Ok(Some(session)) => AppEvent::LoginDone(Ok(session)),
-                    Ok(None) => AppEvent::NoSession,
-                    Err(err) => AppEvent::StartupFailed(format!("Keychain error: {err}")),
-                };
-                let _ = tx.send(event);
+                match keychain::load_session() {
+                    // Straight on to the store in this thread: no round trip through the UI
+                    // thread, and no keychain write for a session that is already stored.
+                    Ok(Some(session)) => {
+                        let _ = tx.send(AppEvent::SessionRestored(session.clone()));
+                        let _ = tx.send(load_startup(session));
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(AppEvent::NoSession);
+                    }
+                    Err(err) => {
+                        let _ = tx.send(AppEvent::StartupFailed(format!("Keychain error: {err}")));
+                    }
+                }
                 waker();
             })
-            .expect("keychain thread");
+            .expect("startup thread");
     }
 
     /// A session exists (fresh login, pasted token): save it on a worker,
@@ -85,7 +93,7 @@ impl AppState {
         self.phase = Phase::Launching;
         self.onboarding_note = None;
         tx.instant();
-        spawn_startup(session, self.events_tx.clone(), self.waker.clone());
+        spawn_startup(session, self.logout_job.take(), self.events_tx.clone(), self.waker.clone());
     }
 
     // ------------------------------------------------------------------
@@ -111,7 +119,7 @@ impl AppState {
         self.sync.disconnect();
         // Wipe keychain + store off the UI thread.
         if let Some(store) = self.store.take() {
-            std::thread::Builder::new()
+            self.logout_job = std::thread::Builder::new()
                 .name("notion-logout".into())
                 .spawn(move || {
                     let _ = keychain::delete_session();
@@ -133,17 +141,8 @@ impl AppState {
         self.phase = Phase::Ready;
         self.client_id = Some(notion_model::ClientId::new());
 
-        // Records from cache.
-        for record in &data.records {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.value_json) else {
-                continue;
-            };
-            self.records.merge_response(&serde_json::json!({
-                record.table_name.clone(): {
-                    record.id.clone(): { "value": { "value": value }, "version": record.version }
-                }
-            }));
-        }
+        // Records from cache, parsed on the worker.
+        self.records.absorb(data.records);
         // Toggles.
         for entry in data.toggles {
             if entry.open {
@@ -337,6 +336,83 @@ pub fn missing_spaces(records: &notion_model::RecordMap, user_id: &str) -> Vec<(
 }
 
 #[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    fn rows(n: usize) -> Vec<notion_store::RecordRow> {
+        (0..n)
+            .map(|i| notion_store::RecordRow {
+                table_name: if i % 10 == 0 { "collection".into() } else { "block".into() },
+                id: format!("id-{i}"),
+                space_id: Some("space".into()),
+                version: 7,
+                value_json: serde_json::json!({
+                    "id": format!("id-{i}"), "version": i as u64 + 1, "type": "text", "alive": true,
+                    "parent_id": "parent", "parent_table": "block", "space_id": "space",
+                    "properties": {"title": [["Some text that is about one line long, like a paragraph", [["b"]]]]},
+                    "content": (0..8).map(|c| format!("child-{c}")).collect::<Vec<_>>(),
+                    "created_time": 1700000000000u64, "last_edited_time": 1700000000000u64,
+                })
+                .to_string(),
+                updated_at: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cached_rows_parse_into_the_record_map() {
+        for n in [3, 9000] {
+            let map = parse_records(rows(n));
+            assert_eq!(map.iter().count(), n);
+            let record = map.get("block", "id-1").unwrap();
+            assert_eq!(record.version, 2);
+            assert_eq!(record.value["type"], "text");
+            assert!(map.get("collection", "id-0").is_some());
+        }
+        // Rows that are not JSON objects are skipped.
+        let mut bad = rows(2);
+        bad[0].value_json = "not json".into();
+        bad[1].value_json = "[1]".into();
+        assert!(parse_records(bad).is_empty());
+    }
+
+    #[test]
+    fn absorb_keeps_newer_local_records() {
+        let mut local = notion_model::RecordMap::new();
+        local.merge_response(&serde_json::json!({"block":{"a":{"value":{"value":{"id":"a","version":5}}}}}));
+        local.absorb(parse_records(rows(3).into_iter().map(|mut r| { r.id = "a".into(); r }).take(1).collect()));
+        assert_eq!(local.get("block", "a").unwrap().version, 5);
+        local.absorb(parse_records(rows(3)));
+        assert_eq!(local.get("block", "id-2").unwrap().version, 3);
+    }
+
+    /// `cargo test -p rotion --release startup_parse_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn startup_parse_timing() {
+        let n = 30_000;
+        let input = rows(n);
+        let t = std::time::Instant::now();
+        let mut old = notion_model::RecordMap::new();
+        for record in &input {
+            let value: serde_json::Value = serde_json::from_str(&record.value_json).unwrap();
+            old.merge_response(&serde_json::json!({
+                record.table_name.clone(): { record.id.clone(): { "value": { "value": value }, "version": record.version } }
+            }));
+        }
+        let ui_before = t.elapsed();
+        let t = std::time::Instant::now();
+        let parsed = parse_records(input);
+        let worker = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut new = notion_model::RecordMap::new();
+        new.absorb(parsed);
+        let ui_after = t.elapsed();
+        println!("{n} records: UI thread before {ui_before:?}; now worker {worker:?} + UI thread {ui_after:?}");
+    }
+}
+
+#[cfg(test)]
 mod workspace_tests {
     use super::*;
     #[test]
@@ -370,10 +446,12 @@ mod workspace_tests {
     }
 }
 
-/// The startup worker: everything blocking (keychain, store, records, kv)
-/// off the UI thread, one message back through the event channel.
+/// The startup worker after a login: persist the session, then load the store. Waits for a
+/// logout still wiping the previous store and keychain entry, so the wipe never lands on the
+/// new session's data.
 fn spawn_startup(
     session: Session,
+    logout: Option<std::thread::JoinHandle<()>>,
     events: Option<crossbeam_channel::Sender<AppEvent>>,
     waker: Option<rune::Waker>,
 ) {
@@ -383,43 +461,82 @@ fn spawn_startup(
     std::thread::Builder::new()
         .name("notion-startup".into())
         .spawn(move || {
+            if let Some(logout) = logout {
+                let _ = logout.join();
+            }
             // Persist the session (fresh logins and re-login after expiry).
             let _ = keychain::save_session(&session);
-            let store = notion_store::user_dir(&session.user_id)
-                .as_deref()
-                .and_then(|dir| Store::open(dir).ok());
-            let Some(store) = store else {
-                let _ = tx.send(AppEvent::StartupFailed(
-                    "Could not open local storage".into(),
-                ));
-                waker();
-                return;
-            };
-            let handle = store.handle().clone();
-            let records = handle.load_all_records().unwrap_or_default();
-            let tabs_json = handle.kv_get("tabs").ok().flatten();
-            let db_rows_json = handle.kv_get("db_rows").ok().flatten();
-            let toggles = handle.toggle_all().unwrap_or_default();
-            let pending = handle.pending_queue().unwrap_or_default().into_iter()
-                .filter_map(|row| serde_json::from_str(&row.tx_json).ok()).collect();
-            let cached_version = handle.kv_get("client_version").ok().flatten();
-            // Start from the cached version or the pinned fallback; the real
-            // one is refreshed in the background once the app is ready.
-            let version =
-                cached_version.unwrap_or_else(|| notion_api::FALLBACK_CLIENT_VERSION.to_owned());
-            let _ = tx.send(AppEvent::StartupLoaded(Box::new(StartupData {
-                session,
-                version,
-                store,
-                records,
-                tabs_json,
-                db_rows_json,
-                toggles,
-                pending,
-            })));
+            let _ = tx.send(load_startup(session));
             waker();
         })
         .expect("startup thread");
+}
+
+/// Everything blocking for a session (store, records, kv), off the UI thread, as one event.
+fn load_startup(session: Session) -> AppEvent {
+    let store = notion_store::user_dir(&session.user_id)
+        .as_deref()
+        .and_then(|dir| Store::open(dir).ok());
+    let Some(store) = store else {
+        return AppEvent::StartupFailed("Could not open local storage".into());
+    };
+    let handle = store.handle().clone();
+    let records = parse_records(handle.load_all_records().unwrap_or_default());
+    let tabs_json = handle.kv_get("tabs").ok().flatten();
+    let db_rows_json = handle.kv_get("db_rows").ok().flatten();
+    let toggles = handle.toggle_all().unwrap_or_default();
+    let pending = handle.pending_queue().unwrap_or_default().into_iter()
+        .filter_map(|row| serde_json::from_str(&row.tx_json).ok()).collect();
+    let cached_version = handle.kv_get("client_version").ok().flatten();
+    // Start from the cached version or the pinned fallback; the real
+    // one is refreshed in the background once the app is ready.
+    let version =
+        cached_version.unwrap_or_else(|| notion_api::FALLBACK_CLIENT_VERSION.to_owned());
+    AppEvent::StartupLoaded(Box::new(StartupData {
+        session,
+        version,
+        store,
+        records,
+        tabs_json,
+        db_rows_json,
+        toggles,
+        pending,
+    }))
+}
+
+/// Parses the cached rows into a record map, on a few threads when there are many.
+pub(crate) fn parse_records(rows: Vec<notion_store::RecordRow>) -> notion_model::RecordMap {
+    fn parse(rows: &[notion_store::RecordRow]) -> notion_model::RecordMap {
+        let mut map = notion_model::RecordMap::new();
+        for row in rows {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&row.value_json) else {
+                continue;
+            };
+            if !value.is_object() {
+                continue;
+            }
+            let version = value["version"].as_u64().unwrap_or(row.version.max(0) as u64);
+            map.insert(
+                notion_model::Pointer::new(row.table_name.as_str(), row.id.as_str(), None),
+                notion_model::Record { value, version, role: None },
+            );
+        }
+        map
+    }
+    const PER_THREAD: usize = 2000;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 6);
+    if rows.len() < 2 * PER_THREAD || threads == 1 {
+        return parse(&rows);
+    }
+    let chunk = rows.len().div_ceil(threads).max(PER_THREAD);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = rows.chunks(chunk).map(|part| scope.spawn(move || parse(part))).collect();
+        let mut map = notion_model::RecordMap::new();
+        for part in parts {
+            map.absorb(part.join().expect("record parser"));
+        }
+        map
+    })
 }
 
 /// Refreshes the client version off the UI thread and caches it.

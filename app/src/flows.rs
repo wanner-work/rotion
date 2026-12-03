@@ -27,6 +27,10 @@ impl AppState {
                 AppEvent::LoginDone(Ok(session)) => {
                     self.begin_with_session(session, tx);
                 }
+                AppEvent::SessionRestored(session) => {
+                    // The keychain worker loads the store next (StartupLoaded).
+                    self.session = Some(session);
+                }
                 AppEvent::LoginDone(Err(err)) => {
                     self.onboarding.busy = false;
                     self.onboarding.error = Some(match err {

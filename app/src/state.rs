@@ -21,6 +21,8 @@ use crate::toasts::Toasts;
 pub enum AppEvent {
     /// The login window completed (or was canceled).
     LoginDone(Result<Session, notion_api::LoginError>),
+    /// Launch found a session in the keychain; the same worker goes on loading the store.
+    SessionRestored(Session),
     /// The startup worker finished loading the cached world.
     StartupLoaded(Box<StartupData>),
     /// The startup worker failed before the store was open.
@@ -34,7 +36,8 @@ pub struct StartupData {
     pub session: Session,
     pub version: String,
     pub store: Store,
-    pub records: Vec<notion_store::RecordRow>,
+    /// The cached records, parsed on the worker.
+    pub records: RecordMap,
     pub tabs_json: Option<String>,
     /// Cached database query results (row ids per view), see `db_rows_cache`.
     pub db_rows_json: Option<String>,
@@ -92,6 +95,9 @@ pub struct AppState {
     pub phase: Phase,
     pub session: Option<Session>,
     pub store: Option<Store>,
+    /// The logout worker (store wipe, keychain delete); the next startup waits for it, so a
+    /// quick re-login never has its fresh cache or session wiped.
+    pub logout_job: Option<std::thread::JoinHandle<()>>,
     /// One record map for the signed-in user, all workspaces.
     pub records: Tracked<RecordMap>,
     pub client_id: Option<ClientId>,
@@ -371,5 +377,17 @@ mod pending_merge_tests {
         state.merge_records(&json!({"recordMap":{"block":{(&id):{"value":{"value":synced}}}}}));
         assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
         assert_eq!(state.records.block(&id).unwrap().crdt().unwrap().visible_text(), "Meeting notes");
+    }
+
+    #[test]
+    fn merged_records_reach_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::new();
+        state.store = Some(notion_store::Store::open(dir.path()).unwrap());
+        let response = json!({"recordMap":{"block":{"b1":{"spaceId":"s","value":{"value":{"id":"b1","version":3,"type":"page"},"role":"editor"}}}}});
+        assert_eq!(state.merge_records(&response), 1);
+        let store = state.store.as_ref().unwrap().handle().clone();
+        store.flush().unwrap();
+        assert_eq!(store.load_all_records().unwrap().len(), 1);
     }
 }

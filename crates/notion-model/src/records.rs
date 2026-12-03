@@ -92,6 +92,28 @@ impl RecordMap {
         })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.tables.values().all(|table| table.is_empty())
+    }
+
+    /// Moves every record of `other` in, keeping strictly newer local versions (like
+    /// `merge_response`). Into an empty map this is a move, without copying any record.
+    pub fn absorb(&mut self, other: RecordMap) {
+        if self.is_empty() {
+            *self = other;
+            return;
+        }
+        for (table, records) in other.tables {
+            let local = self.tables.entry(table).or_default();
+            for (id, record) in records {
+                if local.get(&id).is_some_and(|old| old.version > record.version) {
+                    continue;
+                }
+                local.insert(id, record);
+            }
+        }
+    }
+
     /// Merge an API response or a bare record map, preserving strictly newer versions.
     pub fn merge_response(&mut self, response: impl std::borrow::Borrow<Value>) -> usize {
         let response = response.borrow();
