@@ -12,11 +12,11 @@ pub(crate) fn pick_drag<S: 'static>(
             .iter()
             .filter_map(|p| p.key())
             .find_map(|key| key.strip_prefix("text-").map(str::to_owned));
-        let state = lens(s);
+        let mut state = lens(s);
         if state.editor.drag_point.is_none() {
             return;
         }
-        let Some((anchor_block, anchor)) = state.editor.drag_anchor.clone() else {
+        let Some(drag) = state.editor.drag_anchor.clone() else {
             return;
         };
         let target = target.or_else(|| {
@@ -34,13 +34,12 @@ pub(crate) fn pick_drag<S: 'static>(
         let Some(target) = target else {
             return;
         };
-        // Leaving the anchor block selects whole blocks (like Notion), not text.
-        if target != anchor_block {
-            if let Some(ids) = crate::input::block_range(&state, &anchor_block, &target) {
-                state.editor.selection = Some(Selection::Blocks(ids));
-                tx.instant();
-                return;
-            }
+        // Character drags retain the existing whole-block transition; triple
+        // clicks extend by whole paragraphs of TEXT, not structural blocks.
+        if drag.clicks >= 3 || (drag.clicks == 1 && target != drag.block) {
+            crate::input::extend_text_drag(&mut state, target, 0);
+            tx.instant();
+            return;
         }
         tx.text_offset_at(
             format!("text-{target}"),
@@ -50,7 +49,7 @@ pub(crate) fn pick_drag<S: 'static>(
                 let Some(at) = hit else {
                     return;
                 };
-                let state = lens(s);
+                let mut state = lens(s);
                 if state.editor.drag_point.is_none() {
                     return;
                 }
@@ -64,20 +63,7 @@ pub(crate) fn pick_drag<S: 'static>(
                     &text,
                     model_offset(state.editor, state.records, &target, at),
                 );
-                state.editor.selection = Some(if anchor_block == target {
-                    Selection::Text {
-                        block: target,
-                        anchor,
-                        focus: at,
-                    }
-                } else {
-                    Selection::Cross {
-                        anchor_block,
-                        anchor,
-                        focus_block: target,
-                        focus: at,
-                    }
-                });
+                crate::input::extend_text_drag(&mut state, target, at);
                 tx.instant();
             },
         );
@@ -121,6 +107,7 @@ pub(super) fn editable_text<S: 'static>(
             | "toggle"
             | "quote"
             | "code"
+            | "equation"
             | "callout"
     );
     let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
@@ -129,6 +116,9 @@ pub(super) fn editable_text<S: 'static>(
         && r.segments.iter().any(|s| !s.text.is_empty())
     {
         content = content.color(p.notion_color(&r.block_color));
+    }
+    if r.kind == "to_do" && r.checked {
+        content = content.color(p.text_muted);
     }
     let selected = match selection {
         Some(Selection::Text {
@@ -152,6 +142,7 @@ pub(super) fn editable_text<S: 'static>(
             .on_drag(move |s: &mut S, drag, tx| {
                 if drag.cancelled() || drag.phase == rune::Phase::Up {
                     lens(s).editor.drag_point = None;
+                    lens(s).editor.drag_anchor = None;
                     return;
                 }
                 let point = drag.window_point();
@@ -183,6 +174,7 @@ pub(super) fn editable_text<S: 'static>(
                 let key = text_key.clone();
                 let cmd = tx.mods().cmd;
                 if phase == rune::Phase::Down {
+                    lens(s).editor.code_menu = None;
                     lens(s).editor.table_cell = None;
                     lens(s).editor.table_range = None;
                     tx.focus(root.clone(), false);
@@ -191,7 +183,7 @@ pub(super) fn editable_text<S: 'static>(
                     let Some(flow) = flow else {
                         return;
                     };
-                    let state = lens(s);
+                    let mut state = lens(s);
                     let visible = state
                         .records
                         .block(&block)
@@ -214,40 +206,10 @@ pub(super) fn editable_text<S: 'static>(
                             return;
                         }
                     }
-                    let (anchor, focus) = if phase == rune::Phase::Down && clicks >= 3 {
-                        (0, visible.len())
-                    } else if phase == rune::Phase::Down && clicks == 2 {
-                        let left = visible[..at]
-                            .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-                            .map(|i| i + visible[i..].chars().next().unwrap().len_utf8())
-                            .unwrap_or(0);
-                        let right = visible[at..]
-                            .find(|c: char| !c.is_alphanumeric() && c != '_')
-                            .map(|i| at + i)
-                            .unwrap_or(visible.len());
-                        (left, right)
-                    } else if phase == rune::Phase::Move {
-                        match &state.editor.selection {
-                            Some(Selection::Text {
-                                block: current,
-                                anchor,
-                                ..
-                            }) if current == &block => (*anchor, at),
-                            _ => (at, at),
-                        }
-                    } else {
-                        (at, at)
-                    };
-                    state.editor.selection = Some(Selection::Text {
-                        block,
-                        anchor,
-                        focus,
-                    });
                     if phase == rune::Phase::Down {
-                        if let Some(Selection::Text { block, anchor, .. }) = &state.editor.selection
-                        {
-                            state.editor.drag_anchor = Some((block.clone(), *anchor));
-                        }
+                        crate::input::begin_text_drag(&mut state, block, at, clicks);
+                    } else {
+                        crate::input::extend_text_drag(&mut state, block, at);
                     }
                     state.editor.goal_x = None;
                     if phase == rune::Phase::Down {

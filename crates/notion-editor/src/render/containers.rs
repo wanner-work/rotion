@@ -39,7 +39,7 @@ pub(super) fn reveal(el: El, fresh: bool) -> El {
 
 /// Where a row's group (container or toggle with its children) ends, if it has one.
 pub(super) fn group_end(r: &Row) -> Option<usize> {
-    r.container_end.or(r.toggle_end)
+    r.container_end.or(r.toggle_end).or(r.box_end)
 }
 
 pub(super) fn groups(rows: &[Rc<Row>]) -> Vec<usize> {
@@ -66,6 +66,21 @@ pub(super) fn render(
         } else { render_one(child) });
         child = group_end(&rows[child]).unwrap_or(child + 1);
     }
+    // Rows indent relative to their enclosing box; a box carries its own indent.
+    let indent = r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT;
+    if r.box_end.is_some() {
+        let head = render_one(index);
+        if r.kind == "callout" {
+            return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0)
+                .child(callout(r, col().w_full().child(head).children(children), p));
+        }
+        // A quote with children: one bar along the quote and everything nested in it.
+        return col().w_full().pl(indent)
+            .child(el().pin(Some(indent), Some(M::BLOCK_PADDING_Y + 6.0), None, Some(M::BLOCK_PADDING_Y + 6.0))
+                .w(M::QUOTE_BORDER).fill(quote_bar(r, p)))
+            .child(head)
+            .child(col().w_full().pl(M::QUOTE_BORDER + M::QUOTE_PADDING_LEFT).children(children));
+    }
     if r.container_end.is_none() {
         // A toggle: the toggle row and its children in one growth stack, so the
         // children grow open (and shrink away) and the rows below glide along.
@@ -78,7 +93,7 @@ pub(super) fn render(
     }
     let content = col().w_full().children(children);
     if r.kind == "callout" {
-        return col().w_full().py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p));
+        return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p));
     }
     let active = rows[index + 1..end].iter().any(|r| match selection {
         Some(Selection::Text { block, .. }) => block == &r.id,
@@ -93,7 +108,7 @@ pub(super) fn render(
     let frame = el().pin(Some(-8.0), Some(0.0), Some(-8.0), Some(0.0)).radius(6.0)
         .border(2.0, border)
         .group_opacity(if active { 1.0 } else { 0.0 }, 1.0);
-    let mut panel = col().w_full().py(4.0).hover_group().child(frame);
+    let mut panel = col().w_full().pl(indent).py(4.0).hover_group().child(frame);
     if unavailable {
         panel = panel.child(text("Loading synced content…").font(T::BODY).color(p.text_muted).padding(8.0));
     } else { panel = panel.child(content); }
@@ -125,4 +140,13 @@ pub(super) fn callout(r: &Row, content: El, p: &Pal) -> El {
                 .font(rune::TextStyle::new(M::CALLOUT_ICON_FONT, 400.0).lh(M::CALLOUT_ICON))
         ))
         .child(content.grow(1.0).min_w(0.0).pl(M::CALLOUT_GUTTER))
+}
+
+/// The quote's bar: the text colour, or the block's text colour when it has one.
+pub(super) fn quote_bar(r: &Row, p: &Pal) -> rune::Color {
+    if r.block_color != "default" && !r.block_color.ends_with("_background") {
+        p.notion_color(&r.block_color)
+    } else {
+        p.text
+    }
 }

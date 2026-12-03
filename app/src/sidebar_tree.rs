@@ -47,6 +47,7 @@ pub struct SidebarRow {
 #[derive(Clone, Debug, Default)]
 pub struct Sidebar {
     pub expanded: FxHashSet<String>,
+    pub dnd: crate::sidebar_dnd::State,
 }
 
 impl Sidebar {

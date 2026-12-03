@@ -8,6 +8,11 @@ use notion_ui::{Pal, TextStyles as T, icons, widgets};
 use rune::{Color, Cursor, Cx, El, row, text};
 
 pub const TITLEBAR_H: f32 = 36.0;
+/// One inset for the window's top-left corner: the traffic lights sit this far from the left
+/// and top edges, the sidebar content (search field, rows) starts this far from the left edge,
+/// ends this far before the page panel, and starts this far below the traffic lights.
+/// The titlebar's 6 pt top padding + 30 pt row centres on 21 pt = 14 + 14 / 2, the lights' centre.
+pub const CHROME_INSET: f32 = 14.0;
 const TAB_H: f32 = 30.0;
 const TAB_MIN_W: f32 = 120.0;
 const TAB_W: f32 = 200.0;
@@ -123,12 +128,17 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     // left edge. With the sidebar hidden, tabs follow the icons directly.
     let gutter = notion_ui::style::SHELL_GUTTER;
     let panel_left = gutter + crate::sidebar::SIDEBAR_W + gutter;
-    // Icons sit right-aligned in the zone, next to the tabs.
+    // Icons sit right-aligned in the zone, next to the tabs. With the sidebar shown, the
+    // toggle's drawn panel glyph (rect at 3/24 minus half its 1.75 stroke, in a 16 pt box) ends
+    // exactly on the search field's right edge, CHROME_INSET before the page panel.
+    let glyph_inset = 16.0 * (3.0 - 1.75 / 2.0) / 24.0;
+    let toggle_pad = (36.0 - 16.0) / 2.0;
+    let zone_pr = if s.sidebar_hidden { 8.0 } else { CHROME_INSET - glyph_inset - toggle_pad };
     let mut zone = row()
         .key("titlebar-zone")
         .h(TAB_H)
         .pl(leading)
-        .pr(8.0)
+        .pr(zone_pr)
         .center_y()
         .motion(rune::Spring::new(0.24, 0.0))
         .child(row().grow(1.0))

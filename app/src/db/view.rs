@@ -97,7 +97,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .gap(6.0)
         .radius(6.0)
         .fill(pal.accent)
-        .hover(pal.button.mix(if pal.dark { Color::BLACK } else { Color::WHITE }, 0.08))
+        .hover(pal.accent.mix(if pal.dark { Color::WHITE } else { Color::BLACK }, 0.08))
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .focusable(true)
         .press_on_return()
@@ -106,7 +106,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
             s.add_db_page(&block_owned, &new_view_id, false, tx);
         })
         .child(icons::ic(&icons::PLUS, 14.0, pal.button_text))
-        .child(text("New").font(T::CHROME_MEDIUM).color(rune::Color::WHITE));
+        .child(text("New").font(T::CHROME_MEDIUM).color(pal.button_text));
 
     let hint = non_table.then(|| {
         row()
@@ -140,8 +140,6 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .py(1.0)
                 .child(row().w_full().h_full().px(6.0).gap(4.0).center_y()
                 .radius(6.0)
-                .hover_fill(pal.hover)
-                .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                 .child(
                     text(label)
                         .font(T::CHROME_SMALL)
@@ -211,6 +209,9 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                     row().w_full().h(32.0).py(1.0).child(
                     row().key(format!("{kp}db-new-page")).w_full().h(30.0).px(8.0).gap(8.0).center_y().radius(6.0).hover_fill(pal.hover)
                         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+                        .cursor(rune::Cursor::Pointer)
+                        .focusable(true).press_on_return()
+                        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
                         .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
                         .child(icons::ic(&icons::PLUS, 14.0, pal.text_faint))
                         .child(text("New page").font(T::CHROME).color(pal.text_faint)))
@@ -269,8 +270,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
     let columns = super::columns(&s.records, block_id, &view_id);
     let owned = row_id.to_owned(); let menu_block = block_id.to_owned();
-    let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id)
-        || state.editing.as_deref() == Some(row_id);
+    let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id);
     row().w_full().h(32.0).py(1.0).child(row()
         .key(format!("db-row-{row_id}"))
         .hover_group()
@@ -281,39 +281,27 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
             s.db_menu = Some(super::interactions::Menu { page: owned.clone(), block: menu_block.clone() }); tx.instant();
         })
         .children(columns.iter().map(|column| {
-            if column.kind == ColumnKind::Title { title_cell(s, row_id, block_id, &view_id, column, pal) }
+            if column.kind == ColumnKind::Title { title_cell(s, row_id, column, pal) }
             else { cell_el(s, row_id, column, pal) }
         })))
 }
 
-fn title_cell(s: &AppState, page: &str, block: &str, _view: &str, column: &super::Column, pal: &'static Pal) -> El {
-    let state = &s.db[block];
-    let body = if state.editing.as_deref() == Some(page) {
-        let edit_block = block.to_owned(); let change_block = block.to_owned(); let key_block = block.to_owned(); let blur_block = block.to_owned();
-        rune::text_input(&state.title_edit, T::CHROME).key(format!("db-title-input-{page}"))
-            .label("Page title").single_line().w_full().h(30.0).color(pal.text).caret(pal.caret, pal.text_selection)
-            .on_edit(move |s: &mut AppState| &mut s.db.get_mut(&edit_block).unwrap().title_edit)
-            .on_input_change(move |s: &mut AppState, tx| s.db_title_changed(&change_block, tx))
-            .on_focus_change(move |s: &mut AppState, focused, tx| {
-                if !focused { if let Some(state) = s.db.get_mut(&blur_block) { state.editing = None; } tx.instant(); }
-            })
-            .on_input_key(move |s: &mut AppState, key, tx| {
-                if matches!(key.key, rune::Key::Enter | rune::Key::Escape) { s.db.get_mut(&key_block).unwrap().editing = None; tx.instant(); true } else { false }
-            })
-    } else {
-        let edit_page = page.to_owned(); let edit_block = block.to_owned();
-        let open_page = page.to_owned();
-        row().grow(1.0).min_w(0.0).h_full().gap(6.0).center_y()
-            .child(row().grow(1.0).min_w(0.0).h_full().center_y().gap(6.0)
-                .on_press_tx(move |s: &mut AppState, tx| { if tx.mods().cmd { s.open_location(Location::Page(edit_page.clone()), true, tx); } else { s.edit_db_title(&edit_block, &edit_page, tx); } })
-                .child(crate::icon_view::page(s, s.records.get("block", page).and_then(|r| r.value["format"]["page_icon"].as_str()), page, pal, 15.0))
-                .child(text(super::cell(&s.records, page, column).sort_text()).font(T::CHROME).color(pal.text).truncate()))
-            .child(row().key(format!("db-open-{page}")).h(22.0).px(4.0).radius(3.0).border(1.0,pal.border).fill(pal.bg).group_opacity(0.0,1.0).gap(3.0).center_y()
-                .on_press_tx(move |s: &mut AppState, tx| s.open_location(Location::Page(open_page.clone()), tx.mods().cmd, tx))
-                .child(icons::ic(&icons::ARROW_UP_RIGHT, 12.0, pal.text_muted))
-                .child(text("Open").font(T::CHROME_SMALL).color(pal.text_muted)))
-    };
-    row().key(format!("db-cell-{page}-{}", column.id)).w(column.width).h(32.0).px(8.0).center_y().child(body)
+fn title_cell(s: &AppState, page: &str, column: &super::Column, pal: &'static Pal) -> El {
+    let open_page = page.to_owned();
+    let title = super::cell(&s.records, page, column).sort_text();
+    row()
+        .key(format!("db-cell-{page}-{}", column.id))
+        .w(column.width).h(30.0).px(8.0).gap(6.0).center_y().radius(4.0)
+        .hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true).press_on_return()
+        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
+        .on_press_tx(move |s: &mut AppState, tx| {
+            s.open_location(Location::Page(open_page.clone()), tx.mods().cmd, tx);
+        })
+        .child(crate::icon_view::page(s, s.records.get("block", page).and_then(|r| r.value["format"]["page_icon"].as_str()), page, pal, 15.0))
+        .child(text(if title.is_empty() { "New page".to_owned() } else { title }).font(T::CHROME).color(pal.text).truncate())
 }
 
 /// One typed cell.
@@ -344,15 +332,26 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
     };
     let page = row_id.to_owned();
     let column_edit = column.clone();
+    let label = format!("{}: {}", column.name, value.sort_text());
     let anchor = format!("db-cell-{}-{}", row_id, column.id);
-    row()
+    let editable = super::edit::editable(column.kind) && !s.read_only();
+    let cell = row()
         .key(anchor.clone())
+        .label(label)
         .w(column.width)
         .h(32.0)
         .px(8.0)
         .center_y()
-        .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column_edit.clone(), anchor.clone(), tx))
-        .child(body)
+        .child(body);
+    if editable {
+        cell.radius(4.0).hover_fill(pal.hover)
+            .cursor(rune::Cursor::Pointer)
+            .focusable(true).press_on_return()
+            .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
+            .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column_edit.clone(), anchor.clone(), tx))
+    } else {
+        cell
+    }
 }
 
 fn empty_state(pal: &'static Pal) -> El {

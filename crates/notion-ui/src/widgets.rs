@@ -176,6 +176,17 @@ pub fn sidebar_row<S: 'static>(
     item: SidebarRow<'_>,
     open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    sidebar_row_with_title_surface(p, item, open, |surface| surface)
+}
+
+/// Customize the title's input surface without stealing presses from the
+/// disclosure or action buttons (e.g. sidebar pointer drag handlers).
+pub fn sidebar_row_with_title_surface<S: 'static>(
+    p: &Pal,
+    item: SidebarRow<'_>,
+    open: impl Fn(&mut S, &mut Tx) + 'static,
+    surface: impl FnOnce(El) -> El,
+) -> El {
     row()
         .h(crate::style::SIDEBAR_ROW_H)
         .w_full()
@@ -204,7 +215,7 @@ pub fn sidebar_row<S: 'static>(
                 None => slot.child(item.icon),
             }
         })
-        .child(
+        .child(surface(
             row()
                 .grow(1.0)
                 .min_w(0.0)
@@ -228,7 +239,7 @@ pub fn sidebar_row<S: 'static>(
                             .truncate().shrink().min_w(0.0)
                     },
                 ),
-        )
+        ))
         .children(item.actions.map(|actions| actions.group_opacity(0.0, 1.0)))
 }
 

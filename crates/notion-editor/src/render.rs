@@ -1,6 +1,8 @@
 //! Flatten the visible document and render its mounted rows.
 mod blocks;
+mod code_view;
 mod containers;
+mod equation;
 mod gutter_view;
 mod mention_view;
 mod table_view;
@@ -31,7 +33,7 @@ fn style_for(kind: &str) -> rune::TextStyle {
         "sub_header" => T::H2,
         "sub_sub_header" => T::H3,
         "header_4" => T::H4,
-        "code" => T::CODE,
+        "code" | "equation" => T::CODE,
         _ => T::BODY,
     }
 }
@@ -45,6 +47,8 @@ fn placeholder_for(kind: &str, focused: bool) -> &'static str {
         "bulleted_list" | "numbered_list" => "List",
         "toggle" => "Toggle",
         "quote" => "Empty quote",
+        "equation" => "Add a TeX equation",
+        "callout" if focused => "Type something…",
         "text" if focused => "Press / to insert blocks",
         "to_do" if focused => "Type @ to assign or add a due date",
         _ => " ",
@@ -66,6 +70,9 @@ struct Row {
     segments: Vec<Segment>,
     source_lengths: Vec<usize>,
     url: Option<String>,
+    /// A bookmark's description.
+    description: Option<String>,
+    has_children: bool,
     table: Option<table_view::Table>,
     block_color: String,
     language: String,
@@ -75,6 +82,12 @@ struct Row {
     /// Exclusive flattened end of a toggle (or toggle heading) and its visible children:
     /// they render as one growth stack so opening and closing ease instead of jumping.
     toggle_end: Option<usize>,
+    /// Exclusive flattened end of a block that draws its children inside itself (a
+    /// callout with its own text, a quote): its children share its depth.
+    box_end: Option<usize>,
+    /// Depth of the innermost enclosing callout, quote or synced block: rows indent
+    /// by `depth - base` inside it, the box itself carries the outer indent.
+    base: usize,
 }
 pub(crate) struct DocumentCache {
     rows: Rc<Vec<Rc<Row>>>,
@@ -83,7 +96,7 @@ pub(crate) struct DocumentCache {
 }
 fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -> Rc<Vec<Rc<Row>>> {
     let mut cache = editor.document.borrow_mut();
-    let rebuild = (!editor.dirty_rows.borrow().is_empty() && cache.as_ref().is_some_and(|c| c.rows.iter().any(|r| r.container_end.is_some())))
+    let rebuild = (!editor.dirty_rows.borrow().is_empty() && cache.as_ref().is_some_and(|c| c.rows.iter().any(|r| r.container_end.is_some() || r.box_end.is_some())))
         || editor.dirty_structure.replace(false)
         || cache.as_ref().is_none_or(|c| &c.toggles != toggles);
     if rebuild {
@@ -117,6 +130,7 @@ fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -
                     previous.open,
                 );
                 apply_mention_labels(&mut row, &editor.mention_labels);
+                row.base = previous.base;
                 if index == 0 {
                     row.kind = "page_title".into();
                 }
@@ -200,7 +214,26 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         .iter()
         .find_map(|name| block.properties()[name][0][0].as_str())
         .map(str::to_owned);
+    if segments.is_empty() && block.block_type() == "bookmark" {
+        if let Some(title) = block.properties()["title"][0][0].as_str().filter(|t| !t.is_empty()) {
+            source_lengths = vec![title.len()];
+            segments = vec![notion_model::Segment { text: title.to_owned(), marks: Vec::new() }];
+        }
+    }
     let table = table_view::data(block, records);
+    let language = block.properties()["language"][0][0].as_str().unwrap_or("Plain text").to_owned();
+    match block.block_type() {
+        "code" => code_view::highlight(&mut segments, &mut source_lengths, &language),
+        // A done to-do is struck through, like Notion.
+        "to_do" if block.checked() => {
+            for segment in &mut segments {
+                if !segment.marks.contains(&Mark::Strikethrough) {
+                    segment.marks.push(Mark::Strikethrough);
+                }
+            }
+        }
+        _ => {}
+    }
     Row {
         id: block.id.to_owned(),
         kind: block.block_type().to_owned(),
@@ -214,18 +247,19 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         segments,
         source_lengths,
         url,
+        description: block.properties()["description"][0][0].as_str().map(str::to_owned),
+        has_children: block.content_ids().next().is_some(),
         table,
         block_color: block.format()["block_color"]
             .as_str()
             .unwrap_or("default")
             .to_owned(),
-        language: block.properties()["language"][0][0]
-            .as_str()
-            .unwrap_or("Plain text")
-            .to_owned(),
+        language,
         page_target: target,
         container_end: None,
         toggle_end: None,
+        box_end: None,
+        base: 0,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -239,6 +273,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
         records: &RecordMap,
         parent: Block<'_>,
         depth: usize,
+        base: usize,
         toggles: &FxHashSet<String>,
         visited: &mut FxHashSet<String>,
         out: &mut Vec<Row>,
@@ -263,6 +298,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             let open = toggles.contains(id);
             let start = out.len();
             out.push(row_data(block, records, depth, number, open));
+            out[start].base = base;
             let container = matches!(kind, "transclusion_container" | "transclusion_reference")
                 || (kind == "callout" && block.format()["callout_version"].as_u64() == Some(2));
             if container {
@@ -271,10 +307,19 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 } else { Some(block) };
                 if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
                     let added = visited.insert(source.id.to_owned());
-                    children(records, source, depth, toggles, visited, out);
+                    children(records, source, depth, depth, toggles, visited, out);
                     if added { visited.remove(source.id); }
                 }
                 out[start].container_end = Some(out.len());
+                visited.remove(id);
+                continue;
+            }
+            // A callout with its own text and a quote draw their children inside themselves.
+            if matches!(kind, "callout" | "quote") && block.content_ids().next().is_some() {
+                children(records, block, depth, depth, toggles, visited, out);
+                if out.len() > start + 1 {
+                    out[start].box_end = Some(out.len());
+                }
                 visited.remove(id);
                 continue;
             }
@@ -288,6 +333,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     records,
                     block,
                     depth.saturating_add(1),
+                    base,
                     toggles,
                     visited,
                     out,
@@ -299,7 +345,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             visited.remove(id);
         }
     }
-    children(records, page, 0, toggles, &mut visited, &mut rows);
+    children(records, page, 0, 0, toggles, &mut visited, &mut rows);
     rows
 }
 pub(crate) fn visible_ids(
@@ -322,7 +368,7 @@ fn with_descendants(rows: &[Rc<Row>], ids: Vec<String>) -> Vec<String> {
             continue;
         }
         let mut end = i + 1;
-        while end < rows.len() && (rows[end].depth > r.depth || r.container_end.is_some_and(|e| end < e)) {
+        while end < rows.len() && (rows[end].depth > r.depth || r.container_end.or(r.box_end).is_some_and(|e| end < e)) {
             end += 1;
         }
         out.extend(rows[i + 1..end].iter().map(|r| r.id.clone()));
@@ -609,7 +655,7 @@ pub(crate) fn view<S: 'static>(
         id.hash(&mut hash);
     }
     format!("{:?}", editor.selection).hash(&mut hash);
-    format!("{:?}", editor.slash).hash(&mut hash);
+    format!("{:?}{:?}", editor.slash, editor.code_menu).hash(&mut hash);
     format!("{:?}{:?}", editor.block_menu, editor.block_drag).hash(&mut hash);
     format!("{:?}{}", editor.link_prompt, editor.toolbar_color).hash(&mut hash);
     format!("{:?}", editor.mention).hash(&mut hash);
@@ -694,6 +740,7 @@ pub(crate) fn view<S: 'static>(
     let table_cell = editor.table_cell.clone();
     let table_menu = editor.table_menu.clone();
     let table_range = editor.table_range.clone();
+    let code_menu = editor.code_menu.clone();
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
@@ -838,7 +885,7 @@ pub(crate) fn view<S: 'static>(
                         let row_version = (
                             format!("{:?}{:?}", build[i], space),
                             format!("{:?}", row_selection),
-                            format!("{:?}", row_menu),
+                            format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
                             format!("{:?}", row_mention),
@@ -868,6 +915,7 @@ pub(crate) fn view<S: 'static>(
                                     &table_menu,
                                     &table_range,
                                     content_width,
+                                    &code_menu,
                                 );
                                 let content = toolbar_view::wrap(
                                     content,

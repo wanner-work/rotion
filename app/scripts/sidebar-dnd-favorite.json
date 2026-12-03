@@ -1,0 +1,7 @@
+[
+  {"t":0.10,"type":"down","key":"sb-Favorites-page-page-home"},
+  {"t":0.20,"type":"move","x":120,"y":110},
+  {"t":0.35,"type":"mark","name":"drag"},
+  {"t":0.50,"type":"up","x":120,"y":110},
+  {"t":0.70,"type":"mark","name":"dropped"}
+]

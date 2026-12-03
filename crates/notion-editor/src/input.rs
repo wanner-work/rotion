@@ -14,6 +14,9 @@ pub(crate) use history::history;
 pub(crate) use history::stop_typing;
 use history::run;
 mod selection;
+mod code;
+pub(crate) use code::{add_first_child, set_code_language};
+pub(crate) use selection::{TextDrag, begin_text_drag, extend_text_drag};
 use crate::{EditorEffect, EditorMut};
 use notion_model::{Action, CaretHint, ClientId, Mark, Operation, Transaction, actions};
 use rune::{Key, KeyEvent};
@@ -373,6 +376,9 @@ fn stage_action(
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     log_input(&mut state, ev);
     state.editor.revealed = None;
+    if state.editor.code_menu.take().is_some() && matches!(ev.key, Key::Escape) {
+        return true;
+    }
     if state.editor.block_menu.is_some() && matches!(ev.key, Key::Escape) {
         state.editor.block_menu = None;
         return true;
@@ -697,7 +703,14 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 .block(&id)
                 .is_some_and(|b| b.block_type() == "code");
             if is_code {
-                insert(&mut state, &id, a, b, "\n", now);
+                // A new line keeps the current line's indentation.
+                let start = code::line_start(&body, a.min(b));
+                let indent: String = body[start..a.min(b)].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                insert(&mut state, &id, a, b, &format!("\n{indent}"), now);
+            } else if a == b && body.is_empty() && code::leaves_box(&state, &id) {
+                // An empty last line in a callout or quote steps out below it.
+                let action = actions::outdent(state.records, &state.env.ctx, &[&id]);
+                run(&mut state, action, true, now);
             } else if a != b {
                 enter_selection(&mut state, &id, a, b, now);
             } else {
@@ -710,6 +723,9 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 );
                 run(&mut state, action, true, now);
             }
+        }
+        Key::Tab if !state.env.read_only && code::is_code(&state, &id) => {
+            code::tab(&mut state, &id, &body, a, b, ev.mods.shift, now);
         }
         Key::Tab if !state.env.read_only => {
             let action = if ev.mods.shift {
@@ -724,6 +740,9 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 let action =
                     actions::delete_range(state.records, &state.env.ctx, &id, a.min(b)..a.max(b));
                 run(&mut state, action, false, now);
+            } else if matches!(ev.key, Key::Backspace) && b == 0 && let Some(callout) = code::first_in_callout(&state, &id) {
+                let action = actions::unwrap_container(state.records, &state.env.ctx, &callout);
+                run(&mut state, action, true, now);
             } else if matches!(ev.key, Key::Backspace) && b == 0 {
                 let prev = adjacent(&state, &id, false);
                 let action = actions::backspace_at_start(

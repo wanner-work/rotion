@@ -64,22 +64,14 @@ impl Cell {
 }
 
 /// View state for one collection_view block.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct DbState {
     pub view_index: usize,
     /// Row block ids in query order.
     pub rows: Vec<String>,
     /// Only optimistic edits need client ordering; settled queries keep server order.
     pub optimistic: bool,
-    pub editing: Option<String>,
-    pub title_edit: rune::TextEdit,
     pub loading: bool,
-}
-
-impl Default for DbState {
-    fn default() -> Self {
-        DbState { view_index: 0, rows: Vec::new(), optimistic: false, editing: None, title_edit: rune::TextEdit::default(), loading: false }
-    }
 }
 
 /// The collection id a database block points at.

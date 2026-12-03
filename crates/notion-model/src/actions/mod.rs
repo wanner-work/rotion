@@ -2,6 +2,10 @@
 
 mod database;
 pub use database::{create_database_page, edit_database_property};
+mod favorites;
+mod sidebar;
+pub use sidebar::{SIDEBAR_DROP_ACTION, SidebarParent, SidebarPosition, move_sidebar_page, reorder_favorite, sidebar_parent};
+pub use favorites::{BOOKMARK_ACTION, UNBOOKMARK_ACTION, is_favorite, set_favorite};
 mod structure;
 mod table;
 mod text;
@@ -15,7 +19,8 @@ use crate::{
 
 pub use structure::{
     Direction, PageDestination, backspace_at_start, create_page, delete_blocks, delete_forward,
-    duplicate, enter, indent, move_blocks, outdent,
+    duplicate, enter, fill_block, indent, insert_blocks, move_blocks, outdent, pasteable_kind,
+    replace_rich_text, unwrap_container, PasteBlock, PastePosition,
 };
 pub use table::{
     table_add_column, table_add_row, table_create, table_delete_column, table_delete_row,
@@ -25,7 +30,7 @@ pub use text::{
     annotate_selection, delete_range, insert_mention, remove_annotation, replace_text,
     toggle_annotation, type_text,
 };
-pub use transform::{markdown_shortcut, slash_replace, toggle_todo, turn_into};
+pub use transform::{markdown_shortcut, set_code_language, slash_replace, toggle_todo, turn_into};
 
 /// Reconstructed ancestor rule (J1-J5): a parent page's `last_edited_time` is
 /// refreshed by an edit only when it is more than this far behind. Observed
@@ -268,6 +273,6 @@ fn is_text(kind: &str) -> bool {
         || is_heading(kind)
         || matches!(
             kind,
-            "text" | "toggle" | "quote" | "callout" | "code" | "page"
+            "text" | "toggle" | "quote" | "callout" | "code" | "equation" | "page"
         )
 }

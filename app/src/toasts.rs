@@ -50,6 +50,11 @@ impl Toasts {
         id
     }
 
+    /// Drops toasts whose action `keep` rejects (e.g. an undo that went stale).
+    pub fn retain_actions(&mut self, mut keep: impl FnMut(&ToastAction) -> bool) {
+        self.toasts.retain(|toast| toast.action.as_ref().is_none_or(|(_, action)| keep(action)));
+    }
+
     pub fn dismiss(&mut self, id: u64) {
         self.toasts.retain(|toast| toast.id != id);
     }

@@ -2,6 +2,9 @@ use super::*;
 use notion_model::{ClientId, CrdtText, Pointer, Record};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
+mod word_drag;
+mod blocks;
+mod clipboard;
 struct State {
     editor: Editor,
     records: RecordMap,

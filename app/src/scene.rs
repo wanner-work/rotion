@@ -10,7 +10,9 @@ use serde_json::json;
 pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
     &[
         ("onboarding", onboarding),
+        ("onboarding-token", onboarding_token),
         ("shell", shell),
+        ("sidebar-dnd", crate::sidebar_dnd::fixture),
         ("many-tabs", many_tabs),
         ("workspaces", workspaces),
         ("sync-info", sync_info),
@@ -74,6 +76,13 @@ pub fn install_world(s: &mut AppState) {
 
 fn onboarding(s: &mut AppState) {
     s.phase = Phase::Onboarding;
+}
+
+/// The token fallback opened, with an error, so the form and its how-to can be checked.
+fn onboarding_token(s: &mut AppState) {
+    s.phase = Phase::Onboarding;
+    s.onboarding.show_token = true;
+    s.onboarding.error = Some("Both token_v2 and user id are required".to_owned());
 }
 
 fn shell(s: &mut AppState) {

@@ -20,6 +20,7 @@ mod session;
 mod shell;
 mod showcase_scene;
 mod sidebar;
+mod sidebar_dnd;
 mod sidebar_tree;
 mod state;
 mod tabs;
@@ -58,7 +59,7 @@ fn main() {
         return;
     }
     let app = App::new(spec())
-        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(14.0, 15.0))
+        .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(shell::CHROME_INSET, shell::CHROME_INSET))
         .standard_menus()
         .menu_item(rune::MenuItem::new("Check for Updates…", updater::menu_check).id("check-for-updates"))
         .menu_item(
@@ -171,6 +172,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.refresh_flattened();
     changed |= s.advance_timers(now, tx);
     changed |= shell::poll_sync_spinner(s, now, tx);
+    changed |= sidebar_dnd::poll(s, now, tx);
     changed |= updater::poll(s, now, tx);
     changed
 }
@@ -178,6 +180,11 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 /// Global shortcuts (headless and when nothing else has focus); the menu
 /// items with keys_first route here too.
 fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == rune::Key::Escape && s.sidebar.dnd.drag.is_some() {
+        s.sidebar.dnd.drag = None;
+        tx.instant();
+        return true;
+    }
     if s.phase != state::Phase::Ready {
         return false;
     }

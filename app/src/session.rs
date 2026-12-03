@@ -409,127 +409,237 @@ const UNOFFICIAL_NOTICE: &str = "Rotion is an unofficial app, not made by or aff
 It uses Notion's internal API, which Notion's terms may not allow, so Notion could restrict or \
 suspend your account. You use it at your own risk.";
 
-/// The onboarding screen: a raised card, ink primary action and an
-/// opt-in token fallback for browsers that block SSO.
+/// Where the token_v2 / notion_user_id cookies live, as three terse steps.
+const TOKEN_STEPS: [&str; 3] = [
+    "Open app.notion.com in a browser, signed in",
+    "DevTools › Application › Cookies",
+    "Copy token_v2 and notion_user_id",
+];
+
+/// The website's brand tokens (website/DESIGN.md), with a light counterpart: near-black
+/// or near-white page, hairline borders, three greys and the Rune orange of the app icon.
+struct Brand {
+    dark: bool,
+    bg: Color,
+    surface: Color,
+    surface_2: Color,
+    line: Color,
+    line_strong: Color,
+    fg: Color,
+    fg_2: Color,
+    fg_3: Color,
+    accent: Color,
+    accent_hover: Color,
+    on_accent: Color,
+}
+
+impl Brand {
+    fn new(dark: bool) -> Self {
+        let c = |s: &str| rune::color::hex(s).expect("brand colour");
+        if dark {
+            Self {
+                dark,
+                bg: c("#0A0A0A"),
+                surface: c("#111111"),
+                surface_2: c("#191919"),
+                line: c("#232323"),
+                line_strong: c("#333333"),
+                fg: c("#F5F5F5"),
+                fg_2: c("#A3A3A3"),
+                fg_3: c("#6B6B6B"),
+                accent: c("#F35C02"),
+                accent_hover: c("#FF7424"),
+                on_accent: c("#FFFFFF"),
+            }
+        } else {
+            Self {
+                dark,
+                bg: c("#FAFAFA"),
+                surface: c("#FFFFFF"),
+                surface_2: c("#F3F3F3"),
+                line: c("#E6E6E6"),
+                line_strong: c("#D4D4D4"),
+                fg: c("#0A0A0A"),
+                fg_2: c("#525252"),
+                fg_3: c("#8F8F8F"),
+                accent: c("#F35C02"),
+                accent_hover: c("#E25200"),
+                on_accent: c("#FFFFFF"),
+            }
+        }
+    }
+}
+
+/// System type, as on the website: SF Pro, set tight for display sizes.
+fn brand_type(size: f32, weight: f32, line: f32, tracking_em: f32) -> rune::TextStyle {
+    rune::TextStyle::new(size, weight)
+        .family(rune::tok::Family::Named("System Font"))
+        .lh(line)
+        .tracking(size * tracking_em)
+}
+
+/// The app icon (website/public/icon.png), decoded once.
+fn app_icon_pixels() -> &'static rune::image::Pixels {
+    static ICON: std::sync::LazyLock<rune::image::Pixels> = std::sync::LazyLock::new(|| {
+        let pixels = rune::image::Pixels::new();
+        if let Ok(rgba) = rune::image::png_rgba8(include_bytes!("../icon/onboarding-icon.png")) {
+            let (w, h) = (rgba.width(), rgba.height());
+            pixels.set(w, h, rgba.into_raw());
+        }
+        pixels
+    });
+    &ICON
+}
+
+/// The faint construction grid behind the hero (the grid drawn on the app icon), fading out
+/// towards the edges like the website's masked hero grid.
+fn hero_grid(size: [f32; 2], line: Color) -> rune::Shape {
+    const CELL: f32 = 56.0;
+    const STEPS: usize = 4;
+    const PIECE: f32 = CELL / STEPS as f32;
+    let [w, h] = size;
+    let center = [w * 0.5, h * 0.36];
+    let reach = [w * 0.48, h * 0.62];
+    let fade = |x: f32, y: f32| {
+        let dx = (x - center[0]) / reach[0];
+        let dy = (y - center[1]) / reach[1];
+        (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0).powf(1.4)
+    };
+    let mut shape = rune::Shape::new();
+    let x0 = center[0] - (center[0] / CELL).ceil() * CELL;
+    let y0 = center[1] - (center[1] / CELL).ceil() * CELL;
+    let mut x = x0;
+    while x <= w {
+        let mut y = y0;
+        while y <= h {
+            // One cell's left and top edge in short pieces, each tinted by its distance
+            // from the focus, so the fade reads as continuous.
+            for i in 0..STEPS {
+                let t = i as f32 * PIECE;
+                let a = fade(x, y + t + PIECE * 0.5);
+                if a > 0.01 {
+                    shape = shape.rect([x.round(), y + t, 1.0, PIECE], line.alpha(line.a * a));
+                }
+                let a = fade(x + t + PIECE * 0.5, y);
+                if a > 0.01 {
+                    shape = shape.rect([x + t, y.round(), PIECE, 1.0], line.alpha(line.a * a));
+                }
+            }
+            y += CELL;
+        }
+        x += CELL;
+    }
+    shape
+}
+
+/// The onboarding screen, in the website's brand: the app icon over a faint grid and an
+/// orange glow, a tight two-line headline, one orange primary action, an opt-in token form
+/// with a three-step how-to, and the unofficial-app notice at the foot.
 pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
+    let b = Brand::new(p.dark);
     let busy = s.onboarding.busy;
-    let button_label = if busy {
-        "Opening login…"
+    let show_token = s.onboarding.show_token;
+    // Short windows get a smaller icon and headline; the token form drops the headline.
+    let short = cx
+        .layout_with("onboarding", |r| r[3] < 680.0)
+        .unwrap_or(false);
+    let compact = short || show_token;
+    // A short window with the token form open drops the icon too, so Continue stays
+    // above the fold (down to 720x480).
+    let tight = short && show_token;
+    let icon_size = if compact { 64.0 } else { 88.0 };
+
+    let icon = rune::el()
+        .key("onboarding-icon")
+        .size(icon_size, icon_size)
+        .pixels_fit(app_icon_pixels(), rune::SurfaceFit::Fit)
+        .role("image")
+        .label("Rotion");
+
+    let display = if short {
+        brand_type(30.0, 600.0, 34.0, -0.022)
     } else {
-        "Log in with Notion"
+        brand_type(38.0, 600.0, 43.0, -0.022)
     };
+    let headline = col()
+        .center()
+        .child(text("Your Notion workspace,").font(display).color(b.fg))
+        .child(text("without the jumping around.").font(display).color(b.fg));
+    let subline = text("A native Mac app for Notion. Sign in to open your workspace.")
+        .font(brand_type(15.0, 400.0, 22.0, -0.005))
+        .color(b.fg_2)
+        .align(rune::Align::Center)
+        .wrap()
+        .max_w(440.0);
+
+    let button_label = if busy { "Opening login…" } else { "Log in with Notion" };
     let login = row()
         .key("login-button")
-        .w_full()
-        .h(40.0)
+        .w(280.0)
+        .h(44.0)
         .center()
-        .radius(8.0)
-        .fill(p.button)
-        .hover(
-            p.button
-                .mix(if p.dark { Color::BLACK } else { Color::WHITE }, 0.08),
-        )
+        .gap(9.0)
+        .radius(10.0)
+        .fill(if busy { b.accent.mix(b.bg, 0.25) } else { b.accent })
+        .hover_fill(b.accent_hover)
+        .press_fill(b.accent.mix(Color::BLACK, 0.12))
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .shadow(10.0, 30.0, b.accent.alpha(if b.dark { 0.30 } else { 0.22 }))
         .role("button")
         .label("Log in with Notion")
         .focusable(true)
         .press_on_return()
-        .focus_ring(1.0, 2.0, p.accent.alpha(0.42))
-        .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
+        .focus_ring(2.0, 2.0, b.accent.alpha(0.45))
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut AppState, tx| {
             if !s.onboarding.busy {
                 s.start_login();
                 tx.instant();
             }
         })
-        .gap(8.0)
-        .child(icons::ic(&icons::LOG_IN, 16.0, p.button_text))
+        .child(icons::ic(&icons::LOG_IN, 16.0, b.on_accent))
         .child(
             text(button_label)
-                .font(notion_ui::TextStyles::CHROME_LARGE)
-                .color(p.button_text),
+                .font(brand_type(15.0, 600.0, 20.0, -0.01))
+                .color(b.on_accent),
         );
 
-    let toggle_label = if s.onboarding.show_token {
-        "Hide token sign-in"
-    } else {
-        "Use a token instead"
-    };
+    let toggle_label = if show_token { "Hide token sign-in" } else { "Use a token instead" };
     let token_toggle = row()
         .key("token-toggle")
-        .h(32.0)
-        .px(8.0)
+        .h(30.0)
+        .px(10.0)
         .center()
         .gap(6.0)
-        .radius(6.0)
-        .hover_fill(p.hover)
+        .radius(8.0)
+        .hover_fill(b.surface_2)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .role("button")
         .label(toggle_label)
         .focusable(true)
         .press_on_return()
-        .expanded(s.onboarding.show_token)
-        .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
-        .cursor(rune::Cursor::Pointer).on_press_tx(|s: &mut AppState, tx| {
+        .expanded(show_token)
+        .focus_ring(1.0, 1.0, b.accent.alpha(0.4))
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(|s: &mut AppState, tx| {
             s.onboarding.show_token = !s.onboarding.show_token;
             tx.motion(rune::Spring::new(0.22, 0.0));
         })
-        .child(icons::ic(
-            if s.onboarding.show_token {
-                &icons::CHEVRON_DOWN
-            } else {
-                &icons::CHEVRON_RIGHT
-            },
-            13.0,
-            p.text_faint,
-        ))
         .child(
             text(toggle_label)
-                .font(notion_ui::TextStyles::CHROME)
-                .color(p.text_muted),
-        );
+                .font(brand_type(13.0, 500.0, 18.0, 0.0))
+                .color(b.fg_2),
+        )
+        .child(icons::ic(
+            if show_token { &icons::CHEVRON_UP } else { &icons::ARROW_RIGHT },
+            13.0,
+            b.fg_3,
+        ));
 
-    let token_form = s.onboarding.show_token.then(|| {
-        let token = notion_ui::widgets::input(p, &s.onboarding.token, "token_v2 cookie")
-            .on_edit(|s: &mut AppState| &mut s.onboarding.token);
-        let user = notion_ui::widgets::input(p, &s.onboarding.user_id, "notion_user_id cookie")
-            .on_edit(|s: &mut AppState| &mut s.onboarding.user_id);
-        let paste = row()
-            .key("token-submit")
-            .w_full()
-            .h(38.0)
-            .center()
-            .radius(8.0)
-            .border(1.0, p.border_strong)
-            .hover_fill(p.hover)
-            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-            .role("button")
-            .label("Continue with token")
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(1.0, 1.0, p.accent.alpha(0.36))
-            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
-            .child(
-                text("Continue with token")
-                    .font(notion_ui::TextStyles::CHROME_MEDIUM)
-                    .color(p.text),
-            );
-        col()
-            .key("token-form")
-            .w_full()
-            .gap(10.0)
-            .motion(rune::Spring::new(0.22, 0.0))
-            .child(
-                text("Paste token_v2 and notion_user_id from a signed-in browser.")
-                    .font(notion_ui::TextStyles::CHROME_SMALL)
-                    .color(p.text_muted)
-                    .wrap()
-                    .w_full(),
-            )
-            .child(token)
-            .child(user)
-            .child(paste)
-    });
+    let caption = text(format!("v{} · Native · No telemetry", env!("CARGO_PKG_VERSION")))
+        .font(rune::TextStyle::new(11.5, 400.0).family(rune::tok::Family::SystemMono).lh(16.0))
+        .color(b.fg_3);
 
     let error = s
         .onboarding
@@ -538,80 +648,222 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .or_else(|| s.onboarding_note.clone())
         .map(|message| {
             row()
-                .w_full()
+                .key("onboarding-error")
+                .w(if show_token { 324.0 } else { 360.0 })
                 .h_fit()
-                .px(10.0)
-                .py(8.0)
-                .gap(7.0)
-                .radius(8.0)
-                .fill(p.danger.alpha(0.06))
-                .border(1.0, p.danger.alpha(0.22))
+                .px(12.0)
+                .py(9.0)
+                .gap(8.0)
+                .radius(10.0)
+                .fill(p.danger.alpha(if b.dark { 0.10 } else { 0.06 }))
+                .border(1.0, p.danger.alpha(0.28))
+                .role("alert")
                 .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.danger))
                 .child(
                     text(message)
-                        .font(notion_ui::TextStyles::CHROME_SMALL)
+                        .font(brand_type(12.5, 450.0, 17.0, 0.0))
                         .color(p.danger)
                         .wrap()
-                        .grow(1.0),
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
         });
+    // With the token form open the error belongs to its fields.
+    let (token_form, error) = if show_token {
+        (Some(token_card(s, &b, error)), None)
+    } else {
+        (None, error)
+    };
 
     // Shown before every sign-in: what Rotion is and what using it can cost.
     let notice = row()
         .key("unofficial-notice")
-        .w_full()
+        .w(488.0)
         .h_fit()
-        .px(12.0)
-        .py(10.0)
-        .gap(9.0)
-        .radius(8.0)
-        .fill(p.hover)
-        .border(1.0, p.border)
+        .px(14.0)
+        .py(12.0)
+        .gap(10.0)
+        .radius(12.0)
+        .fill(b.surface)
+        .border(1.0, b.line)
         .role("note")
         .label(UNOFFICIAL_NOTICE)
-        .child(icons::ic(&icons::CIRCLE_ALERT, 15.0, p.text_muted))
         .child(
-            text(UNOFFICIAL_NOTICE)
-                .font(notion_ui::TextStyles::CHROME_SMALL)
-                .color(p.text_muted)
-                .wrap()
-                .grow(1.0),
+            col()
+                .size(22.0, 22.0)
+                .center()
+                .radius(6.0)
+                .fill(b.accent.alpha(if b.dark { 0.14 } else { 0.10 }))
+                .child(icons::ic(&icons::CIRCLE_ALERT, 13.0, b.accent)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text("Unofficial app")
+                        .font(brand_type(12.5, 600.0, 17.0, -0.005))
+                        .color(b.fg),
+                )
+                .child(
+                    text(UNOFFICIAL_NOTICE)
+                        .font(brand_type(12.0, 400.0, 17.0, 0.0))
+                        .color(b.fg_2)
+                        .wrap()
+                        .w_full(),
+                ),
         );
 
-    col().w_full().h_full().center().fill(p.sidebar_bg).child(
-        col()
-            .key("onboarding-card")
-            .w(420.0)
-            .padding(32.0)
-            .gap(18.0)
-            .fill(p.surface)
-            .radius(14.0)
-            .border(1.0, p.border)
-            .shadow(12.0, 32.0, p.shadow)
-            .child(
-                col()
-                    .w_full()
-                    .gap(10.0)
-                    .center()
-                    .child(
-                        text("Rotion")
-                            .font(notion_ui::TextStyles::CHROME_TITLE)
-                            .color(p.text),
-                    )
-                    .child(
-                        text("A fast, native home for your Notion workspace.")
-                            .font(notion_ui::TextStyles::CHROME)
-                            .color(p.text_muted),
-                    ),
-            )
-            .child(notice)
-            .child(login)
-            .child(token_toggle)
-            .children(token_form)
-            .children(error),
-    )
+    let hero = col()
+        .key("onboarding-card")
+        .w_full()
+        .px(24.0)
+        .pt(12.0)
+        .pb(32.0)
+        .center()
+        .children((!tight).then_some(icon))
+        .children((!show_token).then(|| {
+            col()
+                .w_full()
+                .center()
+                .pt(if short { 18.0 } else { 22.0 })
+                .gap(if short { 10.0 } else { 14.0 })
+                .child(headline)
+                .child(subline)
+        }))
+        .children((!tight).then(|| rune::el().h(if compact { 24.0 } else { 30.0 })))
+        .child(login)
+        .child(rune::el().h(10.0))
+        .child(token_toggle)
+        .children(token_form.map(|card| col().pt(12.0).child(card)))
+        .children(error.map(|e| col().pt(14.0).child(e)))
+        .children((!short).then(|| col().pt(16.0).child(caption)))
+        .child(rune::el().h(if compact { 24.0 } else { 36.0 }))
+        .child(notice);
+
+    let grid_line = if b.dark { Color::WHITE.alpha(0.085) } else { Color::BLACK.alpha(0.075) };
+    let glow = b.accent.alpha(if b.dark { 0.16 } else { 0.10 });
+    col()
+        .key("onboarding")
+        .w_full()
+        .h_full()
+        .fill(b.bg)
+        .radial_gradient(
+            [0.5, 0.0],
+            [760.0, 460.0],
+            [(0.0, glow), (0.55, glow.alpha(0.0)), (1.0, Color::TRANSPARENT)],
+        )
+        .shape_with(move |size, _| hero_grid(size, grid_line))
+        .child(row().w_full().h(crate::titlebar::TITLEBAR_H).window_drag())
+        .child(
+            col()
+                .key("onboarding-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                // Spacers instead of centring, so a tall hero (token form open, small
+                // window) starts at the top and scrolls instead of clipping.
+                .child(rune::el().w_full().grow(1.0))
+                .child(hero)
+                .child(rune::el().w_full().grow(1.0)),
+        )
 }
 
+/// The token fallback: three terse steps on where the cookies are, the two fields and a
+/// secondary continue button, in a hairline card.
+fn token_card(s: &AppState, b: &Brand, error: Option<El>) -> El {
+    let mono = rune::TextStyle::new(12.5, 400.0)
+        .family(rune::tok::Family::SystemMono)
+        .lh(16.0);
+    let field = |edit: &rune::TextEdit, placeholder: &str| {
+        rune::text_input(edit, mono)
+            .single_line()
+            .align_y(rune::Align::Center)
+            .w_full()
+            .h(36.0)
+            .px(12.0)
+            .color(b.fg)
+            .caret(b.accent, b.accent.alpha(0.25))
+            .placeholder(placeholder, b.fg_3)
+            .label(placeholder)
+            .radius(9.0)
+            .fill(b.bg)
+            .border(1.0, b.line_strong)
+            .focus_border(b.accent.alpha(0.75))
+            .focus_ring(3.0, 0.0, b.accent.alpha(0.18))
+    };
+    let token = field(&s.onboarding.token, "token_v2")
+        .on_edit(|s: &mut AppState| &mut s.onboarding.token);
+    let user = field(&s.onboarding.user_id, "notion_user_id")
+        .on_edit(|s: &mut AppState| &mut s.onboarding.user_id);
+
+    let steps = col().w_full().gap(7.0).children(TOKEN_STEPS.iter().enumerate().map(|(i, step)| {
+        row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(
+                col()
+                    .size(18.0, 18.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(b.surface_2)
+                    .border(1.0, b.line)
+                    .child(
+                        text(format!("{}", i + 1))
+                            .font(brand_type(10.5, 600.0, 12.0, 0.0))
+                            .color(b.fg_2),
+                    ),
+            )
+            .child(
+                text(*step)
+                    .font(brand_type(12.5, 400.0, 17.0, 0.0))
+                    .color(b.fg_2)
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+    }));
+
+    let submit = row()
+        .key("token-submit")
+        .w_full()
+        .h(36.0)
+        .center()
+        .radius(9.0)
+        .fill(b.surface_2)
+        .border(1.0, b.line_strong)
+        .hover_fill(if b.dark { b.line } else { b.line.mix(b.surface_2, 0.5) })
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .role("button")
+        .label("Continue with token")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 1.0, b.accent.alpha(0.4))
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut AppState, tx| s.start_with_pasted_token(tx))
+        .child(
+            text("Continue with token")
+                .font(brand_type(13.0, 600.0, 18.0, -0.005))
+                .color(b.fg),
+        );
+
+    col()
+        .key("token-form")
+        .w(360.0)
+        .padding(18.0)
+        .gap(14.0)
+        .radius(14.0)
+        .fill(b.surface)
+        .border(1.0, b.line)
+        .shadow(12.0, 36.0, Color::BLACK.alpha(if b.dark { 0.35 } else { 0.06 }))
+        .motion(rune::Spring::new(0.22, 0.0))
+        .child(steps)
+        .child(col().w_full().gap(8.0).child(token).child(user))
+        .children(error)
+        .child(submit)
+}
 /// The launch phase shows the app's empty shell (titlebar, sidebar with its search field,
 /// page panel), so the window has its final layout from the first frame.
 pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {

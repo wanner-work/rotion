@@ -1,6 +1,111 @@
-//! Atomic multi-block replacements.
+//! Mouse selection granularity and atomic multi-block replacements.
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone, Debug)]
+pub(crate) struct TextDrag {
+    pub block: String,
+    start: usize,
+    end: usize,
+    pub clicks: u32,
+}
+
+/// UAX #29 boundaries, including punctuation/whitespace segments. Offsets are
+/// UTF-8 bytes, like the CRDT and text hit tester. At EOF use the final segment.
+fn word_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    let at = boundary(text, at);
+    text.split_word_bound_indices()
+        .find(|(start, part)| at < start + part.len())
+        .map(|(start, part)| start..start + part.len())
+        .unwrap_or_else(|| {
+            text.split_word_bound_indices()
+                .next_back()
+                .map(|(start, _)| start..text.len())
+                .unwrap_or(0..0)
+        })
+}
+
+pub(crate) fn begin_text_drag(state: &mut EditorMut<'_>, block: String, at: usize, clicks: u32) {
+    let body = text(state, &block);
+    let range = if clicks >= 3 {
+        0..body.len()
+    } else if clicks == 2 {
+        word_range(&body, at)
+    } else {
+        at..at
+    };
+    state.editor.selection = Some(Selection::Text {
+        block: block.clone(),
+        anchor: range.start,
+        focus: range.end,
+    });
+    state.editor.drag_anchor = Some(TextDrag {
+        block,
+        start: range.start,
+        end: range.end,
+        clicks,
+    });
+}
+
+pub(crate) fn extend_text_drag(state: &mut EditorMut<'_>, target: String, at: usize) {
+    let Some(drag) = state.editor.drag_anchor.clone() else {
+        return;
+    };
+    if drag.clicks == 1 && target != drag.block {
+        if let Some(ids) = block_range(state, &drag.block, &target) {
+            state.editor.selection = Some(Selection::Blocks(ids));
+        }
+        return;
+    }
+    let backwards = if target == drag.block {
+        at < drag.start
+    } else {
+        let ids = crate::render::visible_ids(
+            state.records,
+            state.editor.page_id(),
+            &state.env.toggles_open,
+        );
+        let Some(a) = ids.iter().position(|id| id == &drag.block) else {
+            return;
+        };
+        let Some(f) = ids.iter().position(|id| id == &target) else {
+            return;
+        };
+        f < a
+    };
+    let (anchor, focus) = if drag.clicks >= 3 {
+        // Paragraph-granular text selection, never a structural block selection:
+        // typing, paste and Backspace must use the ordinary text replacement path.
+        if backwards {
+            (drag.end, 0)
+        } else {
+            (drag.start, text(state, &target).len())
+        }
+    } else if drag.clicks == 2 {
+        let range = word_range(&text(state, &target), at);
+        if backwards {
+            (drag.end, range.start)
+        } else {
+            (drag.start, range.end)
+        }
+    } else {
+        (drag.start, at)
+    };
+    state.editor.selection = Some(if target == drag.block {
+        Selection::Text {
+            block: target,
+            anchor,
+            focus,
+        }
+    } else {
+        Selection::Cross {
+            anchor_block: drag.block,
+            anchor,
+            focus_block: target,
+            focus,
+        }
+    });
+}
 pub(super) fn enter_cross(state: &mut EditorMut<'_>, selection: Selection, now: f64) {
     let mut staged = state.records.clone();
     let mut temporary = crate::Editor::new(state.editor.page_id());

@@ -1,0 +1,14 @@
+[
+ {"t":0.1,"type":"tap","key":"text-bl-code"},
+ {"t":0.3,"type":"key","name":"ArrowUp"},
+ {"t":0.35,"type":"key","name":"End"},
+ {"t":0.4,"type":"key","name":"Enter"},
+ {"t":0.5,"type":"type","text":"let x = 42; // answer"},
+ {"t":1.4,"type":"key","name":"Tab"},
+ {"t":1.5,"type":"mark","name":"typed"},
+ {"t":1.6,"type":"move","key":"code-language-bl-code"},
+ {"t":1.7,"type":"tap","key":"code-language-bl-code"},
+ {"t":1.9,"type":"mark","name":"menu"},
+ {"t":2.0,"type":"tap","key":"code-language-item-Go"},
+ {"t":2.2,"type":"mark","name":"picked"}
+]

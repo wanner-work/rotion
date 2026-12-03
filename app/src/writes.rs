@@ -191,6 +191,7 @@ impl AppState {
     /// The undo toast's action: restore locally and send one undo txn.
     pub fn undo_archive(&mut self, ops: Vec<notion_model::Operation>, tx: &mut Tx) {
         if self.read_only() { return; }
+        self.sidebar.dnd.undo = None;
         self.db_undo = None;
         // A settled filtered query may already have dropped a trashed row.
         // Restore its optimistic membership immediately; page_sort places the same id back.
@@ -224,6 +225,7 @@ impl AppState {
         let ctx = self.edit_context();
         let transaction = Transaction::undo(&ctx.space_id, &ctx.user_id, ctx.time_ms, ops);
         self.commit_transactions(std::slice::from_ref(&transaction), true);
+        for op in &transaction.operations { self.persist_record(&op.pointer.table, &op.pointer.id); }
         tx.instant();
     }
 
@@ -241,10 +243,62 @@ impl AppState {
         }
     }
 
+    /// Whether the page is in the active workspace's Favorites.
+    pub fn is_favorite(&self, page_id: &str) -> bool {
+        self.active_space_view_id().is_some_and(|view| actions::is_favorite(&self.records, view, page_id))
+    }
+
+    /// Star / "Add to Favorites": one `bookmarked_pages` op on the space view, applied
+    /// locally first (the sidebar section follows at once), then queued like any write.
+    pub fn toggle_favorite(&mut self, page_id: &str, tx: &mut Tx) {
+        if self.read_only() { return; }
+        let Some(view_id) = self.active_space_view_id().map(str::to_owned) else {
+            self.toast("Favorites are not loaded yet", tx);
+            return;
+        };
+        let favorite = !actions::is_favorite(&self.records, &view_id, page_id);
+        let ctx = self.edit_context();
+        let result = actions::set_favorite(&self.records, &ctx, &view_id, page_id, favorite)
+            .and_then(|action| self.apply_action(&action, tx));
+        if let Err(err) = result {
+            self.toast(format!("Could not update Favorites: {err}"), tx);
+            return;
+        }
+        self.persist_record("space_view", &view_id);
+        // A pending favorite-reorder undo writes the whole list back; after a toggle
+        // it would drop or resurrect this page, so retire it.
+        let whole_list = |ops: &[notion_model::Operation]| {
+            ops.iter().any(|op| op.pointer.table == "space_view" && op.args.get("bookmarked_pages").is_some())
+        };
+        if self.sidebar.dnd.undo.as_deref().is_some_and(whole_list) {
+            self.sidebar.dnd.undo = None;
+        }
+        self.toasts.retain_actions(|ToastAction::UndoArchive { ops }| !whole_list(ops));
+        tx.instant();
+    }
+
+    /// Opens the page on app.notion.com (the Notion app takes the link when installed).
+    pub fn open_in_notion(&mut self, page_id: &str, tx: &mut Tx) {
+        let _ = tx.open_url(&notion_url(page_id));
+    }
+
+    /// Writes one non-block record (e.g. the space view) to the store.
+    pub(crate) fn persist_record(&mut self, table: &str, id: &str) {
+        let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else { return };
+        let Some(record) = self.records.get(table, id) else { return };
+        let Ok(json) = serde_json::to_string(&record.value) else { return };
+        store.put_records(vec![notion_store::RecordInput::new(table, id, record.version as i64, json)]);
+    }
+
     pub fn toast(&mut self, message: impl Into<String>, tx: &mut Tx) {
         self.toasts.show(message, None, tx.clock(), TOAST_SECS);
         tx.instant();
     }
+}
+
+/// The page's Notion link: `https://app.notion.com/p/<id without dashes>`.
+pub fn notion_url(page_id: &str) -> String {
+    format!("https://app.notion.com/p/{}", page_id.replace('-', ""))
 }
 
 /// The new page id an action's caret hint carries.

@@ -47,10 +47,30 @@ The binary ships Rune's tooling in debug builds:
 ./target/debug/rotion --scene onboarding  --snap /tmp/login.png --size 1280x800
 ```
 
-Scenes: `onboarding`, `shell` (sidebar + tabs + page), `quick-find` (Cmd-P palette),
+Scenes: `onboarding`, `onboarding-token` (token form open, with an error; check it at
+`--size 720x480` too), `shell` (sidebar + tabs + page), `quick-find` (Cmd-P palette),
 `db` (database table with view tabs), `db-menu` (row actions),
-`db-new-tab` (focused new database page). Scripts in `app/scripts/db-*.json`
-exercise the New, inline-title and trash/undo flows with `--scene db --script <file>`. Add `--tree /tmp/out.json` for the element tree.
+`db-new-tab` (focused new database page), `sidebar-dnd` (isolated sidebar fixture for drag & drop;
+`app/scripts/sidebar-dnd-nest.json` nests a page with hover-expand, marks `drag` / `expanded` /
+`dropped`; `sidebar-dnd-favorite.json` reorders Favorites; wire shapes in
+[docs/sidebar-dnd.md](docs/sidebar-dnd.md)). Scripts in `app/scripts/db-*.json` run with
+`--scene db --script <file>`: `db-new` / `db-title-focus` (New opens the page in a tab with
+its title focused), `db-inline` (the "New page" row does the same), `db-open-page` (a click
+anywhere on a row title opens the page; titles are not edited inline), `db-delete-undo`
+and `db-value-*` (cell editors). Add `--tree /tmp/out.json` for the element tree.
+The `blocks` scene shows every editor block type (callouts, quotes, code, lists, equation,
+bookmark, toggles, synced blocks); `app/scripts/blocks-code.json` (code: typing, Tab, language
+picker) and `blocks-equation.json` (equation editing, slash menu) drive it, e.g.
+`--scene blocks --script app/scripts/blocks-code.json --at mark:menu`; `blocks-paste.json` pastes
+Rotion's own block payload and Notion's clipboard HTML into new lines (marks `rotion`, `notion`, `undo`;
+it taps blocks far down the page, so run it with `--size 1280x1800 --scale 1`).
+Copy writes markdown (plain text), Notion-style HTML and, in a `data-rotion-blocks` attribute of that
+HTML, the block tree (types, checked, language, colours, icons, children); paste reads that, then
+other HTML, then markdown (`crates/notion-editor/src/input/clipboard*`; tests:
+`cargo test -p notion-editor clipboard`). Block editing tests:
+`~/.cargo/bin/cargo test -p notion-editor blocks`. Triple-click selects the whole block (typing
+replaces it); double-click drag extends the selection by words, triple-click drag by blocks: `cargo test -p notion-editor word_drag`, visual proof in
+`crates/notion-editor/examples/scripts/word-drag.md`.
 
 Unit tests (sidebar tree, tab history, fuzzy matcher, write-queue state machine,
 record merging, database cells/sort):
@@ -122,6 +142,10 @@ pre-releases, which apps ignore.
 | ⌘[ / ⌘] | Back / forward in the tab's history |
 | ⌘-click | Open a sidebar row in a new tab |
 | ⌘Enter | Open the highlighted quick-find hit in a new tab |
+| Drag a sidebar row | Reorder or nest pages (hover a closed row to expand it; Esc cancels; ⌘Z or the toast undoes) |
+
+The page header has **Open in Notion** and a Favorites star; the sidebar row menu and the
+database row menu offer "Add to / Remove from Favorites" too.
 
 ## Sync & writes in one paragraph
 

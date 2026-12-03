@@ -1,3 +1,4 @@
+mod favorites;
 mod golden;
 
 use serde_json::{Value, json};

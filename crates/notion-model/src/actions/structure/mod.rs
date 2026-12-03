@@ -1,10 +1,12 @@
 mod navigation;
 mod pages;
+mod paste;
 
 use super::*;
 
 pub use navigation::{Direction, indent, move_blocks, outdent};
 pub use pages::{PageDestination, create_page, duplicate};
+pub use paste::{PasteBlock, PastePosition, fill_block, insert_blocks, pasteable_kind, replace_rich_text};
 
 
 pub fn enter(
@@ -21,14 +23,20 @@ pub fn enter(
     if kind == "code" {
         return super::text::type_text(map, context, id, offset, "\n");
     }
-    if is_list(kind) && source.is_empty() && offset == 0 {
+    // Like Notion: Enter in an empty list item or quote turns it into text.
+    if (is_list(kind) || kind == "quote") && source.is_empty() && offset == 0 {
         return turn_to_text(map, context, id);
+    }
+    if kind == "equation" {
+        // An equation is one formula: Enter continues in a new text block below.
+        return insert_text_after(map, context, current);
     }
     if offset > source.len() {
         return Err(ModelError::InvalidRange);
     }
 
-    let child = kind == "page" || ((kind == "toggle" || current.format()["toggleable"].as_bool() == Some(true)) && toggle_open);
+    // A callout's own line continues inside the callout (its first child), like Notion.
+    let child = kind == "page" || kind == "callout" || ((kind == "toggle" || current.format()["toggleable"].as_bool() == Some(true)) && toggle_open);
     let parent = if child {
         current
     } else {
@@ -85,8 +93,17 @@ pub fn backspace_at_start(
 ) -> Result<Action> {
     let current = block(map, context, id)?;
     let kind = current.block_type();
-    if is_list(kind) || matches!(kind, "toggle" | "quote") {
+    if is_list(kind) || matches!(kind, "toggle" | "quote" | "callout") {
         return turn_to_text(map, context, id);
+    }
+    if matches!(kind, "code" | "equation") {
+        // Never merge a code block or formula into the text above: an empty one turns
+        // into text, a filled one keeps the caret where it is.
+        return if editable_text(map, current)?.is_empty() {
+            turn_to_text(map, context, id)
+        } else {
+            build(map, context, "textBackspaceActions.textBackspaceAtBeginning", Vec::new(), &[], CaretHint::text(id, 0))
+        };
     }
     let Some(previous_id) = previous else {
         return Err(ModelError::Unavailable("no preceding block"));
@@ -158,6 +175,46 @@ pub fn delete_forward(
         );
     }
     merge(map, context, source, target, action)
+}
+
+/// A new empty text block right after `current`, caret in it.
+fn insert_text_after(map: &RecordMap, context: &EditContext, current: Block<'_>) -> Result<Action> {
+    let parent = parent(map, context, current)?;
+    let new_id = context.new_block_id()?;
+    let target = CrdtText::for_block_property(&new_id, "title");
+    let ops = vec![
+        create_block(context, &new_id, "text", &target, None, false),
+        set_parent(context, &new_id, parent.id),
+        list(context, parent.id, "listAfter", &new_id, Some(current.id)),
+    ];
+    build(map, context, "Text.handleEnter", ops, &[new_id.as_str(), parent.id], CaretHint::text(&new_id, 0))
+}
+
+/// Dissolve a container (callout): its children take its place, in order, and the
+/// container is removed. Backspace at the start of a callout's first line does this,
+/// like turning a callout with its text into plain text in Notion.
+pub fn unwrap_container(map: &RecordMap, context: &EditContext, id: &str) -> Result<Action> {
+    let container = block(map, context, id)?;
+    let parent = parent(map, context, container)?;
+    let children: Vec<&str> = container.content_ids().collect();
+    let mut ops = Vec::new();
+    let mut anchor = container.id;
+    for child in &children {
+        ops.extend([
+            list(context, container.id, "listRemove", child, None),
+            set_parent(context, child, parent.id),
+            list(context, parent.id, "listAfter", child, Some(anchor)),
+        ]);
+        anchor = child;
+    }
+    ops.extend(remove(context, container.id, parent.id));
+    let mut touched: Vec<&str> = children.clone();
+    touched.push(container.id);
+    let caret = match children.first() {
+        Some(first) => CaretHint::text(*first, 0),
+        None => CaretHint::Clear,
+    };
+    build(map, context, "textBackspaceActions.textBackspaceAtBeginning", ops, &touched, caret)
 }
 
 fn turn_to_text(map: &RecordMap, context: &EditContext, id: &str) -> Result<Action> {

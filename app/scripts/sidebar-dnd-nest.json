@@ -1,0 +1,8 @@
+[
+  {"t":0.10,"type":"down","key":"sb-Private-page-page-notes"},
+  {"t":0.20,"type":"move","key":"sb-Private-page-page-home"},
+  {"t":0.35,"type":"mark","name":"drag"},
+  {"t":1.10,"type":"mark","name":"expanded"},
+  {"t":1.20,"type":"up","key":"sb-Private-page-page-home"},
+  {"t":1.40,"type":"mark","name":"dropped"}
+]

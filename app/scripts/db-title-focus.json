@@ -1,1 +1,4 @@
-[{"t":0.25,"type":"mark","name":"focused"}]
+[
+ {"t":0.1,"type":"tap","key":"db-new"},
+ {"t":0.3,"type":"mark","name":"focused"}
+]

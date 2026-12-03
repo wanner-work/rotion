@@ -698,6 +698,7 @@ pub fn popover(s: &AppState, pal: &'static Pal) -> El {
                             .center_y()
                             .radius(4.0)
                             .fill(pal.hover)
+                            .cursor(rune::Cursor::Pointer)
                             .on_press_tx(move |s: &mut AppState, tx| {
                                 s.choose_db_option(value.clone(), "default".into(), false, tx)
                             })
@@ -729,6 +730,7 @@ pub fn popover(s: &AppState, pal: &'static Pal) -> El {
                         rune::Color::TRANSPARENT
                     })
                     .hover_fill(pal.hover)
+                    .cursor(rune::Cursor::Pointer)
                     .on_press_tx(move |s: &mut AppState, tx| {
                         s.choose_db_option(value.clone(), color.clone(), create, tx)
                     })
@@ -768,6 +770,7 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
                     .center()
                     .radius(4.0)
                     .hover_fill(pal.hover)
+                    .cursor(rune::Cursor::Pointer)
                     .on_press_tx(move |s: &mut AppState, tx| {
                         let edit = s.db_value_edit.as_mut().unwrap();
                         edit.month = if delta < 0 {
@@ -823,6 +826,7 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
                         rune::Color::TRANSPARENT
                     })
                     .hover_fill(pal.hover)
+                    .cursor(rune::Cursor::Pointer)
                     .on_press_tx(move |s: &mut AppState, tx| {
                         let edit = s.db_value_edit.as_mut().unwrap();
                         if !edit.date["end_date"].is_null() {
@@ -870,6 +874,7 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
                 .center_y()
                 .radius(4.0)
                 .hover_fill(pal.hover)
+                .cursor(rune::Cursor::Pointer)
                 .on_press_tx(move |s: &mut AppState, tx| s.toggle_db_date(time, tx))
                 .child(text(label).grow(1.0).font(T::CHROME).color(pal.text))
                 .child(
@@ -895,6 +900,7 @@ fn calendar(edit: &ValueEditor, pal: &'static Pal) -> El {
             .center_y()
             .radius(4.0)
             .hover_fill(pal.hover)
+            .cursor(rune::Cursor::Pointer)
             .on_press_tx(|s: &mut AppState, tx| {
                 if let Some(edit) = s.db_value_edit.take() {
                     s.write_db_value(&edit.page, &edit.column.id, "set", json!([]), None, tx);

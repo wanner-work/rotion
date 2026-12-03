@@ -76,7 +76,7 @@ impl AppState {
                 crate::sync::PumpEvent::Queued => {}
                 crate::sync::PumpEvent::Acked { count, ids, affected, space_id } => {
                     self.last_synced_at = Some(std::time::SystemTime::now());
-                    for id in ids { self.pending_writes.remove(&id); }
+                    for id in ids { self.pending_writes.remove(&id); self.sidebar.dnd.pending.remove(&id); }
                     self.awaiting_refresh.extend(affected.iter().cloned());
                     // Once durable writes settle, saved server sort and filters are authoritative.
                     let dirty_views: Vec<_> = self.db.iter().filter(|(_, d)| d.optimistic).filter_map(|(block, d)| {
@@ -103,6 +103,7 @@ impl AppState {
                     affected,
                 } => {
                     if let Some(message) = rejection {
+                        crate::sidebar_dnd::rollback(self, &ids);
                         let page = self.current_page().map(str::to_owned);
                         let inputs = self.tabs.active_tab().map(|t| t.editor.input_log()).unwrap_or_default();
                         crate::diagnostics::record(

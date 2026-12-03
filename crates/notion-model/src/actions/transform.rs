@@ -80,6 +80,23 @@ pub fn toggle_todo(map: &RecordMap, context: &EditContext, id: &str) -> Result<A
     )
 }
 
+/// Set a code block's language (`properties.language`), as the web client's picker does.
+pub fn set_code_language(map: &RecordMap, context: &EditContext, id: &str, language: &str) -> Result<Action> {
+    let current = block(map, context, id)?;
+    if current.block_type() != "code" {
+        return Err(ModelError::Unavailable("not a code block"));
+    }
+    let pointer = context.block(id);
+    let mut update = Operation::new(
+        pointer.clone(),
+        &["properties"],
+        "updateBlockPropertyValue",
+        json!({ "primitiveOp": { "command": "update", "args": { "language": [[language]] } } }),
+    );
+    update.additional_updated_pointers.push(pointer);
+    build(map, context, "CodeBlock.setLanguage", vec![update], &[id], CaretHint::Keep)
+}
+
 /// Apply a filter after the typed characters have already been applied and queued.
 pub fn markdown_shortcut(
     map: &RecordMap,
@@ -87,7 +104,7 @@ pub fn markdown_shortcut(
     id: &str,
 ) -> Result<Option<Action>> {
     let current = block(map, context, id)?;
-    if current.block_type() == "code" || !is_text(current.block_type()) {
+    if matches!(current.block_type(), "code" | "equation") || !is_text(current.block_type()) {
         return Ok(None);
     }
     let mut text = editable_text(map, current)?;

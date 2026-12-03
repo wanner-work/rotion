@@ -43,16 +43,9 @@ pub(super) fn block_view<S: 'static>(
     table_menu: &Option<crate::table::Menu>,
     table_range: &Option<crate::table::RangeSel>,
     content_width: f32,
+    code_menu: &Option<String>,
 ) -> El {
-    let style = match r.kind.as_str() {
-        "page_title" => T::TITLE,
-        "header" => T::H1,
-        "sub_header" => T::H2,
-        "sub_sub_header" => T::H3,
-        "header_4" => T::H4,
-        "code" => T::CODE,
-        _ => T::BODY,
-    };
+    let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
         let mut header = col()
             .w_full()
@@ -79,6 +72,7 @@ pub(super) fn block_view<S: 'static>(
     }
     let is_active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id)
         && layout.is_some();
+    let editing = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id);
     let placeholder = placeholder_for(&r.kind, is_active);
     let content = editable_text(
         r,
@@ -92,34 +86,41 @@ pub(super) fn block_view<S: 'static>(
         document_key,
     );
     let pad = if r.kind == "divider" { 0.0 } else { M::BLOCK_PADDING_Y };
+    // Inside a callout, quote or synced block rows indent from its edge; the head of a
+    // boxed group (callout or quote with children) is indented by the group itself.
+    let indent = if r.box_end.is_some() { 0.0 } else { r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT };
     let mut line = row()
         .w_full()
-        .pl(r.depth as f32 * M::LIST_INDENT)
+        .pl(indent)
         .pt(space.0 + pad)
         .pb(space.1 + pad);
     if r.kind == "divider" {
         line = line.h(M::DIVIDER_HEIGHT);
     }
-    if r.block_color.ends_with("_background") && r.kind != "callout" {
+    if r.block_color.ends_with("_background") && !matches!(r.kind.as_str(), "callout" | "code") {
         line = line.fill(p.notion_color(&r.block_color)).radius(3.0);
     }
     use notion_ui::icons;
     let marker = match r.kind.as_str() {
-        "bulleted_list" => Some(el().size(5.0, 5.0).radius(2.5).fill(p.text_muted)),
+        // Notion cycles disc, circle and square with the nesting level.
+        "bulleted_list" => Some(match r.depth % 3 {
+            0 => el().size(6.0, 6.0).radius(3.0).fill(p.text),
+            1 => el().size(6.0, 6.0).radius(3.0).border(1.25, p.text),
+            _ => el().size(5.5, 5.5).fill(p.text),
+        }),
         "numbered_list" => Some(
             text(number_label(r.number, r.depth))
                 .font(T::BODY)
                 .color(p.text),
         ),
-        "to_do" => Some(icons::ic(
-            if r.checked {
-                &icons::SQUARE_CHECK
-            } else {
-                &icons::SQUARE
-            },
-            16.0,
-            if r.checked { p.accent } else { p.text_muted },
-        )),
+        // Notion's checkbox: a 16 pt square outlined in the text colour, filled blue with a
+        // white check when done.
+        "to_do" => Some(if r.checked {
+            row().size(M::CHECKBOX, M::CHECKBOX).radius(3.0).fill(p.accent).center()
+                .child(icons::ic(&icons::CHECK, 12.0, rune::Color::WHITE))
+        } else {
+            el().size(M::CHECKBOX, M::CHECKBOX).radius(3.0).border(1.5, p.text.alpha(0.85))
+        }),
         _ if r.kind == "toggle" || r.toggleable => Some(
             icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted)
                 .rotate(if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
@@ -157,28 +158,31 @@ pub(super) fn block_view<S: 'static>(
         "divider" => line
             .items_center()
             .child(el().w_full().h(1.0).fill(p.border)),
+        // Notion: a 3 px bar in the text colour, 14 px to the text. A quote with children
+        // draws one bar along all of them (containers::render), so its head has none.
         "quote" => line
-            .child(el().w(M::QUOTE_BORDER).fill(p.text))
+            .child(el().w(M::QUOTE_BORDER).fill(if r.box_end.is_some() {
+                rune::Color::TRANSPARENT
+            } else {
+                super::containers::quote_bar(r, p)
+            }))
             .child(row().pl(M::QUOTE_PADDING_LEFT).grow(1.0).child(content)),
-        "code" => line.child(
-            col()
-                .w_full()
-                .px(M::CODE_PADDING_X)
-                .py(M::CODE_PADDING_Y)
-                .radius(4.0)
-                .fill(p.notion_color("gray_background"))
-                .child(
-                    text(r.language.clone())
-                        .font(T::CHROME_SMALL)
-                        .color(p.text_muted)
-                        .pb(8.0),
-                )
-                .child(content),
-        ),
+        "code" => line.child(super::code_view::view(
+            r,
+            content,
+            p,
+            lens,
+            read_only,
+            code_menu.as_deref() == Some(r.id.as_str()),
+        )),
+        "equation" => line.child(equation(r, content, p, lens, editing, document_key)),
+        // The text of a callout with children sits in the group's box (containers::render).
+        "callout" if r.box_end.is_some() => line.child(content),
         // Legacy callouts keep their text on the callout itself; same look as callout v2.
         "callout" => line.child(super::containers::callout(r, content, p)),
-        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_cell, table_menu, table_range, (content_width - r.depth as f32 * M::LIST_INDENT).max(0.0))),
-        "bookmark" | "embed" | "file" | "pdf" | "video" | "image" => {
+        "bookmark" => line.child(bookmark(r, p, lens)),
+        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_cell, table_menu, table_range, (content_width - indent).max(0.0))),
+        "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
                 .segments
@@ -259,10 +263,24 @@ pub(super) fn block_view<S: 'static>(
                     }),
             )
         }
+        _ if (r.kind == "toggle" || r.toggleable) && r.open && !r.has_children && !read_only => {
+            // Notion's hint under an open, empty toggle; a click adds the first block.
+            let id = r.id.clone();
+            let hint = text("Empty toggle. Click or drop blocks inside.")
+                .font(T::BODY)
+                .color(p.text_faint)
+                .key(format!("toggle-empty-{}", r.id))
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut S, tx| {
+                    crate::input::add_first_child(lens(s), &id, tx.clock());
+                    tx.instant();
+                });
+            col().w_full().child(line.child(content)).child(row().w_full().pl(indent + M::MARKER_WIDTH).pb(4.0).child(hint))
+        }
         "text" | "header" | "sub_header" | "sub_sub_header" | "header_4" | "bulleted_list" | "numbered_list"
         | "to_do" | "toggle" => line.child(content),
         _ => {
-            let url = format!("https://app.notion.com/{}", r.id.replace('-', ""));
+            let url = format!("https://app.notion.com/p/{}", r.id.replace('-', ""));
             line.child(
                 row()
                     .items_center()
@@ -324,4 +342,109 @@ pub(super) fn block_view<S: 'static>(
     } else {
         result
     }
+}
+
+/// A block equation: the TeX source while the caret is in it (monospace, in a panel
+/// like code), otherwise a centred, readable rendering; a click edits it.
+fn equation<S: 'static>(
+    r: &Row,
+    content: El,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    editing: bool,
+    document_key: &str,
+) -> El {
+    let source: String = r.segments.iter().map(|s| s.text.as_str()).collect();
+    if editing {
+        return col()
+            .w_full()
+            .radius(8.0)
+            .fill(super::code_view::fill(p))
+            .border(1.0, p.accent.alpha(0.45))
+            .child(
+                row().w_full().h(30.0).px(12.0).center_y().gap(6.0)
+                    .child(text("TeX").font(T::CHROME_SMALL).color(p.text_muted))
+                    .child(el().grow(1.0))
+                    .child(text("Enter to finish").font(T::CHROME_SMALL).color(p.text_faint)),
+            )
+            .child(row().w_full().px(14.0).pb(12.0).child(content));
+    }
+    let id = r.id.clone();
+    let len = source.len();
+    let root = document_key.to_owned();
+    let shown = if source.trim().is_empty() {
+        row().gap(8.0).center_y()
+            .child(text("√x").font(rune::TextStyle::new(16.0, 400.0).family(rune::Family::Named("STIX Two Math".into())).lh(24.0)).color(p.text_muted))
+            .child(text("Add a TeX equation").font(T::BODY).color(p.text_muted))
+    } else {
+        row().child(
+            text(super::equation::pretty(&source))
+                .font(rune::TextStyle::new(20.0, 400.0).family(rune::Family::Named("STIX Two Math".into())).lh(30.0))
+                .color(p.text)
+                .wrap(),
+        )
+    };
+    let mut panel = row()
+        .key(format!("equation-{}", r.id))
+        .w_full()
+        .min_h(48.0)
+        .py(8.0)
+        .px(12.0)
+        .radius(6.0)
+        .hover_fill(p.hover)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut S, tx| {
+            lens(s).editor.selection = Some(Selection::caret(id.clone(), len));
+            tx.focus(root.clone(), false);
+            tx.instant();
+        });
+    panel = if source.trim().is_empty() {
+        panel.fill(p.text.alpha(0.04)).center_y().child(shown)
+    } else {
+        panel.center().child(shown)
+    };
+    panel
+}
+
+/// Notion's web bookmark: a bordered card with the page title, two lines of
+/// description and the URL; the whole card opens the link.
+fn bookmark<S: 'static>(r: &Row, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+    use notion_ui::icons;
+    let title: String = r.segments.iter().map(|s| s.text.as_str()).collect();
+    let Some(url) = r.url.clone() else {
+        return row().w_full().h(44.0).px(12.0).gap(10.0).center_y().radius(6.0)
+            .fill(p.text.alpha(0.04))
+            .child(icons::ic(&icons::BOOKMARK, 18.0, p.text_muted))
+            .child(text("Add a web bookmark").font(T::BODY).color(p.text_muted));
+    };
+    let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_owned();
+    let mut info = col().grow(1.0).min_w(0.0).gap(4.0).child(
+        text(if title.is_empty() { host.clone() } else { title })
+            .font(rune::TextStyle::new(14.0, 500.0).lh(20.0))
+            .color(p.text)
+            .truncate(),
+    );
+    if let Some(description) = r.description.clone().filter(|d| !d.is_empty()) {
+        info = info.child(
+            text(description)
+                .font(rune::TextStyle::new(12.0, 400.0).lh(16.0))
+                .color(p.text_muted)
+                .wrap()
+                .max_lines(2),
+        );
+    }
+    info = info.child(
+        row().gap(6.0).pt(4.0).center_y()
+            .child(icons::ic(&icons::GLOBE, 12.0, p.text_muted))
+            .child(text(url.clone()).font(rune::TextStyle::new(12.0, 400.0).lh(16.0)).color(p.text).truncate()),
+    );
+    row()
+        .w_full()
+        .padding(14.0)
+        .radius(8.0)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .cursor(rune::Cursor::Pointer)
+        .child(info)
+        .on_press(move |s: &mut S| lens(s).editor.effects.push(EditorEffect::OpenUrl(url.clone())))
 }

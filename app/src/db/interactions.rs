@@ -1,7 +1,7 @@
 use crate::state::AppState;
 use crate::tabs::Location;
 use notion_model::actions;
-use rune::{TextEdit, Tx};
+use rune::Tx;
 
 #[derive(Clone)]
 pub struct Menu {
@@ -10,74 +10,21 @@ pub struct Menu {
 }
 
 impl AppState {
-    pub fn add_db_page(&mut self, block: &str, view: &str, inline: bool, tx: &mut Tx) {
-        if let Some(page) = self.create_db_row(block, view, inline, tx) {
+    /// New (top) and the "New page" row (bottom): create the row, open it in a new
+    /// tab and focus its title.
+    pub fn add_db_page(&mut self, block: &str, view: &str, at_end: bool, tx: &mut Tx) {
+        if let Some(page) = self.create_db_row(block, view, at_end, tx) {
             let state = self.db.entry(block.to_owned()).or_default();
-            if inline {
+            if at_end {
                 state.rows.push(page.clone());
             } else {
                 state.rows.insert(0, page.clone());
             }
             state.optimistic = true;
-            if inline {
-                self.edit_db_title(block, &page, tx);
-            } else {
-                self.open_location(Location::Page(page), true, tx);
-                if let Some(tab) = self.tabs.active_tab_mut() {
-                    tab.editor.focus_title();
-                }
+            self.open_location(Location::Page(page), true, tx);
+            if let Some(tab) = self.tabs.active_tab_mut() {
+                tab.editor.focus_title();
             }
-        }
-        tx.instant();
-    }
-
-    pub fn edit_db_title(&mut self, block: &str, page: &str, tx: &mut Tx) {
-        if self.read_only() {
-            return;
-        }
-        if self.records.block(page).is_none_or(|b| !b.has_crdt()) {
-            self.sync.submit_load_page(page);
-            self.toast("Loading page for editing…", tx);
-            return;
-        }
-        let title = self
-            .records
-            .block(page)
-            .map(|b| b.title())
-            .unwrap_or_default();
-        let state = self.db.entry(block.to_owned()).or_default();
-        state.editing = Some(page.to_owned());
-        state.title_edit = TextEdit::new(title);
-        tx.focus_when_shown(format!("db-title-input-{page}"), false);
-        tx.instant();
-    }
-
-    pub fn db_title_changed(&mut self, block: &str, tx: &mut Tx) {
-        let Some(state) = self.db.get(block) else {
-            return;
-        };
-        let Some(page) = state.editing.clone() else {
-            return;
-        };
-        let title = state.title_edit.text.clone();
-        let old = self
-            .records
-            .block(&page)
-            .map(|b| b.title())
-            .unwrap_or_default();
-        if old == title {
-            return;
-        }
-        let ctx = self.edit_context();
-        match actions::replace_text(&self.records, &ctx, &page, 0..old.len(), &title) {
-            Ok(action) => {
-                if action.apply(&mut self.records).is_ok() {
-                    let transactions: Vec<_> = action.into_transactions().collect();
-                    self.commit_transactions(&transactions, false);
-                    self.db.get_mut(block).unwrap().optimistic = true;
-                }
-            }
-            Err(e) => self.toast(format!("Could not rename: {e}"), tx),
         }
         tx.instant();
     }
@@ -181,11 +128,40 @@ mod tests {
         rt.frame(0.0);
         rt
     }
+    fn tap(rt: &mut Runtime<AppState>, key: &str) {
+        let (x, y) = rt.find(key).expect("visible control");
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert_eq!(rt.cursor(), rune::Cursor::Pointer, "{key}");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+
     #[test]
-    fn new_opens_active_tab_and_focused_title_but_inline_does_not_navigate() {
+    fn title_cell_opens_page_without_inline_editing_or_separate_open_button() {
+        for offset in [18.0, 110.0, 265.0] {
+            let mut rt = runtime();
+            assert!(rt.find("db-open-row-1").is_none());
+            let tabs = rt.state.tabs.tabs.len();
+            let (rect, _) = rt.presented("db-cell-row-1-title").unwrap();
+            let (x, y) = (rect[0] + offset, rect[1] + rect[3] / 2.0);
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            assert_eq!(rt.state.current_page(), Some("row-1"));
+            assert_eq!(rt.state.tabs.tabs.len(), tabs);
+            assert!(rt.find("db-title-input-row-1").is_none());
+        }
+    }
+
+    #[test]
+    fn both_new_controls_open_a_new_tab_with_focused_title() {
         let mut rt = runtime();
         let tabs = rt.state.tabs.tabs.len();
-        rt.update(|s, tx| s.add_db_page("page-db", "view-1", false, tx));
+        tap(&mut rt, "db-new");
         rt.frame(0.1);
         rt.frame(0.1);
         assert_eq!(rt.state.tabs.tabs.len(), tabs + 1);
@@ -215,11 +191,12 @@ mod tests {
         assert_eq!(crate::titlebar::tab_title(&rt.state, rt.state.tabs.active), "Focused title");
         assert_eq!(crate::shell::breadcrumb_chain(&rt.state, &page).last().unwrap().1, "Focused title");
         let mut rt = runtime();
-        rt.update(|s, tx| s.add_db_page("page-db", "view-1", true, tx));
+        tap(&mut rt, "db-new-page");
         rt.frame(0.1);
         rt.frame(0.1);
-        assert_eq!(rt.state.tabs.tabs.len(), tabs);
-        let page = rt.state.db["page-db"].editing.clone().unwrap();
+        assert_eq!(rt.state.tabs.tabs.len(), tabs + 1);
+        let page = rt.state.current_page().unwrap().to_owned();
+        assert_eq!(rt.presented_focus_key(), Some(format!("editor-scroll-{page}").as_str()));
         rt.key(KeyEvent {
             key: Key::Text("Inline title".into()),
             mods: Mods::default(),
@@ -234,7 +211,6 @@ mod tests {
             mods: Mods::default(),
         });
         rt.frame(0.1);
-        assert!(rt.state.db["page-db"].editing.is_none());
         assert_eq!(
             super::super::sorted_rows(
                 &rt.state.records,

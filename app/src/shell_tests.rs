@@ -232,3 +232,46 @@ fn new_page_is_not_loaded_before_its_creation_is_sent() {
     rt.state.pending_writes.clear();
     assert!(rt.state.page_needs_load(&new_id));
 }
+
+#[test]
+fn favorite_star_and_page_menu_toggle_the_sidebar_favorites() {
+    let mut rt = runtime();
+    let page = rt.state.current_page().expect("shell scene opens a page").to_owned();
+    let favorites = |rt: &Runtime<AppState>| -> Vec<String> {
+        let s = &rt.state;
+        let view = s.records.space_view(s.active_space_view_id().unwrap());
+        crate::sidebar_tree::section_rows(&s.records, crate::sidebar_tree::SectionKind::Favorites, view.as_ref(), &s.sidebar)
+            .into_iter().map(|row| row.page_id).collect()
+    };
+    let before = favorites(&rt);
+    assert!(!before.contains(&page));
+    assert!(rt.find("page-open-in-notion").is_some(), "Open in Notion sits in the header");
+
+    // Star: prepended at once (optimistic), so the sidebar's Favorites lead with it.
+    let (x, y) = rt.find("page-favorite").expect("star in the page header");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert_eq!(favorites(&rt)[0], page);
+    assert!(rt.state.is_favorite(&page));
+
+    // ··· menu: "Remove from Favorites" restores the original list.
+    let (x, y) = rt.find("page-more").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    let (x, y) = rt.find("menu-favorite").expect("favorite item in the page menu");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert_eq!(favorites(&rt), before);
+    assert!(rt.state.row_menu.is_none());
+}
+
+#[test]
+fn open_in_notion_uses_the_app_notion_com_page_url() {
+    assert_eq!(
+        crate::writes::notion_url("12345678-90ab-cdef-1234-567890abcdef"),
+        "https://app.notion.com/p/1234567890abcdef1234567890abcdef"
+    );
+}

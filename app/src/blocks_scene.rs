@@ -9,6 +9,8 @@ pub fn install(s: &mut AppState) {
     s.merge_records(&fixture());
     crate::flows::set_tab_location(s, Location::Page("blocks-page".into()));
     s.set_toggle("bl-th1", true);
+    s.set_toggle("bl-tg2", true);
+    s.set_toggle("bl-tg3", true);
     s.flattened = crate::page_host::flattened_blocks(s);
 }
 
@@ -26,12 +28,22 @@ fn block(id: &str, kind: &str, parent: &str, title: &str, content: &[&str], form
     }}))
 }
 
+fn with_props((id, mut value): (String, Value), props: Value) -> (String, Value) {
+    if let (Some(target), Some(extra)) = (value["value"]["properties"].as_object_mut(), props.as_object()) {
+        for (key, v) in extra { target.insert(key.clone(), v.clone()); }
+    }
+    (id, value)
+}
+
 pub fn fixture() -> Value {
     let blocks = [
         block("blocks-page", "page", "space-1", "Editor blocks", &[
             "bl-th1", "bl-th2", "bl-th3", "bl-th4",
             "bl-c1", "bl-c2", "bl-c3", "bl-c4",
             "bl-sync", "bl-ref", "bl-arrows",
+            "bl-quote", "bl-quote2", "bl-code", "bl-code2", "bl-div",
+            "bl-b1", "bl-b2", "bl-n1", "bl-n2", "bl-t1", "bl-t2", "bl-tg",
+            "bl-eq", "bl-bm", "bl-qk", "bl-c5", "bl-tg2", "bl-tg3",
         ], json!({"page_icon": "🧱"})),
         block("bl-th1", "header", "blocks-page", "Toggle heading 1", &["bl-th1-a"], json!({"toggleable": true})),
         block("bl-th1-a", "text", "bl-th1", "Content inside an open toggle heading.", &[], json!({})),
@@ -59,6 +71,31 @@ pub fn fixture() -> Value {
         block("other-sync-t-a", "text", "other-sync-t", "Child of the referenced toggle.", &[], json!({})),
         block("other-sync-a", "text", "other-sync", "Content synced from Other page.", &[], json!({})),
         block("bl-arrows", "text", "blocks-page", "Arrows: a ← b → c ⇒ d ↔ e — f…", &[], json!({})),
+        block("bl-quote", "quote", "blocks-page", "A quote has a 3 px bar on the left and body-sized text.", &[], json!({})),
+        block("bl-quote2", "quote", "blocks-page", "Multi-line quote: Shift+Enter breaks the line,\nthe bar spans every line.", &[], json!({})),
+        with_props(block("bl-code", "code", "blocks-page", "fn main() {\n    println!(\"Hello, Rotion\");\n}", &[], json!({})), json!({"language": [["Rust"]]})),
+        with_props(block("bl-code2", "code", "blocks-page", "", &[], json!({})), json!({"language": [["Plain Text"]]})),
+        block("bl-div", "divider", "blocks-page", "", &[], json!({})),
+        block("bl-b1", "bulleted_list", "blocks-page", "Bulleted item", &["bl-b1-a"], json!({})),
+        block("bl-b1-a", "bulleted_list", "bl-b1", "Nested bullet", &[], json!({})),
+        block("bl-b2", "bulleted_list", "blocks-page", "Second bullet", &[], json!({})),
+        block("bl-n1", "numbered_list", "blocks-page", "Numbered item", &[], json!({})),
+        block("bl-n2", "numbered_list", "blocks-page", "Second numbered item", &[], json!({})),
+        block("bl-t1", "to_do", "blocks-page", "Open to-do", &[], json!({})),
+        with_props(block("bl-t2", "to_do", "blocks-page", "Done to-do", &[], json!({})), json!({"checked": [["Yes"]]})),
+        block("bl-tg", "toggle", "blocks-page", "Toggle list (closed)", &["bl-tg-a"], json!({})),
+        block("bl-tg-a", "text", "bl-tg", "Inside", &[], json!({})),
+        block("bl-eq", "equation", "blocks-page", "e^{i\\pi} + 1 = 0", &[], json!({})),
+        with_props(block("bl-bm", "bookmark", "blocks-page", "", &[], json!({})), json!({"link": [["https://www.rust-lang.org"]], "title": [["Rust Programming Language"]], "description": [["A language empowering everyone to build reliable and efficient software."]]})),
+        block("bl-qk", "quote", "blocks-page", "A quote with nested blocks keeps one bar.", &["bl-qk-a", "bl-qk-b"], json!({})),
+        block("bl-qk-a", "text", "bl-qk", "Second paragraph of the quote.", &[], json!({})),
+        block("bl-qk-b", "bulleted_list", "bl-qk", "A list item inside it", &[], json!({})),
+        block("bl-c5", "callout", "blocks-page", "Legacy callout with its own text and a child.", &["bl-c5-a"], json!({"page_icon": "🧭", "block_color": "default"})),
+        block("bl-c5-a", "text", "bl-c5", "The child sits inside the box.", &[], json!({})),
+        block("bl-tg2", "toggle", "blocks-page", "Open toggle with a callout", &["bl-c6"], json!({})),
+        block("bl-c6", "callout", "bl-tg2", "", &["bl-c6-a"], json!({"callout_version": 2, "page_icon": "✅", "block_color": "green_background"})),
+        block("bl-c6-a", "text", "bl-c6", "Nested callout indents as a whole.", &[], json!({})),
+        block("bl-tg3", "toggle", "blocks-page", "Open empty toggle", &[], json!({})),
     ];
     let map: serde_json::Map<String, Value> = blocks.into_iter().collect();
     json!({"recordMap": {"block": map}})

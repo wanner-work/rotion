@@ -12,6 +12,7 @@ const SECTION_H: f32 = 24.0;
 pub const SIDEBAR_W: f32 = 240.0;
 
 pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
+    let scroll = s.sidebar.dnd.scroll.clone();
     let view = s
         .active_space_view_id()
         .and_then(|id| s.records.space_view(id));
@@ -26,16 +27,20 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         if rows.is_empty() && kind != SectionKind::Private {
             continue;
         }
-        let mut section = col().w_full().child(section_header(pal, kind));
-        for (index, item) in rows.iter().enumerate() {
+        let mut header = section_header(pal, kind);
+        if s.sidebar.dnd.drag.as_ref().and_then(|d| d.target.as_ref()).is_some_and(|t| t.row.is_none() && t.kind == kind) {
+            header = header.fill(pal.accent.alpha(0.15)).radius(4.0);
+        }
+        let mut section = col().w_full().child(header);
+        for item in &rows {
             let selected = s
                 .tabs
                 .active_tab()
                 .and_then(|tab| tab.current())
                 .is_some_and(|entry| entry.location.page_id() == item.page_id);
             let mut item = item.clone();
-            item.key = format!("sb-{}-{index}-{}", kind.label(), item.key);
-            section = section.child(sidebar_row_el(s, &item, selected, pal));
+            item.key = crate::sidebar_dnd::row_key(kind, &item);
+            section = section.child(crate::sidebar_dnd::decorate(sidebar_row_el(s, &item, selected, kind, pal), s, &item, pal));
         }
         list = list.child(section);
     }
@@ -54,6 +59,23 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(
             col()
                 .key("sidebar-scroll")
+                .focusable(true)
+                .no_focus_ring()
+                .on_key(|s: &mut AppState, event, tx| {
+                    if event.key == rune::Key::Escape && s.sidebar.dnd.drag.is_some() {
+                        s.sidebar.dnd.drag = None;
+                        tx.instant();
+                        return true;
+                    }
+                    if event.is_command('z') && s.sidebar.dnd.undo.is_some() {
+                        let ops = s.sidebar.dnd.undo.take().unwrap();
+                        s.undo_archive(ops, tx);
+                        return true;
+                    }
+                    false
+                })
+                .on_layout_tx(|s: &mut AppState, rect, _tx| s.sidebar.dnd.viewport = rect)
+                .on_scroll_offset(move |pos| scroll.set(pos.offset[1]))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -202,7 +224,7 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
     header.hover_group()
 }
 
-fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static Pal) -> El {
+fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: SectionKind, pal: &'static Pal) -> El {
     let page_id = item.page_id.clone();
     let prefetch = item.page_id.clone();
     let expand_id = item.page_id.clone();
@@ -283,7 +305,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
                 .size(20.0, 22.0),
             )
     });
-    widgets::sidebar_row(
+    widgets::sidebar_row_with_title_surface(
         pal,
         widgets::SidebarRow {
             title: &item.title,
@@ -302,6 +324,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, pal: &'static
                 s.open_location(Location::Page(page_id.clone()), new_tab, tx);
             }
         },
+        |surface| crate::sidebar_dnd::drag_surface(surface, s, item, kind),
     )
     .key(item.key.clone())
     .on_hover_change(move |s: &mut AppState, hovered, _tx| {
@@ -465,12 +488,31 @@ pub fn workspace_menu(s: &AppState, pal: &'static Pal) -> El {
     )
 }
 
-pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
+pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
     let page_id = menu.page_id.clone();
     let new_tab_id = menu.page_id.clone();
+    let favorite_id = menu.page_id.clone();
+    let notion_id = menu.page_id.clone();
+    let favorite = s.is_favorite(&menu.page_id);
     widgets::popover(pal)
         .key("row-menu")
         .w(208.0)
+        .children((s.active_space_view_id().is_some() && !s.read_only()).then(|| {
+            menu_row(
+                pal,
+                "menuitem",
+                favorite_icon(favorite, 15.0, pal),
+                if favorite { "Remove from Favorites" } else { "Add to Favorites" },
+                false,
+                false,
+            )
+            .key("menu-favorite")
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
+                s.row_menu = None;
+                s.toggle_favorite(&favorite_id, tx);
+            })
+        }))
+        .children((s.active_space_view_id().is_some() && !s.read_only()).then(|| menu_separator(pal)))
         .child(
             menu_row(
                 pal,
@@ -483,6 +525,22 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
             .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                 s.row_menu = None;
                 s.open_location(Location::Page(new_tab_id.clone()), true, tx);
+            }),
+        )
+        .child(
+            menu_row(
+                pal,
+                "menuitem",
+                icons::ic(&icons::EXTERNAL_LINK, 15.0, pal.text_muted),
+                "Open in Notion",
+                false,
+                false,
+            )
+            .key("menu-open-in-notion")
+            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
+                s.row_menu = None;
+                s.open_in_notion(&notion_id, tx);
+                tx.instant();
             }),
         )
         .child(menu_separator(pal))
@@ -501,6 +559,23 @@ pub fn row_menu(_s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
             }),
         )
 }
+
+/// Notion's favorite star: an outline when off, filled yellow when on.
+pub fn favorite_icon(favorite: bool, size: f32, pal: &'static Pal) -> El {
+    if favorite {
+        // Notion's favorited star: the same warm gold in light and dark.
+        rune::icon(&STAR_FILLED, size).color(rune::color::hex("#F5C142").unwrap_or(pal.accent))
+    } else {
+        icons::ic(&icons::STAR, size, pal.text_muted)
+    }
+}
+
+/// Lucide's star, filled (one-off variant of `icons::STAR`).
+static STAR_FILLED: rune::Icon = rune::Icon {
+    name: "lucide-star-filled",
+    view: 24.0,
+    body: r#"<g fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></g>"#,
+};
 
 fn menu_row(
     pal: &'static Pal,

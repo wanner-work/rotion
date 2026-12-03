@@ -31,12 +31,19 @@ pub fn menu(s: &AppState, pal: &'static Pal) -> El {
                 }
                 false
             });
+    let favorite = s.is_favorite(&menu.page);
+    let favorites = s.active_space_view_id().is_some() && !s.read_only();
+    let favorite_label = if favorite { "Remove from Favorites" } else { "Add to Favorites" };
     for (label, shortcut, icon, action) in [
-        ("Open in new tab", "", &icons::ARROW_UP_RIGHT, 0),
-        ("Copy link", "", &icons::LINK, 2),
-        ("Duplicate", "⌘D", &icons::COPY, 3),
-        ("Move to Trash", "Del", &icons::TRASH_2, 4),
+        ("Open in new tab", "", Some(&icons::ARROW_UP_RIGHT), 0),
+        (favorite_label, "", None, 1),
+        ("Copy link", "", Some(&icons::LINK), 2),
+        ("Duplicate", "⌘D", Some(&icons::COPY), 3),
+        ("Move to Trash", "Del", Some(&icons::TRASH_2), 4),
     ] {
+        if action == 1 && !favorites {
+            continue;
+        }
         let page = menu.page.clone();
         let block = menu.block.clone();
         el = el.child(
@@ -50,6 +57,7 @@ pub fn menu(s: &AppState, pal: &'static Pal) -> El {
                 .gap(8.0)
                 .center_y()
                 .hover_fill(pal.hover)
+                .cursor(rune::Cursor::Pointer)
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.db_menu = None;
                     let view = super::view_ids(&s.records, &block)
@@ -58,10 +66,8 @@ pub fn menu(s: &AppState, pal: &'static Pal) -> El {
                         .unwrap_or_default();
                     match action {
                         0 => s.open_location(Location::Page(page.clone()), true, tx),
-                        2 => tx.copy(format!(
-                            "https://app.notion.com/p/{}",
-                            page.replace('-', "")
-                        )),
+                        1 => s.toggle_favorite(&page, tx),
+                        2 => tx.copy(crate::writes::notion_url(&page)),
                         3 => s.duplicate_db_page(&block, &view, &page, tx),
                         _ => {
                             s.archive_page(&page, tx);
@@ -69,15 +75,14 @@ pub fn menu(s: &AppState, pal: &'static Pal) -> El {
                     }
                     tx.instant();
                 })
-                .child(icons::ic(
-                    icon,
-                    15.0,
-                    if action == 4 {
-                        pal.danger
-                    } else {
-                        pal.text_muted
-                    },
-                ))
+                .child(match icon {
+                    Some(icon) => icons::ic(
+                        icon,
+                        15.0,
+                        if action == 4 { pal.danger } else { pal.text_muted },
+                    ),
+                    None => crate::sidebar::favorite_icon(favorite, 15.0, pal),
+                })
                 .child(text(label).grow(1.0).font(T::CHROME).color(if action == 4 {
                     pal.danger
                 } else {

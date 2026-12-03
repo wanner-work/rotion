@@ -8,7 +8,7 @@ use crate::{palette, session, sidebar, titlebar};
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
 use rune::{Cx, El, col, row, text};
 
-pub use crate::titlebar::TITLEBAR_H;
+pub use crate::titlebar::{CHROME_INSET, TITLEBAR_H};
 
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let pal = Pal::from_cx(cx);
@@ -91,6 +91,7 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     if s.quick_find.open {
         root = root.child(palette::overlay(s, pal));
     }
+    if let Some(ghost) = crate::sidebar_dnd::ghost(s, pal) { root = root.child(ghost); }
     root.child(toast_stack(s, pal))
 }
 
@@ -128,6 +129,31 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
     }
     if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
         let page_id = entry.location.page_id().to_owned();
+        let notion_id = page_id.clone();
+        header = header.child(
+            widgets::icon_button(
+                pal,
+                "Open in Notion",
+                icons::ic(&icons::EXTERNAL_LINK, 15.0, pal.text_muted),
+                move |s: &mut AppState, tx| s.open_in_notion(&notion_id, tx),
+            )
+            .key("page-open-in-notion")
+            .no_window_drag(),
+        );
+        if s.active_space_view_id().is_some() && !s.read_only() {
+            let favorite = s.is_favorite(&page_id);
+            let favorite_id = page_id.clone();
+            header = header.child(
+                widgets::icon_button(
+                    pal,
+                    if favorite { "Remove from Favorites" } else { "Add to Favorites" },
+                    sidebar::favorite_icon(favorite, 16.0, pal),
+                    move |s: &mut AppState, tx| s.toggle_favorite(&favorite_id, tx),
+                )
+                .key("page-favorite")
+                .no_window_drag(),
+            );
+        }
         header = header.child(
             widgets::icon_button(
                 pal,

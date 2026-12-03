@@ -367,9 +367,13 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
         let page = page_id.to_owned();
         let column = property.column.clone();
         let anchor = format!("page-property-value-{}", property.column.id);
+        let editable = super::edit::editable(column.kind) && !s.read_only();
         let value_row = row().key(anchor.clone()).grow(1.0).min_w(0.0).min_h(30.0).center_y().radius(4.0)
-            .hover_fill(if super::edit::editable(column.kind) { pal.hover } else { rune::Color::TRANSPARENT })
-            .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column.clone(), anchor.clone(), tx)).child(value);
+            .child(value);
+        let value_row = if editable {
+            value_row.hover_fill(pal.hover).cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx| s.open_db_value(&page, column.clone(), anchor.clone(), tx))
+        } else { value_row };
         list = list.child(
             row()
                 .key(format!("page-property-{}", property.column.id))

@@ -34,6 +34,7 @@ impl Command {
             "callout" => (&i::LIGHTBULB, "Make writing stand out."),
             "divider" => (&i::MINUS, "Visually divide blocks."),
             "page" => (&i::FILE_TEXT, "Create a sub-page."),
+            "equation" => (&i::SIGMA, "Display a standalone math equation."),
             "table" => (&i::TABLE, "Create a simple table."),
             _ => (&i::TYPE, ""),
         }
@@ -105,6 +106,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         kind: "callout",
         aliases: "callout",
     },
+    Command { title: "Block equation", kind: "equation", aliases: "equation math tex latex formula" },
     Command {
         title: "Divider",
         kind: "divider",
