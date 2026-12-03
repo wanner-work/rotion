@@ -101,6 +101,17 @@ dragging a column border trades width with the neighbour. Scenes `table`, `table
 (`hover`: insertion previews, `rail`: column menu and delete preview, `select`: drag selection
 and row drag, `corner`: table menu); tests: `cargo test -p notion-editor table`.
 
+Each workspace keeps its own tab strip (pages, history, pins, scroll): switching workspaces
+parks the current strip and brings back the other's, so no page of one workspace stays open in
+another. All strips are stored in one kv value (`tabs_by_space`), read by the startup worker;
+the last workspace is restored at launch (`AppState::adopt_space_tabs`; test:
+`cargo test -p rotion switching_workspaces`).
+
+Dragging a block by its ⋮⋮ handle picks the drop position by the pointer's height only, as in
+Notion: the blue line follows also when the pointer moves up the margin beside the blocks or
+right of the text (`drag_probe_x` in `crates/notion-editor/src/render/gutter_view.rs`; test:
+`cargo test -p notion-editor gutter_drag`).
+
 Unit tests (sidebar tree, tab history, fuzzy matcher, write-queue state machine,
 record merging, database cells/sort):
 

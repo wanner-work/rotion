@@ -113,6 +113,8 @@ impl AppState {
         self.sidebar_requested.clear();
         self.page_errors.clear();
         self.active_space = None;
+        self.tabs_space = None;
+        self.parked_tabs.clear();
         self.sidebar = crate::sidebar_tree::Sidebar::default();
         self.db.clear();
         self.wq.step(crate::sync::WqEvent::Logout);
@@ -154,8 +156,19 @@ impl AppState {
         {
             self.db_rows_cache = cache;
         }
-        // Tabs.
-        if let Some(json) = data.tabs_json
+        // Tabs: the last workspace comes back with its own strip, the others wait in
+        // `parked_tabs`. A legacy strip is adopted by whichever workspace ends up active
+        // (`adopt_space_tabs`).
+        self.active_space = data.active_space;
+        self.parked_tabs = data
+            .tabs_by_space_json
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let own = self.active_space.as_ref().and_then(|space| self.parked_tabs.remove(space));
+        if let Some(snapshot) = own {
+            self.tabs = crate::tabs::Tabs::restore(snapshot);
+            self.tabs_space = self.active_space.clone();
+        } else if let Some(json) = data.tabs_json
             && let Ok(snapshot) = serde_json::from_str::<crate::tabs::TabsSnapshot>(&json)
         {
             self.tabs = crate::tabs::Tabs::restore(snapshot);
@@ -206,7 +219,9 @@ impl AppState {
 
     /// Spaces are in the record map after getSpacesInitial; rebuild the
     /// workspace list and keep the active one valid.
-    pub fn refresh_spaces(&mut self) {
+    /// Returns whether the tab strip was replaced by another workspace's (the caller loads
+    /// the new active page).
+    pub fn refresh_spaces(&mut self) -> bool {
         let user_id = self.user_id().unwrap_or_default().to_owned();
         let mut spaces = Vec::new();
         // user_root.space_view_pointers lists every workspace's view.
@@ -272,8 +287,9 @@ impl AppState {
             }
         }
         self.spaces = spaces;
-        if self.active_space.is_none()
-            || !self
+        // No workspaces known yet (empty cache): keep the remembered one until they load.
+        if !self.spaces.is_empty()
+            && !self
                 .spaces
                 .iter()
                 .any(|s| Some(&s.id) == self.active_space.as_ref())
@@ -283,6 +299,7 @@ impl AppState {
         if let Some(client) = self.sync.client.clone() {
             client.set_space_id(self.active_space.clone());
         }
+        self.adopt_space_tabs()
     }
 }
 
@@ -482,7 +499,13 @@ fn load_startup(session: Session) -> AppEvent {
     };
     let handle = store.handle().clone();
     let records = parse_records(handle.load_all_records().unwrap_or_default());
+    let active_space = handle
+        .kv_get("active_space")
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str::<String>(&json).ok());
     let tabs_json = handle.kv_get("tabs").ok().flatten();
+    let tabs_by_space_json = handle.kv_get(crate::state::TABS_BY_SPACE).ok().flatten();
     let db_rows_json = handle.kv_get("db_rows").ok().flatten();
     let toggles = handle.toggle_all().unwrap_or_default();
     let pending = handle.pending_queue().unwrap_or_default().into_iter()
@@ -498,6 +521,8 @@ fn load_startup(session: Session) -> AppEvent {
         store,
         records,
         tabs_json,
+        tabs_by_space_json,
+        active_space,
         db_rows_json,
         toggles,
         pending,

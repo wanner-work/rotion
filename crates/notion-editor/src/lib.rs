@@ -363,7 +363,7 @@ impl Editor {
             y.clamp(top + 1.0, top + height - 1.0),
         ];
         if let Some(drag) = &self.block_drag {
-            render::pick_block(tx, key, point, drag.source.clone(), lens);
+            render::pick_block(tx, key, point, drag.source.clone(), lens, self.viewport);
         } else {
             render::pick_drag(tx, key, point, lens);
         }

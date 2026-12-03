@@ -38,7 +38,12 @@ pub struct StartupData {
     pub store: Store,
     /// The cached records, parsed on the worker.
     pub records: RecordMap,
+    /// The legacy strip not tied to a workspace ("tabs").
     pub tabs_json: Option<String>,
+    /// Every workspace's strip (`TABS_BY_SPACE`).
+    pub tabs_by_space_json: Option<String>,
+    /// The workspace selected last time.
+    pub active_space: Option<String>,
     /// Cached database query results (row ids per view), see `db_rows_cache`.
     pub db_rows_json: Option<String>,
     pub toggles: Vec<notion_store::ToggleEntry>,
@@ -111,6 +116,11 @@ pub struct AppState {
     /// Hide the sidebar while keeping the current page and tab state intact.
     pub sidebar_hidden: bool,
     pub tabs: Tabs,
+    /// The workspace `tabs` belong to. Each workspace keeps its own tab strip; switching
+    /// stores this one and brings back the other's (see `adopt_space_tabs`).
+    pub tabs_space: Option<String>,
+    /// The other workspaces' strips, loaded at startup and kept in memory.
+    pub parked_tabs: FxHashMap<String, crate::tabs::TabsSnapshot>,
     /// The workspace switcher's popover.
     pub workspace_menu: bool,
     /// A sidebar row's context menu.
@@ -173,6 +183,10 @@ pub fn now_ms() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
+
+/// The kv key holding every workspace's tab strip (a map from space id to snapshot). The
+/// older "tabs" key holds a strip not tied to a workspace yet.
+pub const TABS_BY_SPACE: &str = "tabs_by_space";
 
 /// Seconds since the epoch, for cookie expiry checks.
 pub fn now_secs() -> i64 {
@@ -251,8 +265,51 @@ impl AppState {
         let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else {
             return;
         };
-        let snapshot = serde_json::to_string(&self.tabs.snapshot()).unwrap_or_default();
-        store.kv_set("tabs", &snapshot);
+        let current = self.tabs.snapshot();
+        match self.tabs_space.as_deref() {
+            // Every workspace's strip in one value, so the startup worker reads them all and
+            // a switch never touches the store on the UI thread.
+            Some(space) => {
+                let mut all: std::collections::BTreeMap<&str, &crate::tabs::TabsSnapshot> =
+                    self.parked_tabs.iter().map(|(id, tabs)| (id.as_str(), tabs)).collect();
+                all.insert(space, &current);
+                store.kv_set(TABS_BY_SPACE, &serde_json::to_string(&all).unwrap_or_default());
+            }
+            None => store.kv_set("tabs", &serde_json::to_string(&current).unwrap_or_default()),
+        }
+    }
+
+    /// Makes `tabs` the active workspace's: when they belong to another workspace, they are
+    /// parked under that one and the active workspace's own strip (tabs, history, pins,
+    /// scroll) comes back, or one empty tab. Tabs not yet tied to a workspace (first launch,
+    /// snapshots from older versions) become the active workspace's. Returns whether the
+    /// strip was replaced.
+    pub fn adopt_space_tabs(&mut self) -> bool {
+        let Some(space) = self.active_space.clone() else { return false };
+        if self.tabs_space.as_deref() == Some(space.as_str()) {
+            return false;
+        }
+        if self.tabs_space.is_none() {
+            self.tabs_space = Some(space);
+            self.persist_tabs();
+            return false;
+        }
+        self.tabs.save_active_scroll();
+        if let Some(old) = self.tabs_space.take() {
+            self.parked_tabs.insert(old, self.tabs.snapshot());
+        }
+        self.tabs = self.parked_tabs.remove(&space).map(Tabs::restore).unwrap_or_default();
+        if self.tabs.tabs.is_empty() {
+            self.tabs.new_tab();
+        }
+        self.tabs_space = Some(space);
+        self.tab_menu = None;
+        self.tab_drag = None;
+        self.row_menu = None;
+        self.db_menu = None;
+        self.db_value_edit = None;
+        self.persist_tabs();
+        true
     }
 
     pub(crate) fn track_pending(&mut self, transaction: &serde_json::Value) {

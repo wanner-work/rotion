@@ -394,3 +394,53 @@ fn database_load_more_asks_for_the_next_page() {
     rt.update(|s, tx| { s.apply_job(stale, Ok(response(&["row-9"], true, 2)), tx); });
     assert_eq!(rt.state.db["page-db"].rows.len(), 3);
 }
+
+/// Each workspace keeps its own tab strip: switching stores the current one (pages, history,
+/// pins) and brings back the other's, so no page of one workspace stays open in another,
+/// also when the strips come back from the store after a relaunch.
+#[test]
+fn switching_workspaces_swaps_their_tab_strips() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.store = Some(notion_store::Store::open(dir.path()).unwrap());
+        s.spaces.push(crate::state::SpaceInfo {
+            id: "space-2".into(),
+            name: "Other".into(),
+            icon: None,
+            space_view_id: None,
+        });
+        s.tabs = crate::tabs::Tabs::default();
+        s.tabs_space = Some("space-1".into());
+        for page in ["page-home", "page-notes"] {
+            s.open_location(crate::tabs::Location::Page(page.into()), true, tx);
+        }
+        s.tabs.set_pinned(1, true);
+        s.tabs.activate(1);
+    });
+    fn ids_of(tabs: &crate::tabs::Tabs) -> Vec<Option<String>> {
+        tabs.tabs.iter().map(|tab| tab.current().map(|e| e.location.page_id().to_owned())).collect()
+    }
+    let ids = |s: &AppState| ids_of(&s.tabs);
+    assert_eq!(ids(&rt.state), [Some("page-notes".into()), Some("page-home".into())]);
+
+    rt.update(|s, tx| crate::flows::switch_space(s, "space-2", tx));
+    assert_eq!(ids(&rt.state), [None], "a workspace without tabs starts with one empty tab");
+    assert_eq!(rt.state.tabs_space.as_deref(), Some("space-2"));
+    rt.update(|s, tx| s.open_location(crate::tabs::Location::Page("page-db".into()), false, tx));
+
+    rt.update(|s, tx| crate::flows::switch_space(s, "space-1", tx));
+    assert_eq!(ids(&rt.state), [Some("page-notes".into()), Some("page-home".into())]);
+    assert!(rt.state.tabs.tabs[0].pinned && !rt.state.tabs.tabs[1].pinned);
+    assert_eq!(rt.state.tabs.active, 1, "the active tab comes back too");
+
+    // Every strip is stored in one value, which the next launch reads on its worker.
+    let store = rt.state.store.as_ref().unwrap().handle().clone();
+    store.flush().unwrap();
+    let json = store.kv_get(crate::state::TABS_BY_SPACE).unwrap().unwrap();
+    let all: std::collections::BTreeMap<String, crate::tabs::TabsSnapshot> = serde_json::from_str(&json).unwrap();
+    assert_eq!(all.keys().collect::<Vec<_>>(), ["space-1", "space-2"]);
+    assert_eq!(all["space-1"].pinned, [true, false]);
+    let other = crate::tabs::Tabs::restore(serde_json::from_str(&serde_json::to_string(&all["space-2"]).unwrap()).unwrap());
+    assert_eq!(ids_of(&other), [Some("page-db".into())]);
+}

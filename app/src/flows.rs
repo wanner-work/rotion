@@ -361,7 +361,9 @@ impl AppState {
         match kind {
             crate::sync::JobKind::SpacesInitial => {
                 let merged = self.merge_records(&value);
-                self.refresh_spaces();
+                if self.refresh_spaces() {
+                    self.open_current_page(tx);
+                }
                 self.fetch_missing_sidebar_records();
                 for (space, view) in crate::session::missing_spaces(
                     &self.records,
@@ -377,7 +379,9 @@ impl AppState {
             }
             crate::sync::JobKind::MissingSpace => {
                 let merged = self.merge_records(&value);
-                self.refresh_spaces();
+                if self.refresh_spaces() {
+                    self.open_current_page(tx);
+                }
                 self.fetch_missing_sidebar_records();
                 self.ensure_first_page(tx);
                 merged > 0
@@ -1116,9 +1120,16 @@ fn parse_mention_results(value: &Value) -> Vec<notion_editor::MentionResult> {
         .collect()
 }
 
-/// The workspace menu: switch the active workspace.
+/// The workspace menu: switch the active workspace. Its tabs replace the current ones,
+/// which stay stored with their workspace for when you come back.
 pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
+    if s.active_space.as_deref() == Some(space_id) {
+        s.workspace_menu = false;
+        tx.instant();
+        return;
+    }
     s.active_space = Some(space_id.to_owned());
+    s.adopt_space_tabs();
     if let Some(client) = s.sync.client.clone() {
         client.set_space_id(Some(space_id.to_owned()));
     }
@@ -1132,7 +1143,9 @@ pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
     s.sidebar.expanded.clear();
     s.sync.submit_sidebar_sections(space_id);
     s.fetch_missing_sidebar_records();
+    s.restore_active_scroll(tx);
     s.open_current_page(tx);
+    s.ensure_first_page(tx);
     tx.instant();
 }
 

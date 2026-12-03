@@ -438,6 +438,53 @@ fn gutter_drag_reorders_blocks() {
         .collect();
     assert_eq!(ids, ["next", "block"], "{:?}", rt.state.editor.block_drag);
 }
+/// Like Notion, only the pointer's height picks where a dragged block goes: moving it up
+/// the left margin beside the blocks, or down right of the text, shows the drop line and
+/// drops there.
+#[test]
+fn gutter_drag_beside_the_blocks_reorders_by_height() {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["block", "mid", "next"]),
+    );
+    for id in ["mid", "next"] {
+        s.records.insert(Pointer::block(id, "space"), editable(id, "text", id, &[]));
+    }
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let order = |rt: &Runtime<State>| -> Vec<String> {
+        rt.state.records.block("page").unwrap().content_ids().map(str::to_owned).collect()
+    };
+    let drag = |rt: &mut Runtime<State>, id: &str, to: &str, x: f32, top: bool| {
+        let (tx_, ty) = rt.find(&format!("text-{id}")).unwrap();
+        rt.pointer_move(tx_, ty);
+        rt.frame(0.15);
+        let (gx, gy) = rt.find(&format!("gutter-handle-{id}")).unwrap();
+        rt.pointer_move(gx, gy);
+        rt.frame(0.15);
+        rt.pointer_down(gx, gy);
+        rt.frame(0.02);
+        let (rect, _) = rt.presented(to).unwrap();
+        let y = if top { rect[1] + 4.0 } else { rect[1] + rect[3] - 4.0 };
+        // Straight to `x` first, then vertically: the pointer never crosses another block.
+        for step in 1..=6 {
+            let t = step as f32 / 6.0;
+            rt.pointer_move(gx + (x - gx) * t.min(0.5) * 2.0, gy + (y - gy) * t);
+            rt.frame(0.03);
+        }
+        rt.frame(0.03);
+        assert!(rt.find("block-drop-line").is_some(), "drop line beside the blocks");
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+    };
+    // Up the left margin, far left of the handles.
+    drag(&mut rt, "next", "block", 20.0, true);
+    assert_eq!(order(&rt), ["next", "block", "mid"]);
+    // Down, right of the text column.
+    drag(&mut rt, "next", "mid", 990.0, false);
+    assert_eq!(order(&rt), ["block", "mid", "next"]);
+}
 #[test]
 fn selection_toolbar_toggles_bold_on_and_off() {
     let mut rt = setup();

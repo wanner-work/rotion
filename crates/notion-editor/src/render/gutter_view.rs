@@ -2,14 +2,31 @@
 use super::*;
 use crate::gutter::{self, BlockDrag, BlockMenu, DropSide, MenuSection};
 
+/// The x to hit-test a block drag at, and whether the pointer is over the text column.
+/// Like Notion, only the pointer's height picks the drop target: beside the column (in the
+/// margin left of the handles, or right of the text) the block at that height is probed at
+/// the column's middle, which also reaches rows inside callouts and quotes.
+pub(crate) fn drag_probe_x(viewport: [f32; 4], x: f32) -> (f32, bool) {
+    let width = (viewport[2] - M::SIDE_PADDING * 2.0).clamp(0.0, M::CONTENT_MAX_WIDTH);
+    let middle = viewport[0] + viewport[2] / 2.0;
+    let (left, right) = (middle - width / 2.0, middle + width / 2.0);
+    if viewport[2] <= 0.0 || (left..right).contains(&x) {
+        (x, true)
+    } else {
+        (middle, false)
+    }
+}
+
 pub(crate) fn pick_block<S: 'static>(
     tx: &mut rune::Tx,
     root: String,
     point: [f32; 2],
     source: String,
     lens: fn(&mut S) -> EditorMut<'_>,
+    viewport: [f32; 4],
 ) {
-    tx.elements_at_in(root, point[0], point[1], move |s: &mut S, picked, tx| {
+    let (probe_x, over_column) = drag_probe_x(viewport, point[0]);
+    tx.elements_at_in(root, probe_x, point[1], move |s: &mut S, picked, tx| {
         let state = lens(s);
         if !state
             .editor
@@ -33,11 +50,11 @@ pub(crate) fn pick_block<S: 'static>(
         {
             // Nesting only into containers (lists, to-dos, toggles), and only when the
             // pointer is clearly right of the target's text start; anywhere else the drop
-            // goes between blocks, as in Notion.
+            // goes between blocks, as in Notion. Beside the column it never nests.
             let container = state.records.block(target).is_some_and(|b| {
                 matches!(b.block_type(), "bulleted_list" | "numbered_list" | "to_do" | "toggle")
             });
-            let side = if container && point[0] > rect[0] + M::LIST_INDENT + 20.0 {
+            let side = if container && over_column && point[0] > rect[0] + M::LIST_INDENT + 20.0 {
                 DropSide::Child
             } else if point[1] < rect[1] + rect[3] / 2.0 {
                 DropSide::Before
@@ -167,9 +184,11 @@ pub(super) fn wrap<S: 'static>(
                     }
                     rune::Phase::Move => {
                         let point = event.window_point();
-                        lens(s).editor.drag_point = Some(point);
+                        let editor = lens(s).editor;
+                        editor.drag_point = Some(point);
+                        let viewport = editor.viewport;
                         tx.wake_after(std::time::Duration::from_millis(16));
-                        pick_block(tx, handle_root.clone(), point, handle_id.clone(), lens);
+                        pick_block(tx, handle_root.clone(), point, handle_id.clone(), lens, viewport);
                     }
                     rune::Phase::Up => {
                         let state = lens(s);
