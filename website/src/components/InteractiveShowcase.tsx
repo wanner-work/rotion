@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils'
 
 // The hero screenshot, clickable: the tabs and the sidebar switch between real
 // renders of the other pages, the toggle on the launch plan opens and closes.
-// Every view is stacked in the same fixed-size frame and only fades, so the
-// page never shifts.
+// Every view is stacked in the same fixed-size frame and swaps instantly, as
+// in the app (a cross-fade shows two layouts at once and looks like jumping).
 export default function InteractiveShowcase() {
   const [view, setView] = useState('launch')
   const [toggleOpen, setToggleOpen] = useState(true)
@@ -30,7 +30,7 @@ export default function InteractiveShowcase() {
               height={1800}
               decoding="async"
               className={cn(
-                'pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-200 motion-reduce:transition-none',
+                'pointer-events-none absolute inset-0 h-full w-full',
                 key === screen ? 'opacity-100' : 'opacity-0'
               )}
             />
