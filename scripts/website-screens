@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 out="website/public/screens"
 tmp="$(mktemp -d)"
 mkdir -p "$out"
-for scene in showcase showcase-db; do
+for scene in showcase showcase-db showcase-weekly showcase-roadmap showcase-toggle; do
   ./target/debug/rotion --scene "$scene" --snap "$tmp/$scene.png" \
     --size 1440x900 --scale 2 --theme dark --settle > /dev/null
   if command -v cwebp > /dev/null; then

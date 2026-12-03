@@ -1,8 +1,8 @@
 //! Showcase scenes for the website: a fictional, fully filled workspace
 //! ("Northwind Studio") with favourites, two teamspaces, private pages, several
 //! tabs, a page with many block types and a task database. Every name in it is
-//! made up, and there are no emoji icons. Run with --scene showcase or
-//! --scene showcase-db.
+//! made up, and there are no emoji icons. Run with --scene showcase,
+//! showcase-db, showcase-weekly, showcase-roadmap or showcase-toggle.
 use crate::state::{AppState, Phase, SpaceInfo};
 use crate::tabs::Location;
 use notion_api::Session;
@@ -15,8 +15,28 @@ pub fn page(s: &mut AppState) {
 }
 
 pub fn database(s: &mut AppState) {
+    show_tab(s, 1);
+}
+
+pub fn weekly(s: &mut AppState) {
+    show_tab(s, 2);
+}
+
+pub fn roadmap(s: &mut AppState) {
+    show_tab(s, 3);
+}
+
+/// The page scene with the legacy-export toggle closed (the website's
+/// interactive screenshot opens and closes it).
+pub fn toggle_closed(s: &mut AppState) {
     install(s);
-    s.tabs.active = 1;
+    s.toggles_open.remove("b-q1");
+    s.flattened = crate::page_host::flattened_blocks(s);
+}
+
+fn show_tab(s: &mut AppState, index: usize) {
+    install(s);
+    s.tabs.active = index;
     s.flattened = crate::page_host::flattened_blocks(s);
 }
 
@@ -94,6 +114,22 @@ fn block(id: &str, kind: &str, title: Value, extra: Value) -> (String, Value) {
     (id.to_owned(), json!({ "value": { "value": value } }))
 }
 
+fn weekly_block(id: &str, kind: &str, title: Value) -> (String, Value) {
+    block(id, kind, title, json!({ "parent_id": "p-weekly" }))
+}
+
+fn weekly_to_do(id: &str, title: &str, checked: bool) -> (String, Value) {
+    let checked = if checked { "Yes" } else { "No" };
+    block(id, "to_do", json!([[title]]), json!({
+        "parent_id": "p-weekly",
+        "properties": { "title": [[title]], "checked": [[checked]] },
+    }))
+}
+
+fn roadmap_block(id: &str, kind: &str, title: Value) -> (String, Value) {
+    block(id, kind, title, json!({ "parent_id": "p-roadmap" }))
+}
+
 fn row(id: &str, title: &str, status: &str, tags: &[&str], owner: &str, due: &str, points: &str) -> (String, Value) {
     let tags: Vec<Value> = tags.iter().map(|t| json!([t])).collect();
     (id.to_owned(), json!({ "value": { "value": {
@@ -119,8 +155,14 @@ fn world() -> Value {
             "b-h-scope", "b-l1", "b-l2", "b-l3", "b-q1", "b-quote", "b-code", "b-div",
             "b-h-tasks", "b-tasks",
         ]),
-        page_record("p-weekly", "sp-1", "Weekly sync", &[]),
-        page_record("p-roadmap", "sp-1", "Roadmap 2027", &[]),
+        page_record("p-weekly", "sp-1", "Weekly sync", &[
+            "w-intro", "w-h-agenda", "w-a1", "w-a2", "w-a3", "w-h-notes", "w-n1", "w-n2", "w-n3",
+            "w-h-actions", "w-t1", "w-t2", "w-t3", "w-t4", "w-quote",
+        ]),
+        page_record("p-roadmap", "sp-1", "Roadmap 2027", &[
+            "r-intro", "r-h-q1", "r-q1-1", "r-q1-2", "r-q1-3", "r-h-q2", "r-q2-1", "r-q2-2",
+            "r-h-h2", "r-h2-1", "r-h2-2", "r-h2-3", "r-div", "r-quote",
+        ]),
         page_record("p-specs", "sp-1", "Specs", &["p-offline", "p-sharing", "p-search"]),
         page_record("p-offline", "p-specs", "Offline mode", &[]),
         page_record("p-sharing", "p-specs", "Sharing v2", &[]),
@@ -156,6 +198,39 @@ fn world() -> Value {
         block("b-div", "divider", json!([]), json!({})),
         block("b-h-tasks", "header", json!([["Tasks"]]), json!({})),
         block("b-tasks", "collection_view", json!([]), json!({ "collection_id": "col-1", "view_ids": ["v-launch"] })),
+        weekly_block("w-intro", "text", json!([
+            ["Thursdays, 10:00 in the big room. Notes by "], ["Priya", [["b"]]], [", decisions in "], ["bold", [["b"]]], ["."],
+        ])),
+        weekly_block("w-h-agenda", "header", json!([["Agenda"]])),
+        weekly_block("w-a1", "numbered_list", json!([["Launch readiness: what is still red"]])),
+        weekly_block("w-a2", "numbered_list", json!([["Offline conflict banner, who picks it up"]])),
+        weekly_block("w-a3", "numbered_list", json!([["Press kit review"]])),
+        weekly_block("w-h-notes", "header", json!([["Notes"]])),
+        weekly_block("w-n1", "bulleted_list", json!([["Sync QA is two days behind; "], ["launch date holds", [["b"]]], ["."]])),
+        weekly_block("w-n2", "bulleted_list", json!([["The conflict banner is "], ["blocked", [["h", "red"]]], [" on the new merge rules."]])),
+        weekly_block("w-n3", "bulleted_list", json!([["Screenshots come from the release build, not from mockups."]])),
+        weekly_block("w-h-actions", "sub_header", json!([["Action items"]])),
+        weekly_to_do("w-t1", "Jonah pairs with Theo on the merge rules", true),
+        weekly_to_do("w-t2", "Mara sends the press kit draft by Monday", true),
+        weekly_to_do("w-t3", "Priya books the accessibility review", false),
+        weekly_to_do("w-t4", "Move the retro to the week after launch", false),
+        weekly_block("w-quote", "quote", json!([["If it is not in the notes, it was not decided."]])),
+        roadmap_block("r-intro", "text", json!([
+            ["Where Atlas goes after "], ["2.0", [["c"]]], [". Ordered by quarter; everything past Q2 is a direction, not a promise."],
+        ])),
+        roadmap_block("r-h-q1", "header", json!([["Q1 · Atlas 2.0"]])),
+        roadmap_block("r-q1-1", "bulleted_list", json!([["Offline mode for every page type"]])),
+        roadmap_block("r-q1-2", "bulleted_list", json!([["Sharing v2 with guest roles"]])),
+        roadmap_block("r-q1-3", "bulleted_list", json!([["Migration from 1.x in one click"]])),
+        roadmap_block("r-h-q2", "header", json!([["Q2 · Search"]])),
+        roadmap_block("r-q2-1", "bulleted_list", json!([["Search that answers in under 50 ms on a cold start"]])),
+        roadmap_block("r-q2-2", "bulleted_list", json!([["Filters for owner, date and teamspace"]])),
+        roadmap_block("r-h-h2", "header", json!([["Second half"]])),
+        roadmap_block("r-h2-1", "bulleted_list", json!([["Public API with webhooks"]])),
+        roadmap_block("r-h2-2", "bulleted_list", json!([["Templates gallery, curated by the design team"]])),
+        roadmap_block("r-h2-3", "bulleted_list", json!([["A real "], ["undo history", [["b"]]], [" across devices"]])),
+        roadmap_block("r-div", "divider", json!([])),
+        roadmap_block("r-quote", "quote", json!([["Fewer features, each one finished."]])),
         row("t-1", "Final QA pass on sync", "prog", &["eng"], "theo", "2027-03-02", "8"),
         row("t-2", "Write the migration guide", "review", &["docs"], "priya", "2027-02-27", "5"),
         row("t-3", "Record the product walkthrough", "todo", &["mkt", "design"], "mara", "2027-03-05", "3"),

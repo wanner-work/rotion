@@ -34,6 +34,9 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("move-prompt", move_prompt),
         ("showcase", crate::showcase_scene::page),
         ("showcase-db", crate::showcase_scene::database),
+        ("showcase-weekly", crate::showcase_scene::weekly),
+        ("showcase-roadmap", crate::showcase_scene::roadmap),
+        ("showcase-toggle", crate::showcase_scene::toggle_closed),
         ("move-prompt-dark-error", move_prompt_error),
     ]
 }

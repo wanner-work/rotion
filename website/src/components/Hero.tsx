@@ -1,5 +1,5 @@
-import AppFrame from '@/components/AppFrame'
 import DownloadButton from '@/components/DownloadButton'
+import InteractiveShowcase from '@/components/InteractiveShowcase'
 import { ButtonLink } from '@/components/ui/button'
 import LINKS from '@/constants/LINKS'
 
@@ -53,10 +53,7 @@ export default function Hero({ version, downloadMB }: Props) {
         </p>
       </div>
       <div className="relative mt-16 md:mt-20">
-        <AppFrame
-          src="./screens/showcase.webp"
-          alt="Rotion with a launch plan page open: sidebar with favourites, teamspaces and private pages, four tabs, headings, to-dos, a callout and a toggle."
-        />
+        <InteractiveShowcase />
       </div>
     </section>
   )
