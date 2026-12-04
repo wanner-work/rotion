@@ -171,8 +171,9 @@ Gatekeeper.
 Installed apps (`crates/notion-update`, `app/src/updater.rs`, after opencode-rune's updater)
 read `releases/latest/download/latest.json` 10 s after launch and every two hours, check
 the signature against the public key compiled in, download and verify the zip (size,
-SHA-256, bundle id, version, code signature) in the background, then show **Restart to
-update** in the titlebar; quitting installs it too. **Rotion › Check for Updates…**
+SHA-256, bundle id, version, code signature) in the background, then show the **Update**
+button (orange, glow, a sweeping shine; scene `update-ready`) at the titlebar's right edge:
+a click restarts into the new version, and quitting installs it too. **Rotion › Check for Updates…**
 checks at once. Versions with a pre-release part (`0.2.0-beta.1`) become GitHub
 pre-releases, which apps ignore.
 
@@ -182,6 +183,12 @@ pre-releases, which apps ignore.
   the GitHub secret; without it no update can be published. A new key
   (`cargo run -p notion-update --bin notion-release -- keygen`) only reaches apps built
   with its public key.
+- After an update, the first launch shows **What's new** (`app/src/whats_new.rs`, scene
+  `whats-new`): the bullets of every GitHub release since the version that ran last
+  (`<data dir>/last-version`), read from the public releases API (`notion_update::notes`;
+  `Website:` / `Social image:` lines are dropped). Release notes are the commit subjects, so a
+  subject like `Title: detail` reads best there. Without `last-version` (fresh install) nothing
+  shows, unless a user's data exists: then only the current release.
 - Test locally: `NOTION_RUNE_UPDATE_FEED=http://127.0.0.1:8000/latest.json` and
   `NOTION_RUNE_UPDATE_INITIAL_DELAY_MS=1000`; `NOTION_RUNE_DISABLE_UPDATES=1` turns it off.
 - A bare `cargo run` binary never updates; neither does an app outside a writable folder

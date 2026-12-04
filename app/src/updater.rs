@@ -56,6 +56,8 @@ pub struct Updater {
     /// The bundle's icon, decoded for the move dialog.
     pub app_icon: Option<rune::Image>,
     icon_cache: Option<rune::ImageCache>,
+    /// The "What's new" dialog after an update, and its notes worker.
+    pub whats_new: crate::whats_new::WhatsNew,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,7 +111,8 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
             })
             .ok();
     }
-    let mut changed = drain(s, tx);
+    let mut changed = crate::whats_new::poll(s, tx);
+    changed |= drain(s, tx);
     let u = &mut s.updater;
     if let Some(due) = u.next_check {
         if now >= due && !u.busy() && !matches!(u.status, Status::Ready { .. }) {
@@ -142,7 +145,11 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
                     }
                     _ => log::info!("updater: off (not running from an app bundle, or disabled)"),
                 }
+                let updates_on = bundle.is_some() && !notion_update::disabled();
                 u.bundle = bundle;
+                if updates_on {
+                    crate::whats_new::start(s);
+                }
                 if show_move {
                     show_move_prompt(s, icon);
                 }

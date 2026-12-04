@@ -5,7 +5,7 @@ use crate::state::AppState;
 use crate::tabs::Location;
 use notion_ui::style::HOVER_FADE;
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
-use rune::{Color, Cursor, Cx, El, row, text};
+use rune::{Beat, Color, Cursor, Cx, Easing, El, Sequence, row, text};
 
 pub const TITLEBAR_H: f32 = 36.0;
 /// The traffic lights' distance from the window's top edge.
@@ -177,37 +177,95 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(history_nav(s, pal))
 }
 
-/// "Restart to update" once an update is staged; "Update available" (opens the release page) when
-/// this bundle can't replace itself.
+const UPDATE_H: f32 = 26.0;
+const UPDATE_RADIUS: f32 = 7.0;
+/// The shine's band width and its travel across the button (clipped by it).
+const SHINE_W: f32 = 56.0;
+const SHINE_TRAVEL: f32 = 140.0;
+/// A light sweeps across the button, then rests: noticeable, never busy.
+static UPDATE_SHINE: [Beat; 3] = [
+    Beat::new(0.0).translate(-SHINE_W, 0.0),
+    Beat::new(0.9).translate(SHINE_TRAVEL, 0.0).easing(Easing::EASE_IN_OUT),
+    Beat::new(4.2).translate(SHINE_TRAVEL, 0.0),
+];
+/// The arrow hops up in its badge once per period, in step with the shine.
+static UPDATE_HOP: [Beat; 5] = [
+    Beat::new(0.0),
+    Beat::new(0.18).translate(0.0, -2.5).easing(Easing::EASE_OUT),
+    Beat::new(0.42).translate(0.0, 0.5).easing(Easing::EASE_IN_OUT),
+    Beat::new(0.6).easing(Easing::EASE_OUT),
+    Beat::new(4.2),
+];
+
+/// A vivid orange button at the titlebar's right edge once a newer release is known: an orange glow, a top-lit rim, an arrow badge that hops and a light that sweeps
+/// across it every few seconds. Just "Update"; the tooltip names the version and says what a click does
+/// (restart into the staged build, or open the release page when this bundle can't replace itself).
 fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
     use crate::updater::Status;
-    let (label, help, primary) = match &s.updater.status {
-        Status::Ready { version } => ("Restart to update".to_owned(), format!("Rotion {version} is ready to install"), true),
-        Status::Blocked { version, why } => (format!("Update {version} available"), why.clone(), false),
+    let (version, help, glyph) = match &s.updater.status {
+        Status::Ready { version } => (version.clone(), format!("Rotion {version} is ready. Click to restart and update."), &icons::ARROW_UP),
+        Status::Blocked { version, why } => (version.clone(), format!("Rotion {version} is available. {why}"), &icons::ARROW_UP_RIGHT),
         _ => return None,
     };
-    let (fill, hover, color) = if primary {
-        (pal.button, pal.button.alpha(0.86), pal.button_text)
-    } else {
-        (pal.hover, pal.active, pal.text_muted)
-    };
+    // The login screen's orange (the app icon's), solid: no gradient.
+    let brand = crate::session::Brand::new(pal.dark);
+    let (fill, glow) = (brand.accent, brand.accent);
+    let right = std::f32::consts::FRAC_PI_2;
+    let badge = row()
+        .key("update-badge")
+        .size(16.0, 18.0)
+        .center()
+        .child(
+            row()
+                .key("update-arrow")
+                .sequence(Sequence::new(&UPDATE_HOP).repeating())
+                .child(icons::ic(glyph, 14.0, Color::WHITE).icon_stroke_scale(1.3)),
+        );
+    let shine = row()
+        .key("update-shine")
+        .absolute(0.0, 0.0)
+        .size(SHINE_W, UPDATE_H)
+        .linear_gradient(right, [
+            (0.0, Color::WHITE.alpha(0.0)),
+            (0.5, Color::WHITE.alpha(0.38)),
+            (1.0, Color::WHITE.alpha(0.0)),
+        ])
+        .sequence(Sequence::new(&UPDATE_SHINE).repeating())
+        .inert()
+        .a11y_hidden();
+    // Hovering lifts the whole button a little brighter.
+    let lift = row()
+        .key("update-lift")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::WHITE.alpha(0.14))
+        .group_opacity(0.0, 1.0)
+        .opacity_motion(HOVER_FADE)
+        .inert()
+        .a11y_hidden();
     Some(
         row()
             .key("update-button")
-            .h(24.0)
-            .px(10.0)
-            .ml(6.0)
+            .h(UPDATE_H)
+            .pl(8.0)
+            .pr(10.0)
+            .ml(8.0)
+            .gap(5.0)
             .center_y()
-            .radius(6.0)
+            .radius(UPDATE_RADIUS)
             .fill(fill)
-            .hover_fill(hover)
+            .hover_fill(brand.accent_hover)
             .hover_motion(HOVER_FADE, HOVER_FADE)
+            .border_gradient(1.0, Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.0))
+            .shadow(4.0, 14.0, glow.alpha(if pal.dark { 0.6 } else { 0.45 }))
+            .shadow(1.0, 2.0, Color::BLACK.alpha(0.12))
+            .hover_group()
+            .press_scale(0.95)
             .role("button")
-            .label(label.clone())
+            .label(format!("Update to {version}"))
             .help(help)
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.0, 1.0, pal.accent.alpha(0.42))
+            .focus_ring(2.0, 2.0, glow.alpha(0.45))
             .cursor(Cursor::Pointer)
             .no_window_drag()
             .on_press_tx(|s: &mut AppState, tx| match s.updater.status.clone() {
@@ -215,7 +273,19 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
                 crate::updater::Status::Blocked { version, .. } => crate::updater::open_release_page(&version),
                 _ => {}
             })
-            .child(text(label).font(T::CHROME_MEDIUM).color(color)),
+            // Shine and hover light in their own clipped layer, so the glow outside stays.
+            .child(
+                row()
+                    .key("update-fx")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .clip_rounded(UPDATE_RADIUS)
+                    .inert()
+                    .a11y_hidden()
+                    .child(lift)
+                    .child(shine),
+            )
+            .child(badge)
+            .child(text("Update").font(T::CHROME_MEDIUM).color(Color::WHITE)),
     )
 }
 
@@ -337,6 +407,7 @@ fn tab(
                 s.tabs.activate(index);
                 s.restore_active_scroll(tx);
                 s.open_current_page(tx);
+                s.persist_tabs();
                 tx.instant();
             }
         });
@@ -391,6 +462,19 @@ pub fn close_tab(s: &mut AppState, index: usize, tx: &mut rune::Tx) {
     tx.instant();
 }
 
+/// ⌘⇧T: reopens the most recently closed tab and shows it.
+pub fn reopen_closed_tab(s: &mut AppState, tx: &mut rune::Tx) {
+    s.tab_menu = None;
+    s.tab_drag = None;
+    if !s.tabs.reopen_closed() {
+        return;
+    }
+    s.restore_active_scroll(tx);
+    s.open_current_page(tx);
+    s.persist_tabs();
+    tx.instant();
+}
+
 /// A tab dragged along the strip; it lands before slot `target` on release.
 #[derive(Clone, Debug)]
 pub struct TabDrag {
@@ -407,7 +491,6 @@ fn drop_slot(s: &AppState) -> Option<usize> {
     (drag.moved && target != drag.source && target != drag.source + 1).then_some(target)
 }
 
-                s.persist_tabs();
 fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut rune::Tx) {
     if event.cancelled() {
         s.tab_drag = None;
@@ -462,19 +545,6 @@ fn pick_slot(point: [f32; 2], release: bool, tx: &mut rune::Tx) {
         }
         tx.instant();
     });
-/// ⌘⇧T: reopens the most recently closed tab and shows it.
-pub fn reopen_closed_tab(s: &mut AppState, tx: &mut rune::Tx) {
-    s.tab_menu = None;
-    s.tab_drag = None;
-    if !s.tabs.reopen_closed() {
-        return;
-    }
-    s.restore_active_scroll(tx);
-    s.open_current_page(tx);
-    s.persist_tabs();
-    tx.instant();
-}
-
 }
 
 /// A tab's context menu: pin or unpin, close.

@@ -596,23 +596,23 @@ const TOKEN_STEPS: [&str; 3] = [
 
 /// The website's brand tokens (website/DESIGN.md), with a light counterpart: near-black
 /// or near-white page, hairline borders, three greys and the Rune orange of the app icon.
-struct Brand {
-    dark: bool,
-    bg: Color,
-    surface: Color,
-    surface_2: Color,
-    line: Color,
-    line_strong: Color,
-    fg: Color,
-    fg_2: Color,
-    fg_3: Color,
-    accent: Color,
-    accent_hover: Color,
-    on_accent: Color,
+pub(crate) struct Brand {
+    pub dark: bool,
+    pub bg: Color,
+    pub surface: Color,
+    pub surface_2: Color,
+    pub line: Color,
+    pub line_strong: Color,
+    pub fg: Color,
+    pub fg_2: Color,
+    pub fg_3: Color,
+    pub accent: Color,
+    pub accent_hover: Color,
+    pub on_accent: Color,
 }
 
 impl Brand {
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         let c = |s: &str| rune::color::hex(s).expect("brand colour");
         if dark {
             Self {
@@ -649,7 +649,7 @@ impl Brand {
 }
 
 /// System type, as on the website: SF Pro, set tight for display sizes.
-fn brand_type(size: f32, weight: f32, line: f32, tracking_em: f32) -> rune::TextStyle {
+pub(crate) fn brand_type(size: f32, weight: f32, line: f32, tracking_em: f32) -> rune::TextStyle {
     rune::TextStyle::new(size, weight)
         .family(rune::tok::Family::Named("System Font"))
         .lh(line)
@@ -657,7 +657,7 @@ fn brand_type(size: f32, weight: f32, line: f32, tracking_em: f32) -> rune::Text
 }
 
 /// The app icon (website/public/icon.png), decoded once.
-fn app_icon_pixels() -> &'static rune::image::Pixels {
+pub(crate) fn app_icon_pixels() -> &'static rune::image::Pixels {
     static ICON: std::sync::LazyLock<rune::image::Pixels> = std::sync::LazyLock::new(|| {
         let pixels = rune::image::Pixels::new();
         if let Ok(rgba) = rune::image::png_rgba8(include_bytes!("../icon/onboarding-icon.png")) {
@@ -671,7 +671,7 @@ fn app_icon_pixels() -> &'static rune::image::Pixels {
 
 /// The faint construction grid behind the hero (the grid drawn on the app icon), fading out
 /// towards the edges like the website's masked hero grid.
-fn hero_grid(size: [f32; 2], line: Color) -> rune::Shape {
+pub(crate) fn hero_grid(size: [f32; 2], line: Color) -> rune::Shape {
     const CELL: f32 = 56.0;
     const STEPS: usize = 4;
     const PIECE: f32 = CELL / STEPS as f32;

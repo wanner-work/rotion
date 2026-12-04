@@ -27,6 +27,7 @@ mod tabs;
 mod titlebar;
 mod toasts;
 mod updater;
+mod whats_new;
 mod writes;
 
 mod sync;
@@ -91,13 +92,13 @@ fn main() {
                 .keys_first(),
         )
         .menu_item(
-        .menu_item(
             rune::MenuItem::new("Reopen Closed Tab", menu_reopen_closed_tab)
                 .id("reopen-closed-tab")
                 .menu("File")
                 .key_equivalent(shortcut("cmd+shift+t"))
                 .keys_first(),
         )
+        .menu_item(
             rune::MenuItem::new("New Subpage", menu_new_subpage)
                 .id("new-subpage")
                 .menu("File")
@@ -205,10 +206,10 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     } else if event.is_command('\\') {
         menu_toggle_sidebar(s, tx);
         true
-    } else if event.is_command('t') {
     } else if event.is_command('t') && event.mods.shift {
         menu_reopen_closed_tab(s, tx);
         true
+    } else if event.is_command('t') {
         menu_new_tab(s, tx);
         true
     } else if event.is_command('w') {
@@ -262,12 +263,12 @@ fn menu_close_tab(s: &mut AppState, tx: &mut Tx) {
     titlebar::close_tab(s, s.tabs.active, tx);
 }
 
-fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
 /// ⌘⇧T: reopens the most recently closed tab.
 fn menu_reopen_closed_tab(s: &mut AppState, tx: &mut Tx) {
     titlebar::reopen_closed_tab(s, tx);
 }
 
+fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
     s.new_subpage(tx);
 }
 

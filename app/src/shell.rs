@@ -18,8 +18,12 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Phase::Ready => shell(s, cx, pal),
     };
     // "Move to Applications?" sits over every phase (it shows at launch, often before login).
-    match crate::move_prompt::overlay(s, pal) {
-        Some(overlay) => col().key("move-host").w_full().h_full().child(base.grow(1.0)).child(overlay),
+    if let Some(overlay) = crate::move_prompt::overlay(s, pal) {
+        return col().key("move-host").w_full().h_full().child(base.grow(1.0)).child(overlay);
+    }
+    // "What's new" after an update, once the workspace is open.
+    match crate::whats_new::overlay(s, pal.dark).filter(|_| s.phase == Phase::Ready) {
+        Some(overlay) => col().key("whats-new-host").w_full().h_full().child(base.grow(1.0)).child(overlay),
         None => base,
     }
 }
