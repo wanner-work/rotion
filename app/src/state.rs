@@ -279,6 +279,19 @@ impl AppState {
         }
     }
 
+    /// The app is ending (window closed, ⌘Q, update restart): saves the tab strip and waits
+    /// until the store has committed everything queued. Rune ends the process with a fast exit
+    /// that drops nothing, so writes still waiting in the store's batch would be lost (tabs and
+    /// pins reset on the next launch).
+    pub fn save_for_exit(&mut self) {
+        self.persist_tabs();
+        if let Some(store) = self.store.as_ref()
+            && let Err(error) = store.flush()
+        {
+            log::warn!("store flush on exit failed: {error}");
+        }
+    }
+
     /// Makes `tabs` the active workspace's: when they belong to another workspace, they are
     /// parked under that one and the active workspace's own strip (tabs, history, pins,
     /// scroll) comes back, or one empty tab. Tabs not yet tied to a workspace (first launch,
@@ -289,7 +302,21 @@ impl AppState {
         if self.tabs_space.as_deref() == Some(space.as_str()) {
             return false;
         }
+        // Remember the workspace, so the next launch restores its strip straight away instead
+        // of starting from the legacy one (which would then overwrite the saved strip).
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.kv_set("active_space", &serde_json::to_string(&space).unwrap_or_default());
+            store.kv_delete("tabs");
+        }
         if self.tabs_space.is_none() {
+            // The workspace's own saved strip wins over a legacy one (launched without a
+            // remembered workspace); only a workspace without one adopts the legacy tabs.
+            if let Some(own) = self.parked_tabs.remove(&space) {
+                self.tabs = Tabs::restore(own);
+                self.tabs_space = Some(space);
+                self.persist_tabs();
+                return true;
+            }
             self.tabs_space = Some(space);
             self.persist_tabs();
             return false;
@@ -446,5 +473,54 @@ mod pending_merge_tests {
         let store = state.store.as_ref().unwrap().handle().clone();
         store.flush().unwrap();
         assert_eq!(store.load_all_records().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn exit_commits_tabs_and_pins_before_the_process_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::new();
+        state.store = Some(notion_store::Store::open(dir.path()).unwrap());
+        state.tabs_space = Some("space".into());
+        state.tabs.open(crate::tabs::Location::Page("a".into()));
+        state.tabs.open_new(crate::tabs::Location::Page("b".into()));
+        state.tabs.set_pinned(1, true);
+        state.save_for_exit();
+        // Read straight from disk, as the next launch does: nothing may still wait in the batch.
+        let json = state.store.as_ref().unwrap().handle().kv_get(TABS_BY_SPACE).unwrap().unwrap();
+        let all: std::collections::BTreeMap<String, crate::tabs::TabsSnapshot> = serde_json::from_str(&json).unwrap();
+        let restored = Tabs::restore(serde_json::from_str(&serde_json::to_string(&all["space"]).unwrap()).unwrap());
+        assert_eq!(restored.tabs.len(), 2);
+        assert!(restored.tabs[0].pinned);
+        assert_eq!(restored.tabs[0].current().unwrap().location, crate::tabs::Location::Page("b".into()));
+        assert_eq!(restored.active, 0, "the pinned tab was active and stays so");
+    }
+
+    /// A launch without a remembered workspace starts from the legacy strip; once the workspace
+    /// is known its own saved strip comes back instead of being overwritten by the legacy one,
+    /// and the workspace is remembered for the next launch.
+    #[test]
+    fn saved_workspace_strip_beats_a_stale_legacy_one() {
+        use crate::tabs::Location;
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::new();
+        state.store = Some(notion_store::Store::open(dir.path()).unwrap());
+        let mut saved = Tabs::default();
+        saved.open(Location::Page("a".into()));
+        saved.open_new(Location::Page("b".into()));
+        saved.set_pinned(1, true);
+        state.parked_tabs.insert("space".into(), saved.snapshot());
+        state.tabs = Tabs::default();
+        state.tabs.open(Location::Page("stale".into()));
+        state.active_space = Some("space".into());
+
+        assert!(state.adopt_space_tabs(), "the strip was replaced");
+        let ids: Vec<_> = state.tabs.tabs.iter().map(|t| t.current().unwrap().location.page_id().to_owned()).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert!(state.tabs.tabs[0].pinned);
+
+        state.save_for_exit();
+        let store = state.store.as_ref().unwrap().handle().clone();
+        assert_eq!(store.kv_get("active_space").unwrap().as_deref(), Some("\"space\""));
+        assert_eq!(store.kv_get("tabs").unwrap(), None, "the legacy strip is gone");
     }
 }

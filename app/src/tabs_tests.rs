@@ -196,3 +196,41 @@ fn pins_survive_a_restore() {
     let old: TabsSnapshot = serde_json::from_str(r#"{"entries":[[[{"location":{"Page":"a"}}],0]],"active":0}"#).unwrap();
     assert!(!Tabs::restore(old).tabs[0].pinned);
 }
+
+/// ⌘⇧T brings closed tabs back most recent first, in their old slot, with their history.
+#[test]
+fn reopen_closed_tabs_in_order_with_history() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.open_new(page("b"));
+    tabs.active_tab_mut().unwrap().navigate(page("b2"));
+    tabs.open_new(page("c"));
+    tabs.close(1); // b → b2
+    tabs.close(1); // c
+    assert_eq!(tabs.tabs.len(), 1);
+    assert!(tabs.reopen_closed());
+    assert_eq!(tabs.tabs.len(), 2);
+    assert_eq!(tabs.active, 1);
+    assert_eq!(tabs.active_tab().unwrap().current().unwrap().location, page("c"));
+    assert!(tabs.reopen_closed());
+    assert_eq!(tabs.active, 1, "back in its old slot, before c");
+    let tab = tabs.active_tab_mut().unwrap();
+    assert_eq!(tab.current().unwrap().location, page("b2"));
+    assert_eq!(tab.go(false).unwrap().location, page("b"), "history comes back too");
+    assert!(!tabs.reopen_closed(), "nothing left");
+    assert_eq!(tabs.tabs.len(), 3);
+}
+
+/// Closing the last tab leaves an empty one; ⌘⇧T replaces it instead of adding a tab.
+#[test]
+fn reopen_replaces_the_empty_tab_left_by_closing_the_last() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.close(0);
+    assert!(tabs.tabs[0].entries.is_empty());
+    tabs.close(0); // the empty tab is not remembered
+    assert!(tabs.reopen_closed());
+    assert_eq!(tabs.tabs.len(), 1);
+    assert_eq!(tabs.active_tab().unwrap().current().unwrap().location, page("a"));
+    assert!(!tabs.reopen_closed());
+}

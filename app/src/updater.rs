@@ -155,8 +155,7 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
                         match finish {
                             Some(Ok(())) => {
                                 log::info!("moved to {}; restarting there", moved.display());
-                                s.tabs.save_active_scroll();
-                                s.persist_tabs();
+                                s.save_for_exit();
                                 tx.quit();
                                 return true;
                             }
@@ -287,8 +286,7 @@ pub fn menu_check(s: &mut AppState, tx: &mut Tx) {
 /// The titlebar's button: swap the staged bundle in and start it again once this process exits.
 pub fn restart_to_update(s: &mut AppState, tx: &mut Tx) {
     let (Some(bundle), Some(staged)) = (s.updater.bundle.clone(), s.updater.staged.take()) else { return };
-    s.tabs.save_active_scroll();
-    s.persist_tabs();
+    s.save_for_exit();
     match bundle.apply(&staged).and_then(|()| bundle.spawn_relaunch_helper()) {
         Ok(()) => {
             log::info!("updater: {} is in place; restarting", staged.version);

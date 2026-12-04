@@ -107,6 +107,10 @@ another. All strips are stored in one kv value (`tabs_by_space`), read by the st
 the last workspace is restored at launch (`AppState::adopt_space_tabs`; test:
 `cargo test -p rotion switching_workspaces`).
 
+⌘⇧T (File › Reopen Closed Tab) reopens the most recently closed tab in its old slot, with its
+history, scroll and pin; up to 25 closed tabs per workspace, not kept across launches or
+workspace switches (`Tabs::reopen_closed`; test: `cargo test -p rotion reopen`).
+
 Dragging a block by its ⋮⋮ handle picks the drop position by the pointer's height only, as in
 Notion: the blue line follows also when the pointer moves up the margin beside the blocks or
 right of the text (`drag_probe_x` in `crates/notion-editor/src/render/gutter_view.rs`; test:

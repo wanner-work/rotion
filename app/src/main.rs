@@ -91,6 +91,13 @@ fn main() {
                 .keys_first(),
         )
         .menu_item(
+        .menu_item(
+            rune::MenuItem::new("Reopen Closed Tab", menu_reopen_closed_tab)
+                .id("reopen-closed-tab")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+shift+t"))
+                .keys_first(),
+        )
             rune::MenuItem::new("New Subpage", menu_new_subpage)
                 .id("new-subpage")
                 .menu("File")
@@ -122,11 +129,11 @@ fn main() {
         .on_modifiers(|s: &mut AppState, mods: rune::Mods, _| {
             s.cmd_held = mods.cmd;
         })
-        .on_close(|s: &mut AppState, _| {
-            s.tabs.save_active_scroll();
-            s.persist_tabs();
-        })
-        .on_quit(|s: &mut AppState, _| updater::install_on_quit(s));
+        .on_close(|s: &mut AppState, _| s.save_for_exit())
+        .on_quit(|s: &mut AppState, _| {
+            s.save_for_exit();
+            updater::install_on_quit(s);
+        });
 
     // The first frame is up: start the slow work (keychain, store) now,
     // never before.
@@ -199,6 +206,9 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         menu_toggle_sidebar(s, tx);
         true
     } else if event.is_command('t') {
+    } else if event.is_command('t') && event.mods.shift {
+        menu_reopen_closed_tab(s, tx);
+        true
         menu_new_tab(s, tx);
         true
     } else if event.is_command('w') {
@@ -253,6 +263,11 @@ fn menu_close_tab(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
+/// ⌘⇧T: reopens the most recently closed tab.
+fn menu_reopen_closed_tab(s: &mut AppState, tx: &mut Tx) {
+    titlebar::reopen_closed_tab(s, tx);
+}
+
     s.new_subpage(tx);
 }
 

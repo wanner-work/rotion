@@ -115,16 +115,30 @@ impl Tab {
     }
 }
 
+/// A closed tab ⌘⇧T can bring back: its history, where it stood and whether it was pinned.
+#[derive(Clone, Debug)]
+struct ClosedTab {
+    entries: Vec<Entry>,
+    cursor: usize,
+    pinned: bool,
+    index: usize,
+}
+
+/// How many closed tabs ⌘⇧T remembers.
+const CLOSED_MAX: usize = 25;
+
 /// The tab strip's model.
 pub struct Tabs {
     pub tabs: Vec<Tab>,
     pub active: usize,
     next_id: u64,
+    /// Recently closed tabs, most recent last (⌘⇧T reopens them).
+    closed: Vec<ClosedTab>,
 }
 
 impl Default for Tabs {
     fn default() -> Self {
-        Tabs { tabs: Vec::new(), active: 0, next_id: 1 }
+        Tabs { tabs: Vec::new(), active: 0, next_id: 1, closed: Vec::new() }
     }
 }
 
@@ -171,7 +185,22 @@ impl Tabs {
         if index >= self.tabs.len() {
             return None;
         }
+        if index == self.active {
+            self.save_active_scroll();
+        }
         let closed = self.tabs.remove(index);
+        // An empty tab (nothing opened yet) is not worth bringing back.
+        if !closed.entries.is_empty() {
+            self.closed.push(ClosedTab {
+                entries: closed.entries.clone(),
+                cursor: closed.cursor,
+                pinned: closed.pinned,
+                index,
+            });
+            if self.closed.len() > CLOSED_MAX {
+                self.closed.remove(0);
+            }
+        }
         if self.tabs.is_empty() {
             self.tabs.push(Tab::new(self.next_id, None));
             self.next_id += 1;
@@ -181,6 +210,36 @@ impl Tabs {
             tab.editor.restore_scroll();
         }
         Some(closed.id)
+    }
+
+    /// ⌘⇧T: reopens the most recently closed tab where it was, with its history and
+    /// scroll, and selects it. An empty tab left from closing the last one is replaced.
+    /// Returns whether there was one.
+    pub fn reopen_closed(&mut self) -> bool {
+        let Some(closed) = self.closed.pop() else { return false };
+        self.save_active_scroll();
+        if self.tabs.len() == 1 && self.tabs[0].entries.is_empty() {
+            self.tabs.clear();
+        }
+        let mut tab = Tab::new(self.next_id, None);
+        self.next_id += 1;
+        tab.cursor = closed.cursor.min(closed.entries.len().saturating_sub(1));
+        tab.entries = closed.entries;
+        tab.pinned = closed.pinned;
+        tab.rebind_editor();
+        // Back in its old slot, within its group (pinned tabs come first).
+        let pinned = self.pinned_count();
+        let slot = if tab.pinned {
+            closed.index.min(pinned)
+        } else {
+            closed.index.clamp(pinned, self.tabs.len())
+        };
+        self.tabs.insert(slot, tab);
+        self.active = slot;
+        if let Some(tab) = self.active_tab() {
+            tab.editor.restore_scroll();
+        }
+        true
     }
 
     /// Switch to tab `index`, keeping the old tab's scroll and restoring the new one's.

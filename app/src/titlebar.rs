@@ -407,6 +407,7 @@ fn drop_slot(s: &AppState) -> Option<usize> {
     (drag.moved && target != drag.source && target != drag.source + 1).then_some(target)
 }
 
+                s.persist_tabs();
 fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut rune::Tx) {
     if event.cancelled() {
         s.tab_drag = None;
@@ -461,6 +462,19 @@ fn pick_slot(point: [f32; 2], release: bool, tx: &mut rune::Tx) {
         }
         tx.instant();
     });
+/// ⌘⇧T: reopens the most recently closed tab and shows it.
+pub fn reopen_closed_tab(s: &mut AppState, tx: &mut rune::Tx) {
+    s.tab_menu = None;
+    s.tab_drag = None;
+    if !s.tabs.reopen_closed() {
+        return;
+    }
+    s.restore_active_scroll(tx);
+    s.open_current_page(tx);
+    s.persist_tabs();
+    tx.instant();
+}
+
 }
 
 /// A tab's context menu: pin or unpin, close.
