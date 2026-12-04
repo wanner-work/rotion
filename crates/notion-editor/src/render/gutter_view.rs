@@ -41,20 +41,49 @@ pub(crate) fn pick_block<S: 'static>(
             state.editor.page_id(),
             &state.env.toggles_open,
         );
+        // Rows nested in a toggle, callout or quote carry only their memo key
+        // (`<root>:row:<id>:<n>`); top-level rows are keyed by their id. Topmost first, so
+        // the innermost row under the pointer wins over the group around it.
+        let row_id = |key: &'_ str| -> Option<String> {
+            let id = match key.rsplit_once(":row:") {
+                Some((_, rest)) => rest.rsplit_once(':').map_or(rest, |(id, _)| id),
+                None => key,
+            };
+            (ids.iter().any(|v| v == id)
+                && id != state.editor.page_id()
+                && !within(state.records, id, &source))
+                .then(|| id.to_owned())
+        };
         if let Some((target, rect)) = picked
             .iter()
-            .filter_map(|p| p.key().map(|key| (key, p.rect())))
-            .find(|(key, _)| {
-                ids.iter().any(|id| id == key) && *key != source && *key != state.editor.page_id()
-            })
+            .find_map(|p| p.key().and_then(row_id).map(|id| (id, p.rect())))
         {
-            // Nesting only into containers (lists, to-dos, toggles), and only when the
-            // pointer is clearly right of the target's text start; anywhere else the drop
-            // goes between blocks, as in Notion. Beside the column it never nests.
-            let container = state.records.block(target).is_some_and(|b| {
-                matches!(b.block_type(), "bulleted_list" | "numbered_list" | "to_do" | "toggle")
+            // Nesting into blocks that take children (text, lists, to-dos, toggles, toggle
+            // headings, callouts and quotes) when the pointer is clearly right of the target's
+            // text start, or over an empty toggle's "drop blocks inside" hint; anywhere else
+            // the drop goes between blocks, as in Notion. Beside the column it never nests.
+            let block = state.records.block(&target);
+            let container = block.is_some_and(|b| {
+                matches!(
+                    b.block_type(),
+                    "text" | "bulleted_list" | "numbered_list" | "to_do" | "toggle" | "callout" | "quote"
+                ) || b.format()["toggleable"].as_bool() == Some(true)
             });
-            let side = if container && over_column && point[0] > rect[0] + M::LIST_INDENT + 20.0 {
+            // The first line of a callout or quote with children sits inside its box: below
+            // its middle the drop stays in the box, as the box's first child.
+            let box_head = block.is_some_and(|b| {
+                matches!(b.block_type(), "callout" | "quote") && b.content_ids().next().is_some()
+            });
+            let text_left = picked
+                .iter()
+                .find(|p| p.key() == Some(format!("text-{target}").as_str()))
+                .map(|p| p.rect()[0]);
+            let on_hint = picked
+                .iter()
+                .any(|p| p.key() == Some(format!("toggle-empty-row-{target}").as_str()));
+            let indented = text_left.is_some_and(|left| point[0] > left + M::LIST_INDENT);
+            let lower = point[1] >= rect[1] + rect[3] / 2.0;
+            let side = if container && (on_hint || (over_column && indented) || (box_head && lower)) {
                 DropSide::Child
             } else if point[1] < rect[1] + rect[3] / 2.0 {
                 DropSide::Before
@@ -63,7 +92,7 @@ pub(crate) fn pick_block<S: 'static>(
             };
             state.editor.block_drag = Some(BlockDrag {
                 source,
-                target: target.to_owned(),
+                target,
                 side,
             });
             tx.instant();
@@ -71,18 +100,42 @@ pub(crate) fn pick_block<S: 'static>(
     });
 }
 
+/// Whether `id` is `ancestor` or nested in it: a block never drops into itself (a callout
+/// dragged by its first line never targets the lines inside it).
+fn within(records: &notion_model::RecordMap, id: &str, ancestor: &str) -> bool {
+    let mut current = Some(id);
+    for _ in 0..64 {
+        let Some(at) = current else { return false };
+        if at == ancestor {
+            return true;
+        }
+        current = records
+            .block(at)
+            .filter(|b| b.parent_table() == Some("block"))
+            .and_then(|b| b.parent_id());
+    }
+    false
+}
+
 /// Top offset that centers the gutter buttons on the block's FIRST text line,
 /// below a heading's top margin (Notion aligns +/⋮⋮ with the heading text).
 fn handle_top(kind: &str, space_top: f32) -> f32 {
-    let line = match kind {
+    if kind == "divider" {
+        return (M::DIVIDER_HEIGHT - M::HANDLE_HEIGHT) / 2.0;
+    }
+    space_top + M::BLOCK_PADDING_Y + (first_line_height(kind) - M::HANDLE_HEIGHT) / 2.0
+}
+
+/// Height of a block's first text line: markers (a toggle heading's chevron) and the
+/// gutter buttons center on it.
+pub(super) fn first_line_height(kind: &str) -> f32 {
+    match kind {
         "header" => 39.0,
         "sub_header" => 31.2,
         "sub_sub_header" => 26.0,
         "header_4" => 23.4,
-        "divider" => return (M::DIVIDER_HEIGHT - M::HANDLE_HEIGHT) / 2.0,
         _ => 24.0,
-    };
-    space_top + M::BLOCK_PADDING_Y + (line - M::HANDLE_HEIGHT) / 2.0
+    }
 }
 
 pub(super) fn wrap<S: 'static>(
@@ -122,7 +175,9 @@ pub(super) fn wrap<S: 'static>(
         .child(content);
     if !read_only {
         // A table's row rail sits where the handle would; its handle moves further out.
-        let shift = if r.kind == "table" { -16.0 } else { 0.0 };
+        // Inside a callout's box the buttons move out left of the box, clear of its icon.
+        let shift = if r.kind == "table" { -16.0 } else { 0.0 }
+            - r.callout_inset;
         let id = r.id.clone();
         let root = root_key.to_owned();
         let plus_id = id.clone();
@@ -148,7 +203,9 @@ pub(super) fn wrap<S: 'static>(
                 tx.focus(plus_root.clone(), false);
                 tx.instant();
             });
-        let handle_id = id.clone();
+        // The first line of a callout (v2) is the callout's: its handle drags and opens the
+        // menu of the whole callout, like Notion.
+        let handle_id = r.handle_for.clone().unwrap_or_else(|| id.clone());
         let handle_root = root.clone();
         let handle = row()
             .key(format!("gutter-handle-{id}"))
@@ -226,14 +283,29 @@ pub(super) fn wrap<S: 'static>(
         .as_ref()
         .filter(|d| d.target == r.id && d.source != r.id)
     {
+        // The line starts at the row's own indent (one level deeper when nesting into it),
+        // so a drop beside or into a nested block shows where it ends up.
+        let indent = if r.box_end.is_some() {
+            0.0
+        } else {
+            r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT
+        };
+        // Nested into a callout or quote, the line starts where its text does: a callout
+        // with children draws its first line already inside the box, after the icon.
+        let child = match r.kind.as_str() {
+            "callout" if r.box_end.is_some() => 0.0,
+            "callout" => M::CALLOUT_PADDING + M::CALLOUT_ICON + M::CALLOUT_GUTTER,
+            "quote" => M::QUOTE_BORDER + M::QUOTE_PADDING_LEFT,
+            _ => M::LIST_INDENT,
+        };
         let line = if drag.side == DropSide::Before {
-            el().absolute(0.0, 0.0).w_full().h(2.0)
+            el().pin(Some(indent), Some(0.0), Some(0.0), None).h(2.0)
         } else {
             el().pin(
                 Some(if drag.side == DropSide::Child {
-                    M::LIST_INDENT
+                    indent + child
                 } else {
-                    0.0
+                    indent
                 }),
                 None,
                 Some(0.0),
@@ -243,8 +315,11 @@ pub(super) fn wrap<S: 'static>(
         };
         wrapper = wrapper.child(line.key("block-drop-line").fill(p.accent));
     }
-    if let Some(menu) = menu.as_ref().filter(|menu| menu.id == r.id) {
-        wrapper = wrapper.child(block_menu(r, p, lens, menu));
+    if let Some(menu) = menu
+        .as_ref()
+        .filter(|menu| menu.id == r.id || r.handle_for.as_ref() == Some(&menu.id))
+    {
+        wrapper = wrapper.child(block_menu(p, lens, menu));
     }
     wrapper
 }
@@ -252,7 +327,6 @@ pub(super) fn wrap<S: 'static>(
 /// The block menu surface: leading icons, right-aligned hints and submenu
 /// chevrons, popover styling.
 fn block_menu<S: 'static>(
-    r: &Row,
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     menu: &BlockMenu,
@@ -285,7 +359,7 @@ fn block_menu<S: 'static>(
                     MenuSection::Color,
                 ),
             ] {
-                let id = r.id.clone();
+                let id = menu.id.clone();
                 panel = panel.child(
                     menu_item(
                         p,
@@ -303,7 +377,7 @@ fn block_menu<S: 'static>(
                     }),
                 );
             }
-            let id = r.id.clone();
+            let id = menu.id.clone();
             panel = panel.child(
                 menu_item(
                     p,
@@ -318,7 +392,7 @@ fn block_menu<S: 'static>(
                     tx.instant();
                 }),
             );
-            let id = r.id.clone();
+            let id = menu.id.clone();
             panel = panel.child(
                 menu_item(
                     p,
@@ -337,7 +411,7 @@ fn block_menu<S: 'static>(
         MenuSection::TurnInto => {
             for command in crate::menus::COMMANDS {
                 if command.kind == "table" { continue; }
-                let id = r.id.clone();
+                let id = menu.id.clone();
                 let kind = command.kind;
                 let (icon, _) = command.presentation();
                 panel = panel.child(
@@ -358,7 +432,7 @@ fn block_menu<S: 'static>(
         }
         MenuSection::Color => {
             for color in notion_ui::NOTION_COLORS {
-                let id = r.id.clone();
+                let id = menu.id.clone();
                 let swatch = el()
                     .size(12.0, 12.0)
                     .radius(6.0)
@@ -383,7 +457,7 @@ fn block_menu<S: 'static>(
                 .into_iter()
                 .filter(|c| *c != "default")
             {
-                let id = r.id.clone();
+                let id = menu.id.clone();
                 let value = format!("{color}_background");
                 let key = format!("block-color-{value}");
                 let swatch = el()

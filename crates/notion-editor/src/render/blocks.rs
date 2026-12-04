@@ -43,6 +43,8 @@ pub(super) fn block_view<S: 'static>(
     content_width: f32,
     code_menu: &Option<String>,
     image: &dyn Fn(&str, f32) -> Option<El>,
+    // The icon picker, when it is open on this row (a callout's icon).
+    picker: Option<(&crate::icon::IconPicker, Option<crate::IconHook<S>>)>,
 ) -> El {
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
@@ -117,11 +119,11 @@ pub(super) fn block_view<S: 'static>(
         _ => None,
     };
     if let Some(marker) = marker {
-        // One text line tall (BODY lh 24), centered on that first line like
-        // Notion's markers; numbers share the body baseline.
+        // One text line tall (BODY lh 24, a toggle heading's own line height), centered
+        // on that first line like Notion's markers; numbers share the body baseline.
         let mut mark = row()
             .w(M::MARKER_WIDTH)
-            .h(24.0)
+            .h(super::gutter_view::first_line_height(&r.kind))
             .center_y()
             .key(format!("marker-{}", r.id))
             .child(marker);
@@ -167,7 +169,10 @@ pub(super) fn block_view<S: 'static>(
         // The text of a callout with children sits in the group's box (containers::render).
         "callout" if r.box_end.is_some() => line.child(content),
         // Legacy callouts keep their text on the callout itself; same look as callout v2.
-        "callout" => line.child(super::containers::callout(r, content, p)),
+        "callout" => {
+            let icon = super::icon_view::callout_icon(r, p, lens, read_only, image, document_key, picker);
+            line.child(super::containers::callout(r, content, p, icon))
+        }
         "bookmark" => line.child(bookmark(r, p, lens)),
         "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0))),
         "embed" | "file" | "pdf" | "video" | "image" => {
@@ -250,7 +255,9 @@ pub(super) fn block_view<S: 'static>(
                     crate::input::add_first_child(lens(s), &id, tx.clock());
                     tx.instant();
                 });
-            col().w_full().child(line.child(content)).child(row().w_full().pl(indent + M::MARKER_WIDTH).pb(4.0).child(hint))
+            col().w_full().child(line.child(content)).child(
+                row().key(format!("toggle-empty-row-{}", r.id)).w_full().pl(indent + M::MARKER_WIDTH).pb(4.0).child(hint),
+            )
         }
         "text" | "header" | "sub_header" | "sub_sub_header" | "header_4" | "bulleted_list" | "numbered_list"
         | "to_do" | "toggle" => line.child(content),

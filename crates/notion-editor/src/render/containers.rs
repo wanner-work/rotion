@@ -20,6 +20,7 @@ pub(super) fn groups(rows: &[Rc<Row>]) -> Vec<usize> {
 pub(super) fn render<S: 'static>(
     rows: &[Rc<Row>], index: usize, render_one: &impl Fn(usize) -> El,
     p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, selection: &Option<Selection>,
+    icon: &dyn Fn(&Row) -> Option<El>,
 ) -> El {
     let r = &rows[index];
     let end = group_end(r).unwrap_or(index + 1);
@@ -27,7 +28,7 @@ pub(super) fn render<S: 'static>(
     let mut child = index + 1;
     while child < end {
         children.push(if group_end(&rows[child]).is_some() {
-            render(rows, child, render_one, p, lens, selection)
+            render(rows, child, render_one, p, lens, selection, icon)
         } else { render_one(child) });
         child = group_end(&rows[child]).unwrap_or(child + 1);
     }
@@ -37,7 +38,7 @@ pub(super) fn render<S: 'static>(
         let head = render_one(index);
         if r.kind == "callout" {
             return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0)
-                .child(callout(r, col().w_full().child(head).children(children), p));
+                .child(callout(r, col().w_full().child(head).children(children), p, icon(r)));
         }
         // A quote with children: one bar along the quote and everything nested in it.
         return col().w_full().pl(indent)
@@ -56,7 +57,7 @@ pub(super) fn render<S: 'static>(
     }
     let content = col().w_full().children(children);
     if r.kind == "callout" {
-        return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p));
+        return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p, icon(r)));
     }
     // The caret inside shows the toolbar (not the frame), like Notion.
     let active = rows[index + 1..end].iter().any(|r| match selection {
@@ -151,10 +152,18 @@ fn synced_frame(key: &str, toolbar: El, p: &Pal) -> Vec<El> {
     ]
 }
 
+/// How far a callout's content sits right of its box edge: the padding, then the icon and
+/// the gap after it when it has one.
+pub(super) fn inset(icon: bool) -> f32 {
+    M::CALLOUT_PADDING + if icon { M::CALLOUT_ICON + M::CALLOUT_GUTTER } else { 0.0 }
+}
+
 /// Notion's callout (N1): 10 px radius, 12 px padding, a 24 px icon box nudged 7.5 px
 /// down, 1 px border that is only visible for text-coloured callouts. The default
 /// (gray) callout uses Notion's lighter primary gray, coloured ones the background tint.
-pub(super) fn callout(r: &Row, content: El, p: &Pal) -> El {
+/// The icon comes from `icon_view::callout_icon` (none once removed).
+pub(super) fn callout(r: &Row, content: El, p: &Pal, icon: Option<El>) -> El {
+    let gap = if icon.is_some() { M::CALLOUT_GUTTER } else { 0.0 };
     let background = r.block_color == "default" || r.block_color.ends_with("_background");
     let fill = match r.block_color.as_str() {
         "default" | "gray_background" => {
@@ -166,11 +175,8 @@ pub(super) fn callout(r: &Row, content: El, p: &Pal) -> El {
     row().w_full().padding(M::CALLOUT_PADDING).radius(M::CALLOUT_RADIUS)
         .border(1.0, if background { rune::Color::TRANSPARENT } else { p.border })
         .fill(fill)
-        .child(col().w(M::CALLOUT_ICON).pt(M::CALLOUT_ICON_TOP).child(
-            text(r.icon.clone().unwrap_or_else(|| "💡".into()))
-                .font(rune::TextStyle::new(M::CALLOUT_ICON_FONT, 400.0).lh(M::CALLOUT_ICON))
-        ))
-        .child(content.grow(1.0).min_w(0.0).pl(M::CALLOUT_GUTTER))
+        .children(icon)
+        .child(content.grow(1.0).min_w(0.0).pl(gap))
 }
 
 /// The quote's bar: the text colour, or the block's text colour when it has one.

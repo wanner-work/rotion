@@ -240,7 +240,8 @@ pub(crate) fn relocate(mut state: EditorMut<'_>, drag: &BlockDrag, now: f64) {
     let (command, args) = match drag.side {
         DropSide::Before => ("listBefore", json!({"id":drag.source,"before":drag.target})),
         DropSide::After => ("listAfter", json!({"id":drag.source,"after":drag.target})),
-        DropSide::Child => ("listAfter", json!({"id":drag.source})),
+        // Nested right under the target's line: its first child, where the drop line shows.
+        DropSide::Child => ("listBefore", json!({"id":drag.source})),
     };
     let operations = vec![
         Operation::update(pointer.clone(), json!({"alive":false})),

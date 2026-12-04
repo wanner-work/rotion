@@ -110,7 +110,18 @@ the last workspace is restored at launch (`AppState::adopt_space_tabs`; test:
 Dragging a block by its ⋮⋮ handle picks the drop position by the pointer's height only, as in
 Notion: the blue line follows also when the pointer moves up the margin beside the blocks or
 right of the text (`drag_probe_x` in `crates/notion-editor/src/render/gutter_view.rs`; test:
-`cargo test -p notion-editor gutter_drag`).
+`cargo test -p notion-editor gutter_drag`). Over the column, a pointer right of a block's text
+start nests the dragged block as its first child (text, lists, to-dos, toggles, toggle
+headings, callouts, quotes, also rows nested inside them, and an empty toggle's hint); below
+the first line of a callout or quote with children the drop stays in its box. The drop line
+starts at the target's indent (`cargo test -p notion-editor gutter_drag`).
+
+Callouts: a click on the icon opens the icon picker (change, Remove; `icon_view::callout_icon`).
+The gutter buttons of lines inside a callout sit left of the box (`Row::callout_inset`), clear
+of the icon. In a callout v2 the first line's handle belongs to the callout (`Row::handle_for`):
+it drags the whole callout and its menu deletes, duplicates or recolours it
+(`cargo test -p notion-editor callout`). Deleting all lines of a callout v2 deletes the callout
+too (`actions::delete_blocks`); a callout v2 that is already empty shows as a row of its own.
 
 Unit tests (sidebar tree, tab history, fuzzy matcher, write-queue state machine,
 record merging, database cells/sort):

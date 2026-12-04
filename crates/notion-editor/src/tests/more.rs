@@ -845,3 +845,302 @@ fn inline_markdown_converts_in_middle_of_block_and_undoes() {
 }
 
 mod perf;
+/// Dragging a block right of a target's text start nests it as the target's first child:
+/// into a toggle heading, an empty toggle's "drop blocks inside" hint, and a block nested
+/// inside a toggle (not the toggle around it).
+#[test]
+fn gutter_drag_nests_into_toggle_headings_and_nested_blocks() {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["block", "tog", "hd", "next"]),
+    );
+    s.records.insert(Pointer::block("tog", "space"), editable("tog", "toggle", "tog", &["kid"]));
+    let mut kid = editable("kid", "bulleted_list", "kid", &[]).value.clone();
+    kid["parent_id"] = json!("tog");
+    s.records.insert(Pointer::block("kid", "space"), Record::new(kid, None));
+    let mut hd = editable("hd", "header", "hd", &[]).value.clone();
+    hd["format"] = json!({"toggleable": true});
+    s.records.insert(Pointer::block("hd", "space"), Record::new(hd, None));
+    s.records.insert(Pointer::block("next", "space"), editable("next", "text", "next", &[]));
+    s.env.toggles_open.insert("tog".into());
+    s.env.toggles_open.insert("hd".into());
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    // Drag `id` by its handle to (x, y) given by `at`, report the pending drop, then drop.
+    let drag = |rt: &mut Runtime<State>, id: &str, at: &dyn Fn(&Runtime<State>) -> (f32, f32)| {
+        let (tx_, ty) = rt.find(&format!("text-{id}")).unwrap();
+        rt.pointer_move(tx_, ty);
+        rt.frame(0.15);
+        let (gx, gy) = rt.find(&format!("gutter-handle-{id}")).unwrap();
+        rt.pointer_move(gx, gy);
+        rt.frame(0.15);
+        rt.pointer_down(gx, gy);
+        rt.frame(0.02);
+        let (x, y) = at(rt);
+        for step in 1..=6 {
+            let t = step as f32 / 6.0;
+            rt.pointer_move(gx + (x - gx) * t, gy + (y - gy) * t);
+            rt.frame(0.03);
+        }
+        let pending = rt.state.editor.block_drag.clone();
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        pending
+    };
+    let parent = |rt: &Runtime<State>, id: &str| {
+        rt.state.records.block(id).unwrap().parent_id().map(str::to_owned)
+    };
+    // Over the empty toggle heading's hint.
+    let pending = drag(&mut rt, "next", &|rt| rt.find("toggle-empty-hd").unwrap());
+    assert_eq!(pending.map(|d| (d.target, d.side)), Some(("hd".into(), gutter::DropSide::Child)));
+    assert_eq!(parent(&rt, "next").as_deref(), Some("hd"));
+    // Indented under the nested list item: into it, not into the toggle around it.
+    let pending = drag(&mut rt, "block", &|rt| {
+        let (x, y) = rt.find("text-kid").unwrap();
+        (x + 60.0, y + 8.0)
+    });
+    assert_eq!(pending.map(|d| (d.target, d.side)), Some(("kid".into(), gutter::DropSide::Child)));
+    assert_eq!(parent(&rt, "block").as_deref(), Some("kid"));
+    // Indented under a toggle heading with children: becomes its first child.
+    let pending = drag(&mut rt, "tog", &|rt| {
+        let (x, y) = rt.find("text-hd").unwrap();
+        (x + 80.0, y + 10.0)
+    });
+    assert_eq!(pending.map(|d| (d.target, d.side)), Some(("hd".into(), gutter::DropSide::Child)));
+    let order: Vec<String> =
+        rt.state.records.block("hd").unwrap().content_ids().map(str::to_owned).collect();
+    assert_eq!(order, ["tog", "next"]);
+}
+/// Blocks move into and out of callouts and quotes: indented under a callout's or quote's
+/// text, below the first line of one with children, and beside a row inside its box.
+#[test]
+fn gutter_drag_moves_blocks_into_callouts_and_quotes() {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["block", "cal", "q", "co", "a", "b", "c"]),
+    );
+    for (id, content) in [("cal", &[][..]), ("co", &["ck"][..])] {
+        let mut v = editable(id, "callout", id, content).value.clone();
+        v["format"] = json!({"page_icon": "💡"});
+        s.records.insert(Pointer::block(id, "space"), Record::new(v, None));
+    }
+    s.records.insert(Pointer::block("q", "space"), editable("q", "quote", "q", &["qk"]));
+    for (id, parent) in [("qk", "q"), ("ck", "co")] {
+        let mut v = editable(id, "text", id, &[]).value.clone();
+        v["parent_id"] = json!(parent);
+        s.records.insert(Pointer::block(id, "space"), Record::new(v, None));
+    }
+    for id in ["a", "b", "c"] {
+        s.records.insert(Pointer::block(id, "space"), editable(id, "text", id, &[]));
+    }
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let drag = |rt: &mut Runtime<State>, id: &str, at: &dyn Fn(&Runtime<State>) -> (f32, f32)| {
+        let (tx_, ty) = rt.find(&format!("text-{id}")).unwrap();
+        rt.pointer_move(tx_, ty);
+        rt.frame(0.15);
+        let (gx, gy) = rt.find(&format!("gutter-handle-{id}")).unwrap();
+        rt.pointer_move(gx, gy);
+        rt.frame(0.15);
+        rt.pointer_down(gx, gy);
+        rt.frame(0.02);
+        let (x, y) = at(rt);
+        for step in 1..=6 {
+            let t = step as f32 / 6.0;
+            rt.pointer_move(gx + (x - gx) * t, gy + (y - gy) * t);
+            rt.frame(0.03);
+        }
+        let pending = rt.state.editor.block_drag.clone().map(|d| (d.target, d.side));
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        pending
+    };
+    let content = |rt: &Runtime<State>, id: &str| -> Vec<String> {
+        rt.state.records.block(id).unwrap().content_ids().map(str::to_owned).collect()
+    };
+    use gutter::DropSide::*;
+    // Indented under a callout's text: into the callout.
+    let pending = drag(&mut rt, "a", &|rt| {
+        let (x, y) = rt.find("text-cal").unwrap();
+        (x + 60.0, y + 6.0)
+    });
+    assert_eq!(pending, Some(("cal".into(), Child)));
+    assert_eq!(content(&rt, "cal"), ["a"]);
+    // Indented under a quote with children: its first child.
+    let pending = drag(&mut rt, "b", &|rt| {
+        let (x, y) = rt.find("text-q").unwrap();
+        (x + 60.0, y + 6.0)
+    });
+    assert_eq!(pending, Some(("q".into(), Child)));
+    assert_eq!(content(&rt, "q"), ["b", "qk"]);
+    // Below a row inside a callout's box: stays in the box, after it.
+    let pending = drag(&mut rt, "c", &|rt| {
+        // Near the text start inside the box (after the 💡), not indented further.
+        let (_, y) = rt.find("text-ck").unwrap();
+        { use notion_ui::EditorMetrics as M; (146.0 + M::CALLOUT_PADDING + M::CALLOUT_ICON + M::CALLOUT_GUTTER + 8.0, y + 8.0) }
+    });
+    assert_eq!(pending, Some(("ck".into(), After)));
+    assert_eq!(content(&rt, "co"), ["ck", "c"]);
+    // And back out of the box, above the first block of the page.
+    let pending = drag(&mut rt, "ck", &|rt| {
+        let (_, y) = rt.find("text-block").unwrap();
+        (150.0, y - 8.0)
+    });
+    assert_eq!(pending, Some(("block".into(), Before)));
+    assert_eq!(content(&rt, "co"), ["c"]);
+    assert_eq!(content(&rt, "page")[0], "ck");
+}
+/// A page with a callout (v2: its text in children `ck`, `ck2`) and a legacy callout `cal`
+/// with its own text, both with the 💡 icon.
+fn callout_page() -> Runtime<State> {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["block", "co", "cal"]),
+    );
+    let mut co = editable("co", "callout", "", &["ck", "ck2"]).value.clone();
+    co["format"] = json!({"callout_version": 2, "page_icon": "💡"});
+    s.records.insert(Pointer::block("co", "space"), Record::new(co, None));
+    let mut cal = editable("cal", "callout", "legacy", &[]).value.clone();
+    cal["format"] = json!({"page_icon": "💡"});
+    s.records.insert(Pointer::block("cal", "space"), Record::new(cal, None));
+    for id in ["ck", "ck2"] {
+        let mut v = editable(id, "text", id, &[]).value.clone();
+        v["parent_id"] = json!("co");
+        s.records.insert(Pointer::block(id, "space"), Record::new(v, None));
+    }
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt
+}
+fn click_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.frame(0.15);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+}
+/// A callout's icon opens the icon picker: an emoji replaces it, Remove takes it away.
+/// The gutter buttons of the lines inside sit left of the box, clear of the icon.
+#[test]
+fn callout_icon_changes_and_removes() {
+    let mut rt = callout_page();
+    let icon = |rt: &Runtime<State>, id: &str| {
+        rt.state.records.block(id).unwrap().icon().map(str::to_owned)
+    };
+    let (ix, _) = rt.find("callout-icon-co").unwrap();
+    let (hx, _) = rt.find("gutter-handle-ck").unwrap();
+    assert!(hx + M_HANDLE_HALF < ix - 12.0, "handle {hx} clear of the icon {ix}");
+    for id in ["co", "cal"] {
+        let at = rt.find(&format!("callout-icon-{id}")).unwrap();
+        click_at(&mut rt, at);
+        assert!(rt.find("icon-picker").is_some(), "picker opens on {id}'s icon");
+        let at = rt.find("icon-emoji-😀").expect("emoji cell");
+        click_at(&mut rt, at);
+        assert_eq!(icon(&rt, id).as_deref(), Some("😀"), "{id}");
+        assert!(rt.find("icon-picker").is_none());
+        let at = rt.find(&format!("callout-icon-{id}")).unwrap();
+        click_at(&mut rt, at);
+        let at = rt.find("icon-picker-remove").unwrap();
+        click_at(&mut rt, at);
+        assert_eq!(icon(&rt, id), None, "{id}");
+        assert!(rt.find(&format!("callout-icon-{id}")).is_none());
+    }
+}
+const M_HANDLE_HALF: f32 = 9.0;
+/// The handle of a callout's first line belongs to the callout: its menu deletes the whole
+/// callout, and dragging it moves the callout with its lines.
+#[test]
+fn callout_first_line_handle_moves_and_deletes_the_callout() {
+    let mut rt = callout_page();
+    let content = |rt: &Runtime<State>, id: &str| -> Vec<String> {
+        rt.state.records.block(id).unwrap().content_ids().map(str::to_owned).collect()
+    };
+    // Drag above the first block of the page.
+    let (tx_, ty) = rt.find("text-ck").unwrap();
+    rt.pointer_move(tx_, ty);
+    rt.frame(0.15);
+    let (gx, gy) = rt.find("gutter-handle-ck").unwrap();
+    rt.pointer_move(gx, gy);
+    rt.frame(0.15);
+    rt.pointer_down(gx, gy);
+    rt.frame(0.02);
+    let (_, by) = rt.find("text-block").unwrap();
+    for step in 1..=6 {
+        let t = step as f32 / 6.0;
+        rt.pointer_move(gx, gy + (by - 8.0 - gy) * t);
+        rt.frame(0.03);
+    }
+    assert_eq!(
+        rt.state.editor.block_drag.as_ref().map(|d| (d.source.as_str(), d.target.as_str())),
+        Some(("co", "block"))
+    );
+    rt.pointer_up(gx, by - 8.0);
+    rt.frame(0.05);
+    assert_eq!(content(&rt, "page"), ["co", "block", "cal"]);
+    assert_eq!(content(&rt, "co"), ["ck", "ck2"]);
+    // A click on the handle opens the callout's menu; Delete removes the callout.
+    let (tx_, ty) = rt.find("text-ck").unwrap();
+    rt.pointer_move(tx_, ty);
+    rt.frame(0.15);
+    let at = rt.find("gutter-handle-ck").unwrap();
+        click_at(&mut rt, at);
+    assert_eq!(rt.state.editor.block_menu.as_ref().map(|m| m.id.as_str()), Some("co"));
+    let at = rt.find("block-menu-delete").unwrap();
+        click_at(&mut rt, at);
+    assert_eq!(content(&rt, "page"), ["block", "cal"]);
+    assert!(rt.find("text-ck").is_none());
+    // The second line keeps its own handle.
+    let mut rt = callout_page();
+    let (tx_, ty) = rt.find("text-ck2").unwrap();
+    rt.pointer_move(tx_, ty);
+    rt.frame(0.15);
+    let at = rt.find("gutter-handle-ck2").unwrap();
+        click_at(&mut rt, at);
+    assert_eq!(rt.state.editor.block_menu.as_ref().map(|m| m.id.as_str()), Some("ck2"));
+}
+/// Deleting the last lines of a callout (v2) deletes the callout too: no empty box stays
+/// behind. A callout that is already empty shows as a row of its own with a handle, so it
+/// can still be deleted.
+#[test]
+fn emptied_callout_is_deleted_and_empty_callout_stays_deletable() {
+    let mut rt = callout_page();
+    let content = |rt: &Runtime<State>, id: &str| -> Vec<String> {
+        rt.state.records.block(id).unwrap().content_ids().map(str::to_owned).collect()
+    };
+    rt.update(|s, tx| gutter::delete(lens(s), "ck2", tx.clock()));
+    rt.frame(0.1);
+    assert_eq!(content(&rt, "page"), ["block", "co", "cal"]);
+    rt.update(|s, tx| gutter::delete(lens(s), "ck", tx.clock()));
+    rt.frame(0.1);
+    assert_eq!(content(&rt, "page"), ["block", "cal"]);
+    // Both lines at once (a block selection).
+    let mut rt = callout_page();
+    rt.update(|s, tx| {
+        let state = lens(s);
+        let action = notion_model::actions::delete_blocks(state.records, &state.env.ctx, &["ck", "ck2"]);
+        crate::input::apply(&mut { state }, action.unwrap(), true, tx.clock());
+    });
+    rt.frame(0.1);
+    assert_eq!(content(&rt, "page"), ["block", "cal"]);
+    // An empty callout from elsewhere: its own row, handle and menu.
+    let mut rt = callout_page();
+    rt.update(|s, _| {
+        let mut v = s.records.block("co").unwrap().value().clone();
+        v["content"] = json!([]);
+        s.records.insert(Pointer::block("co", "space"), Record::new(v, None));
+        s.editor.invalidate_structure();
+    });
+    rt.frame(0.1);
+    let (tx_, ty) = rt.find("text-co").expect("empty callout row");
+    rt.pointer_move(tx_, ty);
+    rt.frame(0.15);
+    let at = rt.find("gutter-handle-co").unwrap();
+    click_at(&mut rt, at);
+    let at = rt.find("block-menu-delete").unwrap();
+    click_at(&mut rt, at);
+    assert_eq!(content(&rt, "page"), ["block", "cal"]);
+}

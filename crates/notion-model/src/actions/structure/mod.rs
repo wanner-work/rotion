@@ -286,8 +286,28 @@ fn merge(
     build(map, context, action, ops, &[source.id], caret)
 }
 
-pub fn delete_blocks(map: &RecordMap, context: &EditContext, ids: &[&str]) -> Result<Action> {
-    let blocks = navigation::selected_roots(map, context, ids)?;
+pub fn delete_blocks<'a>(map: &'a RecordMap, context: &EditContext, ids: &[&'a str]) -> Result<Action> {
+    // A callout (v2) keeps its text in its children: deleting all of them deletes the
+    // callout too, instead of leaving an empty box behind.
+    let mut ids = ids.to_vec();
+    loop {
+        let emptied = ids.iter().find_map(|id| {
+            let block = map.block(id).filter(|b| b.parent_table() == Some("block"))?;
+            let parent = map.block(block.parent_id()?)?;
+            let callout = parent.block_type() == "callout"
+                && parent.format()["callout_version"].as_u64() == Some(2);
+            (callout
+                && !ids.contains(&parent.id)
+                && parent
+                    .content_ids()
+                    .filter(|child| map.block(child).is_some_and(|c| c.alive()))
+                    .all(|child| ids.contains(&child)))
+            .then_some(parent.id)
+        });
+        let Some(parent) = emptied else { break };
+        ids.push(parent);
+    }
+    let blocks = navigation::selected_roots(map, context, &ids)?;
     let mut ops = Vec::new();
     let mut edited = Vec::new();
     for block in blocks {

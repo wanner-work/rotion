@@ -19,6 +19,7 @@ pub(super) fn image_size(r: &Row) -> Option<(&str, f32)> {
     match r.kind.as_str() {
         "page_title" => Some((icon, TITLE_ICON)),
         "page" | "link_to_page" => Some((icon, LINK_ICON)),
+        "callout" => Some((icon, M::CALLOUT_ICON - 4.0)),
         _ => None,
     }
 }
@@ -77,21 +78,69 @@ pub(super) fn title_header<S: 'static>(
             .cursor(rune::Cursor::Pointer)
             .role("button")
             .label("Change icon")
-            .on_press_tx(move |s: &mut S, tx| {
-                let editor = &mut lens(s).editor;
-                if editor.icon_picker.as_ref().is_some_and(|picker| picker.block == id) {
-                    editor.icon_picker = None;
-                    tx.focus(root.clone(), false);
-                } else {
-                    editor.icon_picker = Some(IconPicker::new(&id, Some(&current)));
-                    editor.slash = None;
-                    editor.block_menu = None;
-                    tx.focus("icon-picker-filter", false);
-                }
-                tx.instant();
-            });
+            .on_press_tx(move |s: &mut S, tx| toggle_picker(lens(s).editor, &id, &current, &root, tx));
     }
     header.pt(icon_top(r)).child(button).child(el().h(10.0))
+}
+
+/// A click on an icon: open the picker on it, or close it when it is already open there.
+fn toggle_picker(editor: &mut crate::Editor, id: &str, current: &str, root: &str, tx: &mut rune::Tx) {
+    if editor.icon_picker.as_ref().is_some_and(|picker| picker.block == id) {
+        editor.icon_picker = None;
+        tx.focus(root.to_owned(), false);
+    } else {
+        editor.icon_picker = Some(IconPicker::new(id, Some(current)));
+        editor.slash = None;
+        editor.block_menu = None;
+        tx.focus("icon-picker-filter", false);
+    }
+    tx.instant();
+}
+
+/// A callout's icon (none once removed): a click opens the icon picker under it to choose
+/// another or remove it, like Notion. `picker` is the picker when it is open on this callout.
+pub(super) fn callout_icon<S: 'static>(
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    read_only: bool,
+    image: &dyn Fn(&str, f32) -> Option<El>,
+    root: &str,
+    picker: Option<(&IconPicker, Option<crate::IconHook<S>>)>,
+) -> Option<El> {
+    let current = r.icon.as_deref().filter(|i| !i.is_empty())?;
+    let content = if icon::is_emoji(current) {
+        text(current.to_owned())
+            .font(rune::TextStyle::new(M::CALLOUT_ICON_FONT, 400.0).lh(M::CALLOUT_ICON))
+    } else {
+        image(current, M::CALLOUT_ICON - 4.0)
+            .unwrap_or_else(|| el().size(M::CALLOUT_ICON - 4.0, M::CALLOUT_ICON - 4.0).radius(4.0).fill(p.hover))
+    };
+    let mut button = row()
+        .key(format!("callout-icon-{}", r.id))
+        .size(M::CALLOUT_ICON, M::CALLOUT_ICON)
+        .center()
+        .radius(4.0)
+        .child(content);
+    if !read_only {
+        let id = r.id.clone();
+        let root = root.to_owned();
+        let current = current.to_owned();
+        button = button
+            .hover_fill(p.hover)
+            .cursor(rune::Cursor::Pointer)
+            .role("button")
+            .label("Change icon")
+            .on_press_tx(move |s: &mut S, tx| toggle_picker(lens(s).editor, &id, &current, &root, tx));
+    }
+    let mut icon = col().w(M::CALLOUT_ICON).pt(M::CALLOUT_ICON_TOP).child(button);
+    if let Some((picker, hook)) = picker.filter(|(picker, _)| picker.block == r.id && !read_only) {
+        icon = icon.child(
+            picker_view(picker, p, lens, hook, root)
+                .absolute(0.0, M::CALLOUT_ICON_TOP + M::CALLOUT_ICON + 6.0),
+        );
+    }
+    Some(icon)
 }
 
 /// Top of the page icon inside the title row.

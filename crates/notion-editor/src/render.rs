@@ -96,6 +96,12 @@ struct Row {
     /// Depth of the innermost enclosing callout, quote or synced block: rows indent
     /// by `depth - base` inside it, the box itself carries the outer indent.
     base: usize,
+    /// How far the content area of the callout boxes around this row sits right of their
+    /// edges: its gutter buttons move out left of the boxes, clear of the callouts' icons.
+    callout_inset: f32,
+    /// The callout (v2) whose first line this row is: the row's handle drags and opens the
+    /// menu of the whole callout.
+    handle_for: Option<String>,
 }
 #[derive(Clone, Debug)]
 struct SyncOrigin {
@@ -298,6 +304,8 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         box_end: None,
         sync: None,
         base: 0,
+        callout_inset: 0.0,
+        handle_for: None,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -351,8 +359,12 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 level[0] + usize::from(kind == "numbered_list"),
                 level[1] + usize::from(kind == "bulleted_list"),
             ];
+            // An empty callout v2 (all its lines deleted elsewhere) shows as a callout row of
+            // its own, so it can still be selected, typed into and deleted.
             let container = matches!(kind, "transclusion_container" | "transclusion_reference")
-                || (kind == "callout" && block.format()["callout_version"].as_u64() == Some(2));
+                || (kind == "callout"
+                    && block.format()["callout_version"].as_u64() == Some(2)
+                    && block.content_ids().any(|c| records.block(c).is_some_and(|c| c.alive())));
             if container {
                 let source = if kind == "transclusion_reference" {
                     block.format()["transclusion_reference_pointer"]["id"].as_str().and_then(|id| records.block(id))
@@ -365,6 +377,17 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     children(records, source, depth, depth, inner, toggles, visited, out);
                     if added { visited.remove(source.id); }
                 }
+                if kind == "callout" {
+                    let inset = containers::inset(out[start].icon.is_some());
+                    for row in &mut out[start + 1..] {
+                        row.callout_inset += inset;
+                    }
+                    if let Some(first) = out.get_mut(start + 1).filter(|r| {
+                        r.handle_for.is_none() && block.content_ids().next() == Some(r.id.as_str())
+                    }) {
+                        first.handle_for = Some(id.to_owned());
+                    }
+                }
                 out[start].container_end = Some(out.len());
                 visited.remove(id);
                 continue;
@@ -374,6 +397,13 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 children(records, block, depth, depth, inner, toggles, visited, out);
                 if out.len() > start + 1 {
                     out[start].box_end = Some(out.len());
+                    // A callout's text and children sit right of its icon, inside the box.
+                    if kind == "callout" {
+                        let inset = containers::inset(out[start].icon.is_some());
+                        for row in &mut out[start..] {
+                            row.callout_inset += inset;
+                        }
+                    }
                 }
                 visited.remove(id);
                 continue;
@@ -941,7 +971,7 @@ pub(crate) fn view<S: 'static>(
                             .and_then(|l| l.single())
                             .map_or(0, |layout| Rc::as_ptr(layout) as usize);
                         let row_menu = slash.as_ref().filter(|m| m.block == build[i].id);
-                        let gutter_menu = block_menu.as_ref().filter(|m| m.id == build[i].id);
+                        let gutter_menu = block_menu.as_ref().filter(|m| m.id == build[i].id || build[i].handle_for.as_ref() == Some(&m.id));
                         let row_drag = block_drag
                             .as_ref()
                             .filter(|d| d.target == build[i].id || d.source == build[i].id);
@@ -969,7 +999,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}", row_mention, image_ready),
+                            format!("{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout")),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -996,6 +1026,7 @@ pub(crate) fn view<S: 'static>(
                                     content_width,
                                     &code_menu,
                                     &image,
+                                    row_picker.filter(|_| build[i].kind == "callout").map(|picker| (picker, icon_hook)),
                                 );
                                 let content = toolbar_view::wrap(
                                     content,
@@ -1036,7 +1067,12 @@ pub(crate) fn view<S: 'static>(
                         rendered
                         };
                         if i < build.len() && containers::group_end(&build[i]).is_some() {
-                            containers::render(&build, i, &render_one, p, lens, &selection)
+                            let callout_icon = |r: &Row| {
+                                let image = |icon: &str, size: f32| icon_hook.and_then(|f| f(state, icon, &r.id, size, p.dark));
+                                let picker = icon_picker.as_ref().filter(|picker| picker.block == r.id).map(|picker| (picker, icon_hook));
+                                icon_view::callout_icon(r, p, lens, read_only, &image, &root_key, picker)
+                            };
+                            containers::render(&build, i, &render_one, p, lens, &selection, &callout_icon)
                         } else { render_one(i) }
                     },
                 )
