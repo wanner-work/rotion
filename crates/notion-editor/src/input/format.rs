@@ -29,6 +29,17 @@ pub(crate) fn annotate(
     run(state, action, true, now);
 }
 
+/// Clear any background colour over `range` ("Default background" in Notion's
+/// colour menu): a `removeAnnotation` on the `hb` layer, whatever colour it had.
+pub(crate) fn clear_background(state: &mut EditorMut<'_>, id: &str, range: Range<usize>, now: f64) {
+    if state.env.read_only || range.is_empty() {
+        return;
+    }
+    let mark = Mark::Color("default_background".into());
+    let action = actions::remove_annotation(state.records, &state.env.ctx, id, range, &mark);
+    run(state, action, true, now);
+}
+
 pub(crate) fn open_link(state: &mut EditorMut<'_>, block: &str, range: Range<usize>) {
     if state.env.read_only {
         return;

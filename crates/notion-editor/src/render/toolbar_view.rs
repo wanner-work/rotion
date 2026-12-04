@@ -123,45 +123,69 @@ pub(super) fn wrap<S: 'static>(
         wrapper = wrapper.child(toolbar);
     }
     if colors_open && anchor != focus {
-        let mut panel = row()
+        // Two rows like Notion's colour menu: text colours, then background colours.
+        let swatch = |value: String, fill: Option<rune::Color>, fg: rune::Color| {
+            let mark = Mark::Color(value.clone());
+            let id = id.clone();
+            let range = range.clone();
+            let mut cell = row()
+                .key(format!("inline-color-{value}"))
+                .size(24.0, 24.0)
+                .center()
+                .radius(4.0)
+                .hover_fill(p.hover);
+            if let Some(fill) = fill {
+                cell = cell.fill(fill);
+            }
+            cell.child(text("A").font(T::CHROME_MEDIUM).color(fg))
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut S, tx| {
+                    let mut state = lens(s);
+                    state.editor.toolbar_color = false;
+                    crate::input::annotate(&mut state, &id, range.clone(), mark.clone(), tx.clock());
+                    tx.instant();
+                })
+        };
+        let mut text_row = row().gap(2.0);
+        for color in notion_ui::NOTION_COLORS {
+            text_row = text_row.child(swatch(color.to_owned(), None, p.notion_color(color)));
+        }
+        // First cell clears the background, like Notion's "Default background".
+        let clear_id = id.clone();
+        let clear_range = range.clone();
+        let mut background_row = row().gap(2.0).child(
+            row()
+                .key("inline-color-no-background")
+                .size(24.0, 24.0)
+                .center()
+                .radius(4.0)
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .child(text("A").font(T::CHROME_MEDIUM).color(p.text))
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut S, tx| {
+                    let mut state = lens(s);
+                    state.editor.toolbar_color = false;
+                    crate::input::clear_background(&mut state, &clear_id, clear_range.clone(), tx.clock());
+                    tx.instant();
+                }),
+        );
+        for color in notion_ui::NOTION_COLORS.into_iter().filter(|c| *c != "default") {
+            let value = format!("{color}_background");
+            let fill = p.notion_color(&value);
+            background_row = background_row.child(swatch(value, Some(fill), p.text));
+        }
+        let panel = col()
             .key("toolbar-colors")
-            .absolute(x, -78.0)
+            .absolute(x, -104.0)
             .padding(4.0)
             .gap(2.0)
             .radius(5.0)
             .fill(p.bg)
             .border(1.0, p.border)
-            .raise();
-        for color in notion_ui::NOTION_COLORS {
-            let mark = Mark::Color(color.to_owned());
-            let id = id.clone();
-            let range = range.clone();
-            panel = panel.child(
-                row()
-                    .key(format!("inline-color-{color}"))
-                    .size(24.0, 24.0)
-                    .center()
-                    .radius(4.0)
-                    .hover_fill(p.hover)
-                    .child(
-                        text("A")
-                            .font(T::CHROME_MEDIUM)
-                            .color(p.notion_color(color)),
-                    )
-                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
-                        let mut state = lens(s);
-                        state.editor.toolbar_color = false;
-                        crate::input::annotate(
-                            &mut state,
-                            &id,
-                            range.clone(),
-                            mark.clone(),
-                            tx.clock(),
-                        );
-                        tx.instant();
-                    }),
-            );
-        }
+            .raise()
+            .child(text_row)
+            .child(background_row);
         wrapper = wrapper.child(panel);
     }
     if let Some(prompt) = link.as_ref().filter(|prompt| prompt.block == r.id) {

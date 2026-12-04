@@ -6,7 +6,7 @@ pub(crate) use bottom::click_below;
 mod filter;
 pub(crate) use clipboard::{copy_selection, copy_synced, paste};
 mod format;
-pub(crate) use format::{LinkPrompt, annotate, commit_link, open_link};
+pub(crate) use format::{LinkPrompt, annotate, clear_background, commit_link, open_link};
 mod history;
 pub(crate) use history::apply;
 pub(crate) use history::toggle_todo;

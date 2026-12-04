@@ -527,6 +527,34 @@ fn selection_toolbar_toggles_bold_on_and_off() {
     assert!(json.contains("removeAnnotation") && json.contains("\"annotationKey\":\"b\""));
 }
 #[test]
+fn selection_toolbar_sets_and_clears_background() {
+    let mut rt = setup();
+    rt.update(|s, _| {
+        s.editor.selection = Some(input::Selection::Text { block: "block".into(), anchor: 0, focus: 3 })
+    });
+    rt.frame(0.0);
+    macro_rules! press {
+        ($key:expr, $t:expr) => {{
+            let (x, y) = rt.find($key).unwrap_or_else(|| panic!("{} not found", $key));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame($t);
+        }};
+    }
+    macro_rules! background {
+        () => {
+            rt.state.records.block("block").unwrap().crdt().unwrap().spans().iter()
+                .any(|s| matches!(&s.mark, notion_model::Mark::Color(c) if c.ends_with("_background")))
+        };
+    }
+    press!("toolbar-color", 0.05);
+    press!("inline-color-blue_background", 0.1);
+    assert!(background!());
+    press!("toolbar-color", 0.15);
+    press!("inline-color-no-background", 0.2);
+    assert!(!background!(), "no-background clears the hb layer");
+}
+#[test]
 fn command_k_link_prompt_commits_link() {
     let mut rt = setup();
     rt.update(|s, _| {
