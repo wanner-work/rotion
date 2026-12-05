@@ -444,3 +444,90 @@ fn switching_workspaces_swaps_their_tab_strips() {
     let other = crate::tabs::Tabs::restore(serde_json::from_str(&serde_json::to_string(&all["space-2"]).unwrap()).unwrap());
     assert_eq!(ids_of(&other), [Some("page-db".into())]);
 }
+
+#[test]
+fn find_on_page_counts_matches_opens_closed_toggles_and_escape_selects_the_match() {
+    let mut state = AppState::new();
+    crate::showcase_scene::toggle_closed(&mut state);
+    let mut rt = Runtime::new(state, shell::root_view, (1280.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(crate::page_find::open);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("page-find-input"));
+    rt.key(KeyEvent { key: Key::Text("THE".into()), mods: Mods::default() });
+    rt.frame(0.1);
+    let status = |rt: &Runtime<AppState>| rt.state.tabs.active_tab().unwrap().editor.find_status(&rt.state.records);
+    assert_eq!(status(&rt).total, 6, "case-insensitive, closed toggle included");
+    assert_eq!(status(&rt).current, Some(0));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(0.1);
+    assert_eq!(status(&rt).current, Some(1));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    rt.frame(0.1);
+    assert_eq!(status(&rt).current, Some(5), "wraps backwards");
+
+    rt.update(|s, tx| {
+        s.page_find.query.replace_text("release");
+        crate::page_find::search(s, tx);
+    });
+    rt.frame(0.1);
+    assert_eq!(status(&rt).total, 1);
+    assert!(rt.state.toggles_open.contains("b-q1"), "the toggle hiding the match opened");
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(0.1);
+    assert!(rt.state.page_find.page.is_none());
+    assert!(!rt.state.tabs.active_tab().unwrap().editor.find_active());
+    assert_eq!(
+        rt.state.tabs.active_tab().unwrap().editor.selected_text(&rt.state.records).as_deref(),
+        Some("release"),
+        "the match stays selected",
+    );
+}
+
+#[test]
+fn middle_click_closes_a_tab_and_opens_pages_in_the_background() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.tabs = crate::tabs::Tabs::default();
+        for page in ["page-home", "page-db"] {
+            s.open_location(crate::tabs::Location::Page(page.into()), true, tx);
+        }
+    });
+    let mut t = 0.1;
+    let mut settle = |rt: &mut Runtime<AppState>| {
+        for _ in 0..10 {
+            rt.frame(t);
+            t += 0.02;
+        }
+    };
+    settle(&mut rt);
+    let ids = |s: &AppState| -> Vec<String> {
+        s.tabs.tabs.iter().map(|tab| tab.current().unwrap().location.page_id().to_owned()).collect()
+    };
+
+    // The close button is as far from the tab's right edge as from its top and bottom.
+    let (tab_rect, _) = rt.presented("tab-1").unwrap();
+    let (close_rect, _) = rt.presented("tab-close-1").unwrap();
+    let top = close_rect[1] - tab_rect[1];
+    let bottom = tab_rect[1] + tab_rect[3] - close_rect[1] - close_rect[3];
+    let right = tab_rect[0] + tab_rect[2] - close_rect[0] - close_rect[2];
+    assert!((top - bottom).abs() < 0.5 && (top - right).abs() < 0.5, "top {top} bottom {bottom} right {right}");
+
+    // A middle click on the sidebar's Notes row adds a tab but keeps the current page.
+    let (x, y) = rt.find("sb-Private-page-page-notes").expect("Notes row in the sidebar");
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    settle(&mut rt);
+    assert_eq!(ids(&rt.state), ["page-home", "page-db", "page-notes"]);
+    assert_eq!(rt.state.tabs.active, 1, "the current tab stays selected");
+
+    // A middle click on an inactive tab closes it.
+    let (x, y) = rt.find("tab-0").unwrap();
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    settle(&mut rt);
+    assert_eq!(ids(&rt.state), ["page-db", "page-notes"]);
+    assert_eq!(rt.state.tabs.active, 0);
+}

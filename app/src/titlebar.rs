@@ -15,6 +15,8 @@ pub const CHROME_INSET: f32 = 14.0;
 /// larger than the top inset for more horizontal air, as in opencode.
 pub const LIGHTS_X: f32 = 18.0;
 const TAB_H: f32 = 30.0;
+/// The tab close button's distance to the tab's top, bottom and right edge.
+const CLOSE_INSET: f32 = (TAB_H - 18.0) / 2.0;
 const TAB_MIN_W: f32 = 120.0;
 const TAB_W: f32 = 200.0;
 const TAB_GAP: f32 = 6.0;
@@ -23,17 +25,42 @@ const NEW_TAB_W: f32 = 28.0;
 /// Pinned tabs show only their icon.
 const PINNED_W: f32 = 36.0;
 
+/// The sidebar toggle's glyph shows the sidebar's state: a window outline with a divider
+/// one third in, its left panel filled while the sidebar is shown. The panel fills and
+/// empties from the left edge on the sidebar's own spring, so it moves with the sidebar.
+fn sidebar_glyph(shown: bool, pal: &'static Pal) -> El {
+    const SIZE: f32 = 14.0;
+    const STROKE: f32 = 1.5;
+    const RADIUS: f32 = 3.0;
+    const PANEL: f32 = 3.5;
+    let color = pal.text_muted;
+    let panel = row()
+        .key("sidebar-toggle-panel")
+        .w(if shown { PANEL } else { 0.0 })
+        .h_full()
+        .fill(color)
+        .corners([RADIUS - STROKE, 0.0, 0.0, RADIUS - STROKE])
+        .motion(crate::SIDEBAR_SPRING);
+    row()
+        .size(SIZE, SIZE)
+        .padding(STROKE)
+        .radius(RADIUS)
+        .border(STROKE, color)
+        .child(row().w(PANEL).h_full().child(panel))
+        .child(row().w(STROKE).h_full().fill(color))
+}
+
 pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     let lights = cx.titlebar_inset();
     let leading = (lights + 12.0).max(14.0);
     let toggle = widgets::icon_button(
         pal,
         if s.sidebar_hidden {
-            "Show sidebar (⌘\\)"
+            "Show sidebar (⌘S)"
         } else {
-            "Hide sidebar (⌘\\)"
+            "Hide sidebar (⌘S)"
         },
-        icons::ic(&icons::PANEL_LEFT, 16.0, pal.text_muted),
+        sidebar_glyph(!s.sidebar_hidden, pal),
         |s: &mut AppState, tx| crate::menu_toggle_sidebar(s, tx),
     )
     .key("sidebar-toggle")
@@ -84,8 +111,6 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         let active = index == s.tabs.active;
         let title = tab_title(s, index);
         let icon = tab_icon(s, index, pal);
-        let previous_active = index.checked_sub(1) == Some(s.tabs.active);
-        let separator = index > 0 && !active && !previous_active;
         let drop = if drop_at == Some(index) {
             Some(false)
         } else if drop_at == Some(count) && index + 1 == count {
@@ -99,7 +124,6 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
             title,
             icon,
             active,
-            separator,
             widths[index],
             drop,
             pal,
@@ -334,7 +358,6 @@ fn tab(
     title: String,
     icon: Option<El>,
     active: bool,
-    separator: bool,
     width: f32,
     // A drop indicator while a tab is dragged: `Some(false)` before this tab, `Some(true)` after.
     drop: Option<bool>,
@@ -363,7 +386,7 @@ fn tab(
         .child(icons::ic(&icons::X, 12.0, pal.text_faint));
     if !active {
         close = close
-            .pin(None, Some((TAB_H - 18.0) / 2.0), Some(6.0), None)
+            .pin(None, Some(CLOSE_INSET), Some(CLOSE_INSET), None)
             .fill(pal.hover);
     }
 
@@ -373,7 +396,9 @@ fn tab(
         .role("tab")
         .label(title.clone())
         .h(TAB_H)
-        .px(if pinned { 0.0 } else { 10.0 })
+        .pl(if pinned { 0.0 } else { 10.0 })
+        // The close button sits as far from the right edge as from the top and bottom.
+        .pr(if pinned { 0.0 } else { CLOSE_INSET })
         .gap(6.0)
         .center_y()
         .radius(8.0)
@@ -402,6 +427,7 @@ fn tab(
             s.tab_menu = Some(index);
             tx.instant();
         })
+        .on_middle_press(move |s: &mut AppState, tx| close_tab(s, index, tx))
         .on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
                 s.tabs.activate(index);
@@ -411,17 +437,6 @@ fn tab(
                 tx.instant();
             }
         });
-    if separator {
-        tab = tab.child(
-            row()
-                .key(format!("tab-separator-{index}"))
-                .absolute(-TAB_GAP / 2.0 - 0.5, (TAB_H - 14.0) / 2.0)
-                .size(1.0, 14.0)
-                .fill(pal.border)
-                .group_opacity(1.0, 0.0)
-                .a11y_hidden(),
-        );
-    }
     if let Some(after) = drop {
         let x = if after { width + TAB_GAP / 2.0 - 1.0 } else { -TAB_GAP / 2.0 - 1.0 };
         tab = tab.child(

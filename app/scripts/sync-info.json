@@ -1,0 +1,4 @@
+[
+ {"t":0.2,"type":"tap","key":"sync-status"},
+ {"t":0.6,"type":"mark","name":"open"}
+]

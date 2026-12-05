@@ -12,6 +12,7 @@ mod fuzzy;
 mod icon_view;
 mod loading;
 mod move_prompt;
+mod page_find;
 mod page_host;
 mod palette;
 mod quick_find;
@@ -74,7 +75,7 @@ fn main() {
             rune::MenuItem::new("Toggle Sidebar", menu_toggle_sidebar)
                 .id("toggle-sidebar")
                 .menu("View")
-                .key_equivalent(shortcut("cmd+backslash"))
+                .key_equivalent(shortcut("cmd+s"))
                 .keys_first(),
         )
         .menu_item(
@@ -103,6 +104,27 @@ fn main() {
                 .id("new-subpage")
                 .menu("File")
                 .key_equivalent(shortcut("cmd+n"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Find…", page_find::open)
+                .id("find")
+                .menu("Edit")
+                .key_equivalent(shortcut("cmd+f"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Find Next", menu_find_next)
+                .id("find-next")
+                .menu("Edit")
+                .key_equivalent(shortcut("cmd+g"))
+                .keys_first(),
+        )
+        .menu_item(
+            rune::MenuItem::new("Find Previous", menu_find_previous)
+                .id("find-previous")
+                .menu("Edit")
+                .key_equivalent(shortcut("cmd+shift+g"))
                 .keys_first(),
         )
         .menu_item(
@@ -203,7 +225,14 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     } else if event.is_command('k') || event.is_command('p') {
         menu_quick_find(s, tx);
         true
-    } else if event.is_command('\\') {
+    } else if event.is_command('f') {
+        page_find::open(s, tx);
+        true
+    } else if event.is_command('g') {
+        page_find::step(s, !event.mods.shift, tx);
+        true
+    } else if (event.is_command('s') && !event.mods.shift) || event.is_command('\\') {
+        // ⌘S (⌘\ still works); ⌘⇧S stays the editor's strikethrough.
         menu_toggle_sidebar(s, tx);
         true
     } else if event.is_command('t') && event.mods.shift {
@@ -250,8 +279,11 @@ pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
     s.sidebar_hidden = !s.sidebar_hidden;
     s.workspace_menu = false;
     s.row_menu = None;
-    tx.motion(rune::Spring::new(0.24, 0.0));
+    tx.motion(SIDEBAR_SPRING);
 }
+
+/// The sidebar's show/hide spring, shared by the sidebar column and the toggle's glyph.
+pub const SIDEBAR_SPRING: rune::Spring = rune::Spring::new(0.24, 0.0);
 
 /// ⌘T / "+": open the search without creating a tab yet; the chosen page
 /// then opens in a new tab (closing the search creates nothing).
@@ -270,6 +302,14 @@ fn menu_reopen_closed_tab(s: &mut AppState, tx: &mut Tx) {
 
 fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
     s.new_subpage(tx);
+}
+
+fn menu_find_next(s: &mut AppState, tx: &mut Tx) {
+    page_find::step(s, true, tx);
+}
+
+fn menu_find_previous(s: &mut AppState, tx: &mut Tx) {
+    page_find::step(s, false, tx);
 }
 
 fn menu_back(s: &mut AppState, tx: &mut Tx) {

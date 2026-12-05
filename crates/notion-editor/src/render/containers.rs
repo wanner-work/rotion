@@ -91,8 +91,17 @@ fn synced_toolbar<S: 'static>(r: &Row, key: &str, p: &Pal, lens: fn(&mut S) -> E
                 .child(text(format!("Synced from {title}")).font(T::CHROME).color(p.text_muted).truncate().max_w(260.0));
             if let Some(page) = page {
                 source = source.hover_fill(p.hover).cursor(rune::Cursor::Pointer).help("Open the original")
-                    .on_press_tx(move |s: &mut S, tx| {
-                        lens(s).editor.effects.push(EditorEffect::OpenPage { page_id: page.clone(), new_tab: tx.mods().cmd });
+                    .on_press_tx({
+                        let page = page.clone();
+                        move |s: &mut S, tx| {
+                            lens(s).editor.effects.push(EditorEffect::OpenPage { page_id: page.clone(), new_tab: tx.mods().cmd, background: false });
+                        }
+                    })
+                    .on_middle_press({
+                        move |s: &mut S, tx| {
+                            lens(s).editor.effects.push(EditorEffect::OpenPage { page_id: page.clone(), new_tab: true, background: true });
+                            tx.instant();
+                        }
                     });
             }
             source

@@ -23,6 +23,7 @@ pub(crate) fn apply(state: &mut EditorMut<'_>, action: Action, structural: bool,
         CaretHint::Page(id) => state.editor.effects.push(EditorEffect::OpenPage {
             page_id: id,
             new_tab: false,
+            background: false,
         }),
         CaretHint::Keep => {}
     }

@@ -234,3 +234,21 @@ fn reopen_replaces_the_empty_tab_left_by_closing_the_last() {
     assert_eq!(tabs.active_tab().unwrap().current().unwrap().location, page("a"));
     assert!(!tabs.reopen_closed());
 }
+
+#[test]
+fn background_tabs_do_not_change_the_active_tab() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.open_background(page("b"));
+    tabs.open_background(page("c"));
+    assert_eq!(tabs.tabs.len(), 3);
+    assert_eq!(tabs.active, 0);
+    assert_eq!(tabs.tabs[2].current().unwrap().location, page("c"));
+
+    // With only the empty tab left, the page takes its place.
+    let mut tabs = Tabs::default();
+    tabs.new_tab();
+    tabs.open_background(page("a"));
+    assert_eq!(tabs.tabs.len(), 1);
+    assert_eq!(tabs.active_tab().unwrap().current().unwrap().location, page("a"));
+}

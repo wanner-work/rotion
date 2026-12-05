@@ -29,8 +29,8 @@ const ZONE: f32 = 14.0;
 
 #[derive(Clone, Debug)]
 pub(super) struct Table {
-    columns: Vec<(String, f32)>,
-    rows: Vec<(String, Vec<Vec<Segment>>) >,
+    pub(super) columns: Vec<(String, f32)>,
+    pub(super) rows: Vec<(String, Vec<Vec<Segment>>) >,
     column_header: bool,
     row_header: bool,
 }
@@ -111,6 +111,8 @@ struct Ctx<'a, S: 'static> {
     scroller: String,
     /// Selected range as (rows, cols) index bounds.
     range: Option<((usize, usize), (usize, usize))>,
+    /// Find-on-page matches in the cells.
+    find: &'a [super::find::Mark],
     /// Cells a hovered destructive item would remove or clear.
     doomed: Option<((usize, usize), (usize, usize))>,
 }
@@ -129,7 +131,7 @@ impl<S: 'static> Ctx<'_, S> {
     }
 }
 
-pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, content_width: f32) -> El {
+pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, content_width: f32, find: &[super::find::Mark]) -> El {
     let Some(table) = table else { return el(); };
     let rows: Vec<String> = table.rows.iter().map(|r| r.0.clone()).collect();
     let cols: Vec<String> = table.columns.iter().map(|c| c.0.clone()).collect();
@@ -153,7 +155,7 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
     let doomed = menu.and_then(|m| doomed(m, range, &rows, &cols));
     let focused = ui.cell.as_ref().is_some_and(|c| c.table == id) || menu.is_some() || ui.moving.as_ref().is_some_and(|m| m.table == id);
     let cx = Ctx { t: table, id, p, lens, read_only, ui, rows, cols, widths, xs, frame, focused, factor,
-        group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, doomed };
+        group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, doomed, find };
 
     let has_header = table.column_header && !table.rows.is_empty();
     // Borders take no layout room: header cells start at the frame's edge, body rows under
@@ -375,7 +377,10 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
         if let Some(cell_state) = active {
             item = item.border(if cx.range.is_some_and(|((r0,r1),(c0,c1))| r0!=r1 || c0!=c1) {1.0} else {1.5}, p.accent).radius(4.0).child(cell_input(cell_state, row_id, col_id, p, lens));
         } else {
-            item = item.child(cell_lines(cell, p, header));
+            let marks: Vec<(usize, usize, bool)> = cx.find.iter()
+                .filter(|m| m.cell.as_ref().is_some_and(|(r, c)| r == row_id && c == col_id))
+                .map(|m| (m.start, m.end, m.current)).collect();
+            item = item.child(cell_lines(cell, p, header, &marks));
             if !read_only { item = item.cursor(rune::Cursor::Text); }
         }
         if !read_only {
@@ -532,7 +537,7 @@ fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id:
 /// A cell for reading: its segments split at newline boundaries into
 /// lines -- Notion keeps soft breaks in a cell as "\n" inside the segment
 /// text -- so each line lays out (and wraps) on its own like in the browser.
-fn cell_lines(cell: &[Segment], p: &Pal, header: bool) -> El {
+fn cell_lines(cell: &[Segment], p: &Pal, header: bool, marks: &[(usize, usize, bool)]) -> El {
     let mut lines: Vec<Vec<Segment>> = vec![Vec::new()];
     for part in cell {
         let mut pieces = part.text.split('\n');
@@ -549,8 +554,15 @@ fn cell_lines(cell: &[Segment], p: &Pal, header: bool) -> El {
         }
     }
     let mut stack = col().w_full();
+    // Find marks are bytes of the whole cell; each line starts one "\n" after the last.
+    let mut at = 0;
     for line in &lines {
-        let content = rich_text(line, " ", T::BODY, p);
+        let len: usize = line.iter().map(|s| s.text.len()).sum();
+        let content = rich_text(line, " ", T::BODY, p).text_highlights(marks.iter().filter_map(|&(start, end, current)| {
+            let (start, end) = (start.max(at), end.min(at + len));
+            (start < end).then(|| super::find::highlight(start - at..end - at, current, p))
+        }));
+        at += len + 1;
         stack = stack.child(if header { content.color(p.text_muted) } else { content });
     }
     stack

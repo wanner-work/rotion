@@ -171,6 +171,20 @@ impl Tabs {
         self.next_id += 1;
     }
 
+    /// Middle click: opens `location` in a new tab at the end without selecting it.
+    /// An empty tab left from closing the last one takes the location instead.
+    pub fn open_background(&mut self, location: Location) {
+        if self.tabs.len() == 1 && self.tabs[0].entries.is_empty() {
+            self.tabs.clear();
+            self.tabs.push(Tab::new(self.next_id, Some(location)));
+            self.active = 0;
+            self.next_id += 1;
+            return;
+        }
+        self.tabs.push(Tab::new(self.next_id, Some(location)));
+        self.next_id += 1;
+    }
+
     /// ⌘T: a fresh empty tab (the app follows up by opening quick find).
     pub fn new_tab(&mut self) {
         self.save_active_scroll();
@@ -204,6 +218,10 @@ impl Tabs {
         if self.tabs.is_empty() {
             self.tabs.push(Tab::new(self.next_id, None));
             self.next_id += 1;
+        }
+        // Closing a tab left of the active one keeps the same tab selected.
+        if index < self.active {
+            self.active -= 1;
         }
         self.active = self.active.min(self.tabs.len() - 1);
         if let Some(tab) = self.active_tab() {

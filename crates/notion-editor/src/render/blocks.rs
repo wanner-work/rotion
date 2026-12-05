@@ -174,7 +174,7 @@ pub(super) fn block_view<S: 'static>(
             line.child(super::containers::callout(r, content, p, icon))
         }
         "bookmark" => line.child(bookmark(r, p, lens)),
-        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0))),
+        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0), &r.find)),
         "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
@@ -234,12 +234,21 @@ pub(super) fn block_view<S: 'static>(
                                 "Untitled",
                                 rune::TextStyle::new(16.0, 500.0).lh(24.0),
                                 p,
-                            )),
+                            ).text_highlights(super::find::marks(r, None, p))),
                     )
-                    .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+                    .cursor(rune::Cursor::Pointer).on_press_tx({
+                        let id = id.clone();
+                        move |s: &mut S, tx| {
+                            if let Some(id)=&id { lens(s).editor.effects.push(EditorEffect::OpenPage {
+                                page_id: id.clone(), new_tab: tx.mods().cmd, background: false,
+                            }); }
+                        }
+                    })
+                    .on_middle_press(move |s: &mut S, tx| {
                         if let Some(id)=&id { lens(s).editor.effects.push(EditorEffect::OpenPage {
-                            page_id: id.clone(), new_tab: tx.mods().cmd,
+                            page_id: id.clone(), new_tab: true, background: true,
                         }); }
+                        tx.instant();
                     }),
             )
         }

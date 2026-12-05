@@ -1,0 +1,7 @@
+[
+ {"t":0.2,"type":"tap","key":"page-more"},
+ {"t":0.5,"type":"mark","name":"menu"},
+ {"t":0.6,"type":"tap","key":"menu-find-in-page"},
+ {"t":0.8,"type":"type","text":"the"},
+ {"t":1.4,"type":"mark","name":"typed"}
+]

@@ -210,8 +210,12 @@ impl AppState {
                         tx.instant();
                     }
                 }
-                OpenPage { page_id, new_tab } => {
-                    self.open_location(Location::Page(page_id), new_tab, tx);
+                OpenPage { page_id, new_tab, background } => {
+                    if background {
+                        self.open_location_background(Location::Page(page_id), tx);
+                    } else {
+                        self.open_location(Location::Page(page_id), new_tab, tx);
+                    }
                 }
                 OpenUrl(url) => {
                     let _ = tx.open_url(&url);
@@ -584,6 +588,21 @@ impl AppState {
         self.workspace_menu = false;
         self.row_menu = None;
         self.open_current_page(tx);
+        self.persist_tabs();
+        tx.instant();
+    }
+
+    /// Middle click: opens a location in a new tab behind the current one, which stays
+    /// selected. The page loads when its tab is selected.
+    pub fn open_location_background(&mut self, location: Location, tx: &mut Tx) {
+        let location = self.resolved_location(location);
+        let was_empty = self.tabs.active_tab().is_none_or(|tab| tab.current().is_none());
+        self.tabs.open_background(location);
+        self.workspace_menu = false;
+        self.row_menu = None;
+        if was_empty {
+            self.open_current_page(tx);
+        }
         self.persist_tabs();
         tx.instant();
     }

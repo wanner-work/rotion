@@ -102,7 +102,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .w(if s.sidebar_hidden { 0.0 } else { SIDEBAR_W })
         .h_full()
         .clip_soft(0.0)
-        .motion(rune::Spring::new(0.24, 0.0))
+        .motion(crate::SIDEBAR_SPRING)
         .child(contents)
 }
 
@@ -341,6 +341,14 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
         |surface| crate::sidebar_dnd::drag_surface(surface, s, item, kind),
     )
     .key(item.key.clone())
+    .on_middle_press({
+        let page_id = item.page_id.clone();
+        move |s: &mut AppState, tx| {
+            if !is_team {
+                s.open_location_background(Location::Page(page_id.clone()), tx);
+            }
+        }
+    })
     .on_hover_change(move |s: &mut AppState, hovered, _tx| {
         if hovered && !is_team {
             s.prefetch_page(&prefetch);
@@ -508,9 +516,23 @@ pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
     let favorite_id = menu.page_id.clone();
     let notion_id = menu.page_id.clone();
     let favorite = s.is_favorite(&menu.page_id);
+    // The page header's menu searches the open page (⌘F); sidebar rows' menus don't.
+    let find = menu.row_key == "page-more"
+        && matches!(s.tabs.active_tab().and_then(|t| t.current()).map(|e| &e.location), Some(Location::Page(id)) if *id == menu.page_id);
     widgets::popover(pal)
         .key("row-menu")
         .w(208.0)
+        .children(find.then(|| {
+            menu_row(pal, "menuitem", icons::ic(&icons::SEARCH, 15.0, pal.text_muted), "Find in page", false, false)
+                .child(text("⌘F").font(T::CHROME_SMALL).color(pal.text_faint))
+                .key("menu-find-in-page")
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(|s: &mut AppState, tx| {
+                    s.row_menu = None;
+                    crate::page_find::open(s, tx);
+                })
+        }))
+        .children(find.then(|| menu_separator(pal)))
         .children((s.active_space_view_id().is_some() && !s.read_only()).then(|| {
             menu_row(
                 pal,

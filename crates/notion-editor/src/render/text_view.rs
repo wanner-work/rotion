@@ -118,10 +118,14 @@ pub(super) fn editable_text<S: 'static>(
             )]);
         }
     }
+    if !r.find.is_empty() {
+        content = content.text_highlights(super::find::marks(r, None, p));
+    }
     if is_text {
         content = content
             .drag_threshold(0.0)
-            .on_drag(text_drag(&r.id, document_key, lens));
+            .on_drag(text_drag(&r.id, document_key, lens))
+            .on_middle_press(text_middle_press(&r.id, lens));
     }
     let mut wrapper = row().grow(1.0).shrink().child(content);
     if let (Some((_, focus)), Some(layout)) = (selected, layout) {
@@ -276,7 +280,7 @@ pub(super) fn text_drag<S: 'static>(
             );
             // ⌘-click on a link or page mention opens it in a new tab.
             if phase == rune::Phase::Down && cmd {
-                if let Some(effect) = link_effect(state.records, &block, at) {
+                if let Some(effect) = link_effect(state.records, &block, at, false) {
                     state.editor.effects.push(effect);
                     tx.instant();
                     return;
@@ -297,8 +301,46 @@ pub(super) fn text_drag<S: 'static>(
     }
 }
 
-/// The open action for a link or page mention at text offset `at` (new tab).
-fn link_effect(records: &notion_model::RecordMap, block: &str, at: usize) -> Option<crate::EditorEffect> {
+/// A middle click on a link or page mention opens it in a background tab; an
+/// external link opens in the browser. Elsewhere in the text it does nothing.
+fn text_middle_press<S: 'static>(
+    block_id: &str,
+    lens: fn(&mut S) -> EditorMut<'_>,
+) -> impl Fn(&mut S, &mut rune::Tx) + 'static {
+    let id = block_id.to_owned();
+    let text_key = format!("text-{id}");
+    move |_s: &mut S, tx| {
+        let Some(press) = tx.press_point() else { return };
+        let point = [press.window_x, press.window_y];
+        let block = id.clone();
+        tx.text_flow(text_key.clone(), move |s: &mut S, flow, tx| {
+            let Some(flow) = flow else { return };
+            let state = lens(s);
+            let visible = state
+                .records
+                .block(&block)
+                .and_then(|b| b.crdt().ok())
+                .map(|v| v.visible_text())
+                .unwrap_or_default();
+            let hit = flow.layout.view().hit(
+                (point[0] - flow.origin[0]) * flow.scale,
+                (point[1] - flow.origin[1]) * flow.scale,
+            );
+            let at = crate::input::boundary(
+                &visible,
+                model_offset(state.editor, state.records, &block, hit.index),
+            );
+            if let Some(effect) = link_effect(state.records, &block, at, true) {
+                state.editor.effects.push(effect);
+                tx.instant();
+            }
+        });
+    }
+}
+
+/// The open action for a link or page mention at text offset `at`: a new tab, or a
+/// background tab when `background`.
+fn link_effect(records: &notion_model::RecordMap, block: &str, at: usize, background: bool) -> Option<crate::EditorEffect> {
     let spans = records.block(block)?.crdt().ok()?.spans();
     let span = spans.iter().find(|span| {
         matches!(span.mark, notion_model::Mark::Link(_) | notion_model::Mark::Page { .. })
@@ -307,9 +349,9 @@ fn link_effect(records: &notion_model::RecordMap, block: &str, at: usize) -> Opt
             && span.range.start < span.range.end
     })?;
     Some(match &span.mark {
-        notion_model::Mark::Page { id, .. } => crate::EditorEffect::OpenPage { page_id: id.clone(), new_tab: true },
+        notion_model::Mark::Page { id, .. } => crate::EditorEffect::OpenPage { page_id: id.clone(), new_tab: true, background },
         notion_model::Mark::Link(url) => match notion_page_id(url) {
-            Some(id) => crate::EditorEffect::OpenPage { page_id: id, new_tab: true },
+            Some(id) => crate::EditorEffect::OpenPage { page_id: id, new_tab: true, background },
             None => crate::EditorEffect::OpenUrl(url.clone()),
         },
         _ => return None,

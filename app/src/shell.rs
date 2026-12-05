@@ -123,6 +123,8 @@ fn page_panel(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
         .motion(rune::Spring::new(0.24, 0.0))
         .child(panel_header(s, pal))
         .child(crate::page_host::page_view(s, cx, pal).grow(1.0).min_h(0.0))
+        // Find on page floats over the page's top right corner, below the header.
+        .children(crate::page_find::bar(s, pal).map(|bar| bar.pin(None, Some(52.0), Some(14.0), None)))
 }
 
 fn panel_header(s: &AppState, pal: &'static Pal) -> El {
@@ -144,6 +146,20 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
     if let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) {
         let page_id = entry.location.page_id().to_owned();
         let notion_id = page_id.clone();
+        let link_id = page_id.clone();
+        header = header.child(
+            widgets::icon_button(
+                pal,
+                "Copy link",
+                icons::ic(&icons::LINK, 15.0, pal.text_muted),
+                move |s: &mut AppState, tx| {
+                    tx.copy(crate::writes::notion_url(&link_id));
+                    s.toast("Link copied", tx);
+                },
+            )
+            .key("page-copy-link")
+            .no_window_drag(),
+        );
         header = header.child(
             widgets::icon_button(
                 pal,
@@ -280,6 +296,16 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
                 });
                 let location = if is_db { Location::Db(target.clone()) } else { Location::Page(target.clone()) };
                 s.open_location(location, tx.mods().cmd, tx);
+            })
+            .on_middle_press({
+                let target = block_id.clone();
+                move |s: &mut AppState, tx| {
+                    let is_db = s.records.block(&target).is_some_and(|b| {
+                        matches!(b.block_type(), "collection_view_page" | "collection_view")
+                    });
+                    let location = if is_db { Location::Db(target.clone()) } else { Location::Page(target.clone()) };
+                    s.open_location_background(location, tx);
+                }
             })
             .child(
                 text(title)
@@ -455,68 +481,68 @@ fn ago(at: std::time::SystemTime) -> String {
     }
 }
 
-/// Details behind the sync indicator.
+/// Details behind the sync indicator: the state with when it last synced, one short
+/// line, and the cache rebuild below a hairline.
 fn sync_info(s: &AppState, pal: &'static Pal) -> El {
     let shown = sync_shown(s);
-    let mut lines: Vec<String> = Vec::new();
-    match shown {
-        SyncShown::Synced => lines.push("Everything is saved to Notion.".into()),
-        SyncShown::Syncing => {
-            if s.wq.pending > 0 {
-                lines.push(format!("{} change{} waiting to be saved.", s.wq.pending, if s.wq.pending == 1 { "" } else { "s" }));
-            } else {
-                lines.push("This page is being checked for changes from Notion.".into());
-            }
-        }
-        SyncShown::Offline => lines.push(if s.wq.pending > 0 {
-            format!("No connection. {} change{} will be saved when you are back online.", s.wq.pending, if s.wq.pending == 1 { "" } else { "s" })
-        } else {
-            "No connection to Notion.".into()
-        }),
-        SyncShown::LoggedOut => lines.push("The session expired. Log in again; pending changes are kept.".into()),
-        SyncShown::Error => lines.push("Saving was paused after repeated errors. Your changes are kept locally.".into()),
-    }
-    lines.push("Pages refresh from Notion every few seconds.".into());
-    if let Some(at) = s.last_synced_at {
-        lines.push(format!("Last synced {}.", ago(at)));
-    }
-    let mut body = col()
-        .w(260.0)
-        .gap(6.0)
-        .padding(12.0)
-        .child(text(sync_title(s, shown)).font(T::CHROME_MEDIUM).color(pal.text));
-    for line in lines {
-        body = body.child(text(line).font(T::CHROME_SMALL).color(pal.text_muted).wrap());
-    }
+    let pending = s.wq.pending;
+    let changes = format!("{pending} change{}", if pending == 1 { "" } else { "s" });
+    let detail: String = match shown {
+        SyncShown::Synced => "Everything is saved to Notion.".into(),
+        SyncShown::Syncing if pending > 0 => format!("{changes} waiting to be saved."),
+        SyncShown::Syncing => "Looking for changes from Notion.".into(),
+        SyncShown::Offline if pending > 0 => format!("{changes} will be saved once you're online."),
+        SyncShown::Offline => "No connection to Notion.".into(),
+        SyncShown::LoggedOut => "Log in again. Your changes are kept.".into(),
+        SyncShown::Error => "Paused after errors. Your changes are kept.".into(),
+    };
+    let header = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(text(sync_title(s, shown)).font(T::CHROME_MEDIUM).color(pal.text).truncate().grow(1.0).shrink().min_w(0.0))
+        .children(s.last_synced_at.map(|at| {
+            text(ago(at)).font(T::CHROME_SMALL).color(pal.text_faint).help("Last synced")
+        }));
+    let body = col()
+        .w(SYNC_INFO_W)
+        .gap(4.0)
+        .px(12.0)
+        .pt(12.0)
+        .pb(10.0)
+        .child(header)
+        .child(text(detail).font(T::CHROME_SMALL).color(pal.text_muted).wrap());
     widgets::popover(pal).key("sync-info").child(body).child(rebuild_button(s, pal))
 }
+
+const SYNC_INFO_W: f32 = 248.0;
 
 /// Reloads the open page and all its subpages from Notion, replacing the local cache.
 fn rebuild_button(s: &AppState, pal: &'static Pal) -> El {
     let running = s.rebuild.as_ref();
     let label = match running {
-        Some(r) => format!("Rebuilding cache… {} of {} pages", r.done + r.failed, r.seen.len()),
-        None => "Rebuild cache for this page and subpages".into(),
+        Some(r) => format!("Rebuilding… {} of {}", r.done + r.failed, r.seen.len()),
+        None => "Rebuild cache".into(),
     };
     let icon = match running {
         Some(_) => crate::loading::spinner(14.0, pal.text_faint),
-        None => icons::ic(&icons::REFRESH_CW, 15.0, pal.text_muted),
+        None => icons::ic(&icons::REFRESH_CW, 14.0, pal.text_muted),
     };
     let mut button = row()
         .key("rebuild-cache")
         .role("button")
         .label(label.clone())
         .w_full()
-        .min_h(32.0)
+        .h(30.0)
         .px(8.0)
-        .py(6.0)
         .gap(8.0)
         .center_y()
         .radius(6.0)
         .child(row().size(16.0, 16.0).center().child(icon))
-        .child(text(label).font(T::CHROME).color(if running.is_some() { pal.text_muted } else { pal.text }).wrap().grow(1.0).shrink().min_w(0.0));
+        .child(text(label).font(T::CHROME).color(if running.is_some() { pal.text_muted } else { pal.text }).truncate().grow(1.0).shrink().min_w(0.0));
     if running.is_none() {
         button = button
+            .help("Reload this page and its subpages from Notion")
             .hover_fill(pal.hover)
             .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
             .focusable(true)
@@ -525,7 +551,7 @@ fn rebuild_button(s: &AppState, pal: &'static Pal) -> El {
             .on_press_tx(|s: &mut AppState, tx| s.start_rebuild(tx));
     }
     col()
-        .w(260.0)
+        .w(SYNC_INFO_W)
         .px(4.0)
         .pb(4.0)
         .gap(4.0)

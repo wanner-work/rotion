@@ -3,6 +3,7 @@ mod blocks;
 mod code_view;
 mod containers;
 mod equation;
+pub(crate) mod find;
 mod gutter_view;
 mod icon_view;
 mod mention_view;
@@ -102,6 +103,8 @@ struct Row {
     /// The callout (v2) whose first line this row is: the row's handle drags and opens the
     /// menu of the whole callout.
     handle_for: Option<String>,
+    /// Find-on-page matches in this row's text (or its table's cells).
+    find: Vec<find::Mark>,
 }
 #[derive(Clone, Debug)]
 struct SyncOrigin {
@@ -306,9 +309,14 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         base: 0,
         callout_inset: 0.0,
         handle_for: None,
+        find: Vec::new(),
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
+    flatten_with(records, page_id, toggles, false)
+}
+/// [`flatten`], with every toggle open when `all_open` (find on page searches them too).
+fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>, all_open: bool) -> Vec<Row> {
     let Some(page) = records.block(page_id) else {
         return Vec::new();
     };
@@ -323,6 +331,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
         // Enclosing (numbered, bulleted) list levels.
         level: [usize; 2],
         toggles: &FxHashSet<String>,
+        all_open: bool,
         visited: &mut FxHashSet<String>,
         out: &mut Vec<Row>,
     ) {
@@ -347,7 +356,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             if number == 1 {
                 style = list_style(block).unwrap_or(level[0] % 3);
             }
-            let open = toggles.contains(id);
+            let open = all_open || toggles.contains(id);
             let start = out.len();
             out.push(row_data(block, records, depth, number, open));
             out[start].base = base;
@@ -374,7 +383,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                 }
                 if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
                     let added = visited.insert(source.id.to_owned());
-                    children(records, source, depth, depth, inner, toggles, visited, out);
+                    children(records, source, depth, depth, inner, toggles, all_open, visited, out);
                     if added { visited.remove(source.id); }
                 }
                 if kind == "callout" {
@@ -394,7 +403,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             }
             // A callout with its own text and a quote draw their children inside themselves.
             if matches!(kind, "callout" | "quote") && block.content_ids().next().is_some() {
-                children(records, block, depth, depth, inner, toggles, visited, out);
+                children(records, block, depth, depth, inner, toggles, all_open, visited, out);
                 if out.len() > start + 1 {
                     out[start].box_end = Some(out.len());
                     // A callout's text and children sit right of its icon, inside the box.
@@ -421,6 +430,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
                     base,
                     inner,
                     toggles,
+                    all_open,
                     visited,
                     out,
                 );
@@ -431,7 +441,7 @@ fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> V
             visited.remove(id);
         }
     }
-    children(records, page, 0, 0, [0, 0], toggles, &mut visited, &mut rows);
+    children(records, page, 0, 0, [0, 0], toggles, all_open, &mut visited, &mut rows);
     rows
 }
 pub(crate) fn visible_ids(
@@ -721,6 +731,10 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let EditorHooks { embed, properties, icon: icon_hook } = hooks;
     let mut data = document(editor, records, env.toggles_open);
+    if let Some(found) = editor.find.borrow_mut().as_mut() {
+        found.refresh(editor, records);
+        find::apply(&mut data, found);
+    }
     let mut painted_selection = editor.selection.clone();
     if !editor.preedit.is_empty() {
         if let Some(Selection::Text {
@@ -756,6 +770,9 @@ pub(crate) fn view<S: 'static>(
     format!("{:?}", editor.icon_picker).hash(&mut hash);
     format!("{:?}{:?}{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range, editor.table_resize, editor.table_move).hash(&mut hash);
     editor.preedit.hash(&mut hash);
+    if let Some(found) = editor.find.borrow().as_ref() {
+        (&found.query, found.case_sensitive, found.current, found.matches.len()).hash(&mut hash);
+    }
     editor.focused.hash(&mut hash);
     editor.viewport[3].to_bits().hash(&mut hash);
     editor.viewport[2].to_bits().hash(&mut hash);

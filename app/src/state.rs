@@ -136,6 +136,8 @@ pub struct AppState {
     /// When the last write was acknowledged or the last poll landed.
     pub last_synced_at: Option<std::time::SystemTime>,
     pub quick_find: QuickFind,
+    /// Find on page (⌘F).
+    pub page_find: crate::page_find::PageFind,
     pub icons: crate::icon_view::IconCache,
     pub toasts: Toasts,
     /// Over-the-air updates (check, staged release, titlebar button).

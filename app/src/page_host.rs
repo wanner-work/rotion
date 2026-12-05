@@ -492,6 +492,10 @@ fn child_page_row(value: &serde_json::Value, pal: &'static Pal, id: &str) -> El 
         .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(owned.clone()), tx.mods().cmd, tx);
         })
+        .on_middle_press({
+            let owned = id.to_owned();
+            move |s: &mut AppState, tx| s.open_location_background(Location::Page(owned.clone()), tx)
+        })
         .child(match icon {
             Some(icon) => text(icon).font(TextStyles::BODY).color(pal.text),
             None => icons::ic(&icons::FILE_TEXT, 16.0, pal.text_muted),
@@ -528,6 +532,10 @@ fn db_card(s: &AppState, value: &serde_json::Value, pal: &'static Pal, id: &str)
         .cursor(rune::Cursor::Pointer)
         .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Db(owned.clone()), tx.mods().cmd, tx);
+        })
+        .on_middle_press({
+            let owned = id.to_owned();
+            move |s: &mut AppState, tx| s.open_location_background(Location::Db(owned.clone()), tx)
         })
         .child(icons::ic(&icons::DATABASE, 16.0, pal.text_muted))
         .child(

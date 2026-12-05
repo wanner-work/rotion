@@ -111,6 +111,18 @@ the last workspace is restored at launch (`AppState::adopt_space_tabs`; test:
 history, scroll and pin; up to 25 closed tabs per workspace, not kept across launches or
 workspace switches (`Tabs::reopen_closed`; test: `cargo test -p rotion reopen`).
 
+⌘F (Edit › Find…) opens a find bar over the page's top right corner, as in a browser
+(`app/src/page_find.rs`): matches are case-insensitive unless "Aa" is on, counted as "3 of 12"
+and painted as text highlights (all yellow, the current one orange). ↩ / ⇧↩, ↑ / ↓ and ⌘G / ⇧⌘G
+step through them, wrapping. The search covers the title, every text block, page links, code and
+simple-table cells, including the text inside closed toggles: reaching a match there opens its
+toggles. The current match is scrolled to the middle when it is not well in view (the
+`find-current` highlight key, `Tx::scroll_center_in`). Escape closes the bar and leaves the
+match selected; text selected in one block becomes the query. The editor owns matching and
+painting (`crates/notion-editor/src/render/find.rs`, refreshed when the page changes); inline
+databases are not searched. Script: `--scene showcase-toggle --script app/scripts/page-find.json`
+(marks `typed`, `next`, `toggle`, `none`, `closed`); test: `cargo test -p rotion find_on_page`.
+
 Dragging a block by its ⋮⋮ handle picks the drop position by the pointer's height only, as in
 Notion: the blue line follows also when the pointer moves up the margin beside the blocks or
 right of the text (`drag_probe_x` in `crates/notion-editor/src/render/gutter_view.rs`; test:

@@ -80,6 +80,8 @@ pub enum EditorEffect {
     OpenPage {
         page_id: String,
         new_tab: bool,
+        /// A middle click: a new tab that is not selected (the current page stays).
+        background: bool,
     },
     OpenUrl(String),
     SetToggle {
@@ -134,8 +136,20 @@ impl<S> Clone for EditorHooks<S> {
 }
 impl<S> Copy for EditorHooks<S> {}
 
+/// Find on page as the find bar shows it: the current match (0-based) and how many there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindStatus {
+    pub current: Option<usize>,
+    pub total: usize,
+}
+
 pub struct Editor {
     page_id: String,
+    /// Find on page: the query, its matches and the current one (refreshed while rendering
+    /// when the page changes).
+    find: std::cell::RefCell<Option<render::find::Find>>,
+    /// The current match is being scrolled to.
+    find_reveal: Option<render::find::Reveal>,
     /// The last text press (block, time, window point, run length): counts double and
     /// triple clicks across re-renders (the selection toolbar wraps the text after a
     /// double click, which restarts the runtime's own click count).
@@ -195,6 +209,8 @@ impl Editor {
     pub fn new(page_id: impl Into<String>) -> Self {
         Self {
             page_id: page_id.into(),
+            find: std::cell::RefCell::new(None),
+            find_reveal: None,
             last_press: None,
             effects: Vec::new(),
             input_log: std::collections::VecDeque::new(),
@@ -238,6 +254,80 @@ impl Editor {
     }
     pub fn page_id(&self) -> &str {
         &self.page_id
+    }
+    /// The key of the page's focusable scroll view (focus it to give the editor the keyboard).
+    pub fn focus_key(&self) -> String {
+        format!("editor-scroll-{}", self.page_id)
+    }
+    /// The selected text when it lies within one block (a find query to start from).
+    pub fn selected_text(&self, records: &RecordMap) -> Option<String> {
+        let input::Selection::Text { block, anchor, focus } = self.selection.as_ref()? else { return None };
+        let block_record = records.block(block)?;
+        let text = block_record.crdt().map(|t| t.visible_text()).unwrap_or_else(|_| block_record.title());
+        let start = input::boundary(&text, (*anchor).min(*focus));
+        let end = input::boundary(&text, (*anchor).max(*focus));
+        let out = text.get(start..end)?.to_owned();
+        (!out.trim().is_empty() && !out.contains('\n')).then_some(out)
+    }
+    /// Find on page: searches for `query` (all toggles' text included) and makes the first
+    /// match at or after the previous current match (else the caret) current.
+    pub fn find(&mut self, records: &RecordMap, query: &str, case_sensitive: bool) -> FindStatus {
+        let previous = self.find.borrow_mut().take();
+        let found = render::find::set_query(self, records, previous.as_ref(), query, case_sensitive);
+        *self.find.borrow_mut() = Some(found);
+        self.find_status(records)
+    }
+    /// Moves to the next (or previous) match, wrapping around the page.
+    pub fn find_step(&mut self, records: &RecordMap, forward: bool) -> FindStatus {
+        if let Some(found) = self.find.get_mut().as_mut() {
+            let total = found.matches.len();
+            if total > 0 {
+                found.current = Some(match found.current {
+                    Some(i) if forward => (i + 1) % total,
+                    Some(i) => (i + total - 1) % total,
+                    None if forward => 0,
+                    None => total - 1,
+                });
+            }
+        }
+        self.find_status(records)
+    }
+    /// The current match and the number of matches (found again if the page changed).
+    pub fn find_status(&self, records: &RecordMap) -> FindStatus {
+        let mut found = self.find.borrow_mut();
+        let Some(found) = found.as_mut() else { return FindStatus::default() };
+        found.refresh(self, records);
+        FindStatus { current: found.current, total: found.matches.len() }
+    }
+    pub fn find_active(&self) -> bool {
+        self.find.borrow().is_some()
+    }
+    /// Brings the current match into view: returns the closed toggles around it, which the
+    /// host opens, and scrolls to it on the next polls ([`Editor::poll`]).
+    pub fn find_reveal(&mut self, records: &RecordMap, toggles_open: &FxHashSet<String>, tx: &mut rune::Tx) -> Vec<String> {
+        let target = {
+            let found = self.find.borrow();
+            found.as_ref().and_then(|found| render::find::reveal(self, records, found, toggles_open))
+        };
+        let Some((open, reveal)) = target else { return Vec::new() };
+        if !open.is_empty() {
+            self.invalidate_structure();
+        }
+        self.find_reveal = Some(reveal);
+        tx.request_poll();
+        open
+    }
+    /// Ends find on page. With `select`, the current match becomes the text selection (when
+    /// it is in a block's text, not a table cell), as a browser leaves it after Escape.
+    pub fn end_find(&mut self, records: &RecordMap, select: bool) {
+        let found = self.find.get_mut().take();
+        self.find_reveal = None;
+        let Some(found) = found.filter(|_| select) else { return };
+        let Some(m) = found.current.and_then(|i| found.matches.get(i)).filter(|m| m.cell.is_none()) else { return };
+        let anchor = render::model_offset(self, records, &m.block, m.start);
+        let focus = render::model_offset(self, records, &m.block, m.end);
+        self.selection = Some(input::Selection::Text { block: m.block.clone(), anchor, focus });
+        self.goal_x = None;
     }
     pub fn view<S: 'static>(
         &self,
@@ -339,6 +429,7 @@ impl Editor {
         tx: &mut rune::Tx,
         lens: fn(&mut S) -> EditorMut<'_>,
     ) -> bool {
+        render::find::poll_reveal(self, tx, lens);
         let Some([x, y]) = self.drag_point else {
             return false;
         };

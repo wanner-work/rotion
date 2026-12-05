@@ -713,6 +713,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                     "page" => state.editor.effects.push(EditorEffect::OpenPage {
                         page_id: id,
                         new_tab: false,
+                        background: false,
                     }),
                     _ => {}
                 }

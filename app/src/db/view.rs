@@ -302,6 +302,10 @@ fn title_cell(s: &AppState, page: &str, column: &super::Column, pal: &'static Pa
         .on_press_tx(move |s: &mut AppState, tx| {
             s.open_location(Location::Page(open_page.clone()), tx.mods().cmd, tx);
         })
+        .on_middle_press({
+            let open_page = page.to_owned();
+            move |s: &mut AppState, tx| s.open_location_background(Location::Page(open_page.clone()), tx)
+        })
         .child(crate::icon_view::page(s, s.records.get("block", page).and_then(|r| r.value["format"]["page_icon"].as_str()), page, pal, 15.0))
         .child(text(if title.is_empty() { "New page".to_owned() } else { title }).font(T::CHROME).color(pal.text).truncate())
 }
