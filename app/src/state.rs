@@ -143,6 +143,8 @@ pub struct AppState {
     pub images: crate::image_blocks::ImageBlocks,
     /// The image block shown large over the window.
     pub image_viewer: Option<String>,
+    /// PDF and file blocks' downloads for Quick Look.
+    pub files: crate::file_blocks::FileBlocks,
     pub toasts: Toasts,
     /// Over-the-air updates (check, staged release, titlebar button).
     pub updater: crate::updater::Updater,

@@ -100,6 +100,10 @@ pub enum EditorEffect {
     OpenImage {
         block_id: String,
     },
+    /// A click on a PDF or file block: open its file (the host downloads it first).
+    OpenFile {
+        block_id: String,
+    },
     Toast(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +132,19 @@ pub enum HostImage {
 /// Loads an image block's picture: (state, block id, source, drawn width in points).
 pub type ImageHook<S> = fn(&S, &str, &str, f32) -> HostImage;
 
+/// A file's name from its source (`attachment:<id>:<name>` or a URL's last segment).
+pub use render::file_view::name_of as file_name_of;
+
+/// A PDF or file block's file as the host has it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostFile {
+    Idle,
+    /// Being downloaded to open; the share done when the size is known.
+    Opening(Option<f32>),
+}
+/// A PDF or file block's state: (state, block id).
+pub type FileHook<S> = fn(&S, &str) -> HostFile;
+
 /// Host renderers the editor calls while building rows (all optional).
 pub struct EditorHooks<S> {
     /// Inline database blocks (`collection_view`): called with the app state and the block id.
@@ -140,10 +157,13 @@ pub struct EditorHooks<S> {
     /// Image blocks (`image`): the picture for the block's source; without it they draw as
     /// a card with the file name.
     pub image: Option<ImageHook<S>>,
+    /// PDF and file blocks (`pdf`, `file`): whether the host is opening the file; without it
+    /// they draw as a card too.
+    pub file: Option<FileHook<S>>,
 }
 impl<S> Default for EditorHooks<S> {
     fn default() -> Self {
-        Self { embed: None, properties: None, icon: None, image: None }
+        Self { embed: None, properties: None, icon: None, image: None, file: None }
     }
 }
 impl<S> Clone for EditorHooks<S> {

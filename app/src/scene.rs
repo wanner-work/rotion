@@ -45,6 +45,7 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("whats-new", whats_new),
         ("images", crate::image_blocks::scene::page),
         ("image-viewer", crate::image_blocks::scene::viewer),
+        ("files", crate::file_blocks::scene::page),
     ]
 }
 

@@ -1,0 +1,6 @@
+[
+ {"t":0.2,"type":"move","x":600,"y":295},
+ {"t":0.6,"type":"mark","name":"hover"},
+ {"t":0.7,"type":"tap","key":"file-file-pdf"},
+ {"t":1.0,"type":"mark","name":"clicked"}
+]

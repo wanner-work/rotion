@@ -47,6 +47,9 @@ pub(super) fn block_view<S: 'static>(
     picker: Option<(&crate::icon::IconPicker, Option<crate::IconHook<S>>)>,
     // An image block's picture from the host (`EditorHooks::image`).
     picture: Option<(&crate::HostImage, Option<f32>, Option<&rune::TextEdit>)>,
+    // A PDF or file block's download state from the host (`EditorHooks::file`).
+    // and, for a PDF, its first page (`EditorHooks::image`).
+    file: Option<(&crate::HostFile, Option<&crate::HostImage>)>,
 ) -> El {
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
@@ -180,6 +183,9 @@ pub(super) fn block_view<S: 'static>(
         "image" if r.image.is_some() && picture.is_some() => {
             let (picture, resizing, caption) = picture.unwrap_or((&crate::HostImage::Loading, None, None));
             line.child(super::image_view::view(r, picture, resizing, caption, p, lens, read_only, (content_width - indent).max(0.0)))
+        }
+        "pdf" | "file" if r.file.is_some() => {
+            line.child(super::file_view::view(r, file.map_or(&crate::HostFile::Idle, |(state, _)| state), file.and_then(|(_, page)| page), p, lens))
         }
         "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };

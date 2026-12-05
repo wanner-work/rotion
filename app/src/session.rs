@@ -91,6 +91,7 @@ impl AppState {
         self.icons.clear();
         self.images.clear();
         self.image_viewer = None;
+        self.files.clear();
         self.session = Some(session.clone());
         self.phase = Phase::Launching;
         self.onboarding_note = None;
@@ -114,6 +115,7 @@ impl AppState {
         self.icons.clear();
         self.images.clear();
         self.image_viewer = None;
+        self.files.clear();
         self.sidebar_requested.clear();
         self.page_errors.clear();
         self.active_space = None;

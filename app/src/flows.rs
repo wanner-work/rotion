@@ -231,6 +231,9 @@ impl AppState {
                 OpenImage { block_id } => {
                     self.open_image(&block_id, tx);
                 }
+                OpenFile { block_id } => {
+                    self.open_file(&block_id, tx);
+                }
                 UploadImage { .. } => {
                     self.toast("Image upload arrives with P3", tx);
                 }

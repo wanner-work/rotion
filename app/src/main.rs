@@ -7,6 +7,7 @@
 mod blocks_scene;
 mod db;
 mod diagnostics;
+mod file_blocks;
 mod flows;
 mod fuzzy;
 mod icon_view;
@@ -16,7 +17,9 @@ mod move_prompt;
 mod page_find;
 mod page_host;
 mod palette;
+mod pdf_page;
 mod quick_find;
+mod quick_look;
 mod scene;
 mod session;
 mod shell;
@@ -183,6 +186,7 @@ fn setup(s: &mut AppState, waker: Waker) {
     s.quick_find.remote.set_waker(waker.clone());
     s.icons.setup(waker.clone());
     s.images.setup(waker.clone());
+    s.files.setup(waker.clone());
     crate::db::properties::init_timezone(waker.clone());
     s.waker = Some(waker);
 }
@@ -192,6 +196,7 @@ fn setup(s: &mut AppState, waker: Waker) {
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.icons.poll();
     changed |= s.images.poll();
+    changed |= s.poll_files(tx);
     changed |= s.drain_events(tx);
     changed |= s.drain_pump(tx);
     changed |= s.drain_worker(tx);

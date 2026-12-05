@@ -59,7 +59,7 @@ impl ImageBlock {
 }
 
 /// The picture's load state for a row's version (it redraws when the picture arrives).
-pub(super) fn state_key(picture: &HostImage) -> String {
+pub(crate) fn state_key(picture: &HostImage) -> String {
     match picture {
         HostImage::Loading => "loading".into(),
         HostImage::Failed => "failed".into(),

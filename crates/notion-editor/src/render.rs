@@ -6,6 +6,7 @@ mod equation;
 pub(crate) mod find;
 mod gutter_view;
 mod icon_view;
+pub(crate) mod file_view;
 mod image_view;
 mod mention_view;
 mod table_view;
@@ -108,6 +109,8 @@ struct Row {
     find: Vec<find::Mark>,
     /// An image block's source and size (`format.display_source` / `properties.source`).
     image: Option<image_view::ImageBlock>,
+    /// A PDF or file block's file (name, kind, size).
+    file: Option<file_view::FileBlock>,
 }
 #[derive(Clone, Debug)]
 struct SyncOrigin {
@@ -314,6 +317,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         handle_for: None,
         find: Vec::new(),
         image: image_view::ImageBlock::of(block),
+        file: file_view::FileBlock::of(block),
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -733,7 +737,7 @@ pub(crate) fn view<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     hooks: EditorHooks<S>,
 ) -> El {
-    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook } = hooks;
+    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook, file: file_hook } = hooks;
     let mut data = document(editor, records, env.toggles_open);
     if let Some(found) = editor.find.borrow_mut().as_mut() {
         found.refresh(editor, records);
@@ -1023,6 +1027,14 @@ pub(crate) fn view<S: 'static>(
                         let picture_state = picture.as_ref().map(|picture| {
                             (image_view::state_key(picture), resizing.map(f32::to_bits), captioning.map(|edit| (edit.text.clone(), edit.anchor, edit.focus, edit.focused)))
                         });
+                        // A file block's download state: part of the row's version too.
+                        let file_state = build[i].file.as_ref().map(|_| {
+                            file_hook.map_or(crate::HostFile::Idle, |f| f(state, &build[i].id))
+                        });
+                        // A PDF's first page from the host's picture hook, drawn as its preview.
+                        let first_page = build[i].file.as_ref().filter(|_| build[i].kind == "pdf").and_then(|file| {
+                            image_hook.map(|f| f(state, &build[i].id, &file.source, content_width))
+                        });
                         let space = blocks::spacing(
                             i.checked_sub(1).map(|j| build[j].kind.as_str()),
                             &build[i].kind,
@@ -1034,7 +1046,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout"), picture_state),
+                            format!("{:?}{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout"), picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -1063,6 +1075,7 @@ pub(crate) fn view<S: 'static>(
                                     &image,
                                     row_picker.filter(|_| build[i].kind == "callout").map(|picker| (picker, icon_hook)),
                                     picture.as_ref().map(|picture| (picture, resizing, captioning)),
+                                    file_state.as_ref().map(|state| (state, first_page.as_ref())),
                                 );
                                 let content = toolbar_view::wrap(
                                     content,

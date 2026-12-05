@@ -21,6 +21,13 @@ use rune::{Color, El, Tx, col, el, row, text};
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 /// A picture that failed to load (offline, say) is tried again after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(20);
+/// A PDF's page that failed (too large, locked, offline) is tried again after this long: each
+/// try may download the file.
+const PDF_RETRY_AFTER: Duration = Duration::from_secs(300);
+/// Largest PDF downloaded just for its preview (a click still opens larger ones).
+const MAX_PREVIEW_PDF_BYTES: u64 = 40 * 1024 * 1024;
+/// Width in pixels the first page of a PDF is drawn at: the text column's width at 2×.
+const PDF_PAGE_PX: u32 = 1440;
 /// Decoded page pictures kept in memory (drawn ones stay alive anyway).
 const MAX_ENTRIES: usize = 48;
 /// Device pixels per point the page pictures decode at.
@@ -41,6 +48,8 @@ struct Task {
     generation: u64,
     block_id: String,
     source: String,
+    /// The first page of a PDF block's file, not a picture.
+    pdf: bool,
     space: String,
     store: Option<notion_store::StoreHandle>,
     client: Option<Arc<notion_api::Client>>,
@@ -117,9 +126,11 @@ impl ImageBlocks {
         self.results = Some(done_rx);
     }
 
-    /// The picture of `block_id` showing `source`, decoded for `decode`; queues the load.
-    fn picture(&self, s: &AppState, block_id: &str, source: &str, decode: Decode) -> HostImage {
-        let key = format!("{}\0{decode:?}", disk_key(block_id, source));
+    /// The picture of `block_id` showing `source` (for a PDF, its first page), decoded for
+    /// `decode`; queues the load.
+    fn picture(&self, s: &AppState, block_id: &str, source: &str, decode: Decode, pdf: bool) -> HostImage {
+        let key = format!("{}\0{decode:?}", if pdf { pdf_disk_key(block_id, source) } else { disk_key(block_id, source) });
+        let retry = if pdf { PDF_RETRY_AFTER } else { RETRY_AFTER };
         let mut now = self.clock.borrow_mut();
         *now += 1;
         let mut entries = self.entries.borrow_mut();
@@ -127,7 +138,7 @@ impl ImageBlocks {
             entry.used = *now;
             match &entry.status {
                 Status::Ready(image) => return HostImage::Ready(image.clone()),
-                Status::Failed(at) if at.elapsed() < RETRY_AFTER => return HostImage::Failed,
+                Status::Failed(at) if at.elapsed() < retry => return HostImage::Failed,
                 Status::Failed(_) => {
                     entries.remove(&key);
                 }
@@ -154,6 +165,7 @@ impl ImageBlocks {
             generation: self.generation.load(Ordering::Relaxed),
             block_id: block_id.to_owned(),
             source: source.to_owned(),
+            pdf,
             space: space_of(s, block_id),
             store: s.store.as_ref().map(|store| store.handle().clone()),
             client: s.sync.client.clone(),
@@ -227,6 +239,19 @@ impl ImageBlocks {
         self.entries.borrow_mut().clear();
     }
 
+    /// Headless scenes: a PDF block's first page, from PDF bytes.
+    pub fn fixture_pdf(&self, block_id: &str, source: &str, pdf: &[u8], width: f32) {
+        let Some(png) = crate::pdf_page::first_page_png(pdf, PDF_PAGE_PX) else { return };
+        let decode = Decode::Page((width * 1.6).ceil() as u32);
+        let image = self.cache.load_scaled(png, width * 1.6, SCALE);
+        if image.wait().is_ok() {
+            self.entries.borrow_mut().insert(
+                format!("{}\0{decode:?}", pdf_disk_key(block_id, source)),
+                Entry { status: Status::Ready(image), used: 0, decode },
+            );
+        }
+    }
+
     /// Deterministic, offline picture for headless scenes.
     pub fn fixture(&self, block_id: &str, source: &str, bytes: &[u8], width: f32, aspect: Option<f32>) {
         for decode in [page_decode(width, aspect), Decode::Full] {
@@ -251,7 +276,7 @@ fn page_decode(width: f32, aspect: Option<f32>) -> Decode {
     Decode::Page((width * tall).ceil() as u32)
 }
 
-fn space_of(s: &AppState, block_id: &str) -> String {
+pub(crate) fn space_of(s: &AppState, block_id: &str) -> String {
     s.records
         .get("block", block_id)
         .and_then(|record| record.space_id())
@@ -262,7 +287,7 @@ fn space_of(s: &AppState, block_id: &str) -> String {
 
 /// The part of a source that names the file, without a signature or other query: Notion's
 /// file id for its own files, else the URL.
-fn stable_id(source: &str) -> String {
+pub(crate) fn stable_id(source: &str) -> String {
     if let Some(rest) = source.strip_prefix("attachment:") {
         return format!("attachment:{}", rest.split(':').next().unwrap_or(rest));
     }
@@ -298,6 +323,16 @@ pub(crate) fn is_notion_host(url: &str) -> bool {
 fn disk_prefix(block_id: &str) -> String {
     format!("img-{block_id}@")
 }
+/// `pdfpage-<block>@`: every cached first page of a PDF block starts with it.
+fn pdf_disk_prefix(block_id: &str) -> String {
+    format!("pdfpage-{block_id}@")
+}
+/// The disk cache key of a PDF block's first page (and the width it was drawn at, so a sharper
+/// drawing replaces an older one).
+fn pdf_disk_key(block_id: &str, source: &str) -> String {
+    let hash = blake3::hash(format!("{}@{PDF_PAGE_PX}", stable_id(source)).as_bytes()).to_hex();
+    format!("{}{}", pdf_disk_prefix(block_id), &hash[..24])
+}
 /// The disk cache key of a block's picture: the block and its file, never a signature.
 fn disk_key(block_id: &str, source: &str) -> String {
     let hash = blake3::hash(stable_id(source).as_bytes()).to_hex();
@@ -307,6 +342,9 @@ fn disk_key(block_id: &str, source: &str) -> String {
 /// The picture's bytes: from the disk cache, else downloaded (signed first when Notion
 /// keeps the file private) and cached, replacing the block's older picture.
 fn load(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
+    if task.pdf {
+        return load_pdf_page(task);
+    }
     let key = disk_key(&task.block_id, &task.source);
     if let Some(store) = &task.store
         && let Some(path) = store.image_path(&key).ok().flatten()
@@ -350,6 +388,38 @@ fn load(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// A PDF block's first page as a PNG: cached, else drawn from its file (cached or downloaded,
+/// when it isn't too large for a preview).
+fn load_pdf_page(task: &Task) -> Option<Vec<u8>> {
+    let key = pdf_disk_key(&task.block_id, &task.source);
+    if let Some(store) = &task.store
+        && let Some(path) = store.image_path(&key).ok().flatten()
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        store.image_touch(&key);
+        return Some(bytes);
+    }
+    let file = crate::file_blocks::FileRef {
+        block_id: &task.block_id,
+        source: &task.source,
+        space: &task.space,
+        store: task.store.as_ref(),
+        client: task.client.as_ref(),
+    };
+    let pdf = match file.bytes(MAX_PREVIEW_PDF_BYTES) {
+        Ok(pdf) => pdf,
+        Err(e) => {
+            log::warn!("pdf preview {}: {e}", task.block_id);
+            return None;
+        }
+    };
+    let png = crate::pdf_page::first_page_png(&pdf, PDF_PAGE_PX)?;
+    if let Some(store) = &task.store {
+        store.image_replace(&key, &pdf_disk_prefix(&task.block_id), png.clone());
+    }
+    Some(png)
+}
+
 /// An image block's source (`format.display_source`, else `properties.source`).
 fn source_of(s: &AppState, block_id: &str) -> Option<String> {
     let block = s.records.block(block_id)?;
@@ -361,13 +431,15 @@ fn source_of(s: &AppState, block_id: &str) -> Option<String> {
 }
 
 /// The image block hook (`notion_editor::EditorHooks::image`).
+/// For a PDF block, its first page (`width` is the block's width then).
 pub fn editor_image(s: &AppState, block_id: &str, source: &str, width: f32) -> HostImage {
-    let aspect = s
-        .records
-        .block(block_id)
-        .and_then(|block| block.format()["block_aspect_ratio"].as_f64())
-        .map(|a| a as f32);
-    s.images.picture(s, block_id, source, page_decode(width, aspect))
+    let block = s.records.block(block_id);
+    if block.is_some_and(|block| block.block_type() == "pdf") {
+        // A page is at most 1.6 times as tall as wide (`pdf_page`); `width` is the column's.
+        return s.images.picture(s, block_id, source, Decode::Page((width * 1.6).ceil() as u32), true);
+    }
+    let aspect = block.and_then(|block| block.format()["block_aspect_ratio"].as_f64()).map(|a| a as f32);
+    s.images.picture(s, block_id, source, page_decode(width, aspect), false)
 }
 
 // ----------------------------------------------------------------------
@@ -462,7 +534,7 @@ fn sniff_extension(bytes: &[u8]) -> Option<&'static str> {
 pub fn viewer(s: &AppState, pal: &'static Pal) -> Option<El> {
     let block_id = s.image_viewer.clone()?;
     let source = source_of(s, &block_id)?;
-    let picture = match s.images.picture(s, &block_id, &source, Decode::Full) {
+    let picture = match s.images.picture(s, &block_id, &source, Decode::Full, false) {
         HostImage::Ready(image) => Some(image),
         // The page's picture stands in while the full size decodes.
         _ => s.images.page_picture(&block_id, &source),
@@ -496,16 +568,23 @@ pub fn viewer(s: &AppState, pal: &'static Pal) -> Option<El> {
             .children((!label.is_empty()).then(|| text(label.to_owned()).font(T::CHROME_MEDIUM).color(fg.alpha(0.9))))
             .on_press_tx(on)
     };
+    // A window title: the name centred on the traffic lights' line, close at the right.
+    let lights_y = crate::titlebar::CHROME_INSET + 7.0;
     let header = row()
         .key("image-viewer-header")
         .w_full()
-        .h(56.0)
-        // The name starts right of the window's traffic lights.
-        .pl(crate::titlebar::LIGHTS_X + 66.0)
-        .pr(16.0)
-        .gap(8.0)
+        .h(lights_y * 2.0)
+        .pr(10.0)
         .center_y()
-        .child(text(name).font(T::CHROME_MEDIUM).color(fg.alpha(0.75)).truncate().grow(1.0).shrink().min_w(0.0))
+        .justify_end()
+        .child(
+            row()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                // Clear of the traffic lights and the close button on both sides.
+                .px(crate::titlebar::LIGHTS_X + 80.0)
+                .center()
+                .child(text(name).font(T::CHROME).color(fg.alpha(0.6)).truncate().shrink().min_w(0.0)),
+        )
         .child(button("image-viewer-close", "", "Close (Esc)", &icons::X, |s, tx| {
             s.image_viewer = None;
             tx.instant();
@@ -540,7 +619,7 @@ pub fn viewer(s: &AppState, pal: &'static Pal) -> Option<El> {
         col()
             .key("image-viewer")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.86))
+            .fill(Color::BLACK.alpha(0.92))
             .role("dialog")
             .label("Image")
             .on_press_tx(close)

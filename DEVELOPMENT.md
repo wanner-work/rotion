@@ -98,6 +98,21 @@ the caption) opens a field under the picture: Enter or leaving it saves (`proper
 (marks `open`, `closed`, `small`, `end`), `app/scripts/image-resize.json` (marks `hover`, `dragging`,
 `resized`), `app/scripts/image-caption.json` (marks `editing`, `saved`, `hover`, `empty`, `added`).
 
+PDF and file blocks (`pdf`, `file`; `crates/notion-editor/src/render/file_view.rs`, host side
+`app/src/file_blocks.rs` through `EditorHooks::file`) draw as a card as wide as the text column
+with 6 pt corners: a line with a file icon, the name and the size (`properties.size`); a PDF shows the top of
+its first page above it (at most 240 pt tall). The page is drawn by CoreGraphics (`app/src/pdf_page.rs`,
+1440 px wide, at most 1.6 × as tall) from the file (downloaded for this only up to 40 MB) and cached as a
+PNG keyed `pdfpage-<block>@<file id hash>`; it goes through the image pipeline (`EditorHooks::image`
+answers a `pdf` block with its page). A PDF whose page can't be drawn shows just the line. A click
+(`EditorEffect::OpenFile`) downloads the file once (signed like pictures, cookies only for Notion
+hosts, at most 512 MB) into the store's file cache keyed `file-<block>@<file id hash>`, copies it under
+its own name to `$TMPDIR/rotion-files/` and shows it in Quick Look (`app/src/quick_look.rs`: the
+shared `QLPreviewPanel` gets its data source directly; a winit window offers no controller, and
+without a data source the panel shows "No items selected"). While it downloads a spinner replaces the icon and a thin bar fills along the bottom. Logout closes the panel
+and deletes the copies. Scene `files`; script `app/scripts/file-blocks.json` (marks `hover`, `clicked`:
+offline the click ends in a "Couldn't open" toast).
+
 Simple tables edit like Confluence (`crates/notion-editor/src/table.rs`, `render/table_view.rs`):
 while a table is hovered or edited, a rail runs above the columns and left of the rows, with a
 corner square for the whole table. A rail segment selects its column/row and opens its menu
