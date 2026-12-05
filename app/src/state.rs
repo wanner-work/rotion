@@ -139,6 +139,10 @@ pub struct AppState {
     /// Find on page (⌘F).
     pub page_find: crate::page_find::PageFind,
     pub icons: crate::icon_view::IconCache,
+    /// Image blocks' pictures (download, disk cache, decode).
+    pub images: crate::image_blocks::ImageBlocks,
+    /// The image block shown large over the window.
+    pub image_viewer: Option<String>,
     pub toasts: Toasts,
     /// Over-the-air updates (check, staged release, titlebar button).
     pub updater: crate::updater::Updater,

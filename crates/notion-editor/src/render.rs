@@ -6,6 +6,7 @@ mod equation;
 pub(crate) mod find;
 mod gutter_view;
 mod icon_view;
+mod image_view;
 mod mention_view;
 mod table_view;
 mod text_view;
@@ -105,6 +106,8 @@ struct Row {
     handle_for: Option<String>,
     /// Find-on-page matches in this row's text (or its table's cells).
     find: Vec<find::Mark>,
+    /// An image block's source and size (`format.display_source` / `properties.source`).
+    image: Option<image_view::ImageBlock>,
 }
 #[derive(Clone, Debug)]
 struct SyncOrigin {
@@ -310,6 +313,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         callout_inset: 0.0,
         handle_for: None,
         find: Vec::new(),
+        image: image_view::ImageBlock::of(block),
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
@@ -729,7 +733,7 @@ pub(crate) fn view<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     hooks: EditorHooks<S>,
 ) -> El {
-    let EditorHooks { embed, properties, icon: icon_hook } = hooks;
+    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook } = hooks;
     let mut data = document(editor, records, env.toggles_open);
     if let Some(found) = editor.find.borrow_mut().as_mut() {
         found.refresh(editor, records);
@@ -769,6 +773,8 @@ pub(crate) fn view<S: 'static>(
     format!("{:?}", editor.mention).hash(&mut hash);
     format!("{:?}", editor.icon_picker).hash(&mut hash);
     format!("{:?}{:?}{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range, editor.table_resize, editor.table_move).hash(&mut hash);
+    format!("{:?}", editor.image_resize).hash(&mut hash);
+    editor.image_caption.as_ref().map(|(id, edit)| (id, &edit.text, edit.anchor, edit.focus, edit.focused)).hash(&mut hash);
     editor.preedit.hash(&mut hash);
     if let Some(found) = editor.find.borrow().as_ref() {
         (&found.query, found.case_sensitive, found.current, found.matches.len()).hash(&mut hash);
@@ -858,6 +864,8 @@ pub(crate) fn view<S: 'static>(
         moving: editor.table_move.clone(),
     };
     let code_menu = editor.code_menu.clone();
+    let image_resize = editor.image_resize.clone();
+    let image_caption = editor.image_caption.clone();
     let icon_picker = editor.icon_picker.clone();
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
@@ -1005,6 +1013,16 @@ pub(crate) fn view<S: 'static>(
                         };
                         let image_ready = icon_view::image_size(&build[i])
                             .map(|(icon, size)| image(icon, size).is_some());
+                        // An image block's picture: its load state is part of the row's version.
+                        let picture = build[i].image.as_ref().and_then(|block| {
+                            image_hook.map(|f| f(state, &build[i].id, &block.source, content_width))
+                        });
+                        // A resize in progress draws the dragged width.
+                        let resizing = image_resize.as_ref().filter(|(id, _, _)| *id == build[i].id).map(|(_, _, w)| *w);
+                        let captioning = image_caption.as_ref().filter(|(id, _)| *id == build[i].id).map(|(_, edit)| edit);
+                        let picture_state = picture.as_ref().map(|picture| {
+                            (image_view::state_key(picture), resizing.map(f32::to_bits), captioning.map(|edit| (edit.text.clone(), edit.anchor, edit.focus, edit.focused)))
+                        });
                         let space = blocks::spacing(
                             i.checked_sub(1).map(|j| build[j].kind.as_str()),
                             &build[i].kind,
@@ -1016,7 +1034,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout")),
+                            format!("{:?}{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout"), picture_state),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -1044,6 +1062,7 @@ pub(crate) fn view<S: 'static>(
                                     &code_menu,
                                     &image,
                                     row_picker.filter(|_| build[i].kind == "callout").map(|picker| (picker, icon_hook)),
+                                    picture.as_ref().map(|picture| (picture, resizing, captioning)),
                                 );
                                 let content = toolbar_view::wrap(
                                     content,

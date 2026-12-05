@@ -1,0 +1,9 @@
+[
+ {"t":0.1,"type":"move","key":"image-img-wide"},
+ {"t":0.3,"type":"mark","name":"hover"},
+ {"t":0.4,"type":"down","key":"image-resize-right-img-wide"},
+ {"t":0.6,"type":"move","x":960,"y":553},
+ {"t":0.8,"type":"mark","name":"dragging"},
+ {"t":0.9,"type":"up","x":960,"y":553},
+ {"t":1.2,"type":"mark","name":"resized"}
+]

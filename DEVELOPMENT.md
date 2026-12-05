@@ -85,6 +85,19 @@ drawings load from notion.so through the icon cache and are not in the repo. Sce
 Image icons come from the app's icon cache through `EditorHooks::icon` (decoded at 24 or 80 pt).
 Scene `page-icon-image` shows an image icon offline; tests: `cargo test -p notion-editor icon`.
 
+Image blocks (`app/src/image_blocks.rs`, drawn by `crates/notion-editor/src/render/image_view.rs`
+through `EditorHooks::image`) show at Notion's size (`block_width`, `block_aspect_ratio`,
+full width, alignment) with their caption. The disk cache is keyed `img-<block>@<hash>` of what
+names the file without its signature (`attachment:<file id>`, a Notion file URL without its
+query, else the URL); a new file in the block replaces the old one on disk
+(`StoreHandle::image_replace`). A click shows the picture large over the window (Esc or a click
+closes). On hover, handles on its left and right edges resize it (`format.block_width`, a centred
+image by twice the drag; `actions::set_image_width`). A "Caption" button on hover (and a click on
+the caption) opens a field under the picture: Enter or leaving it saves (`properties.caption`,
+`actions::set_image_caption`; empty removes it), Esc cancels. Scenes `images` and `image-viewer`; script `app/scripts/image-viewer.json`
+(marks `open`, `closed`, `small`, `end`), `app/scripts/image-resize.json` (marks `hover`, `dragging`,
+`resized`), `app/scripts/image-caption.json` (marks `editing`, `saved`, `hover`, `empty`, `added`).
+
 Simple tables edit like Confluence (`crates/notion-editor/src/table.rs`, `render/table_view.rs`):
 while a table is hovered or edited, a rail runs above the columns and left of the rows, with a
 corner square for the whole table. A rail segment selects its column/row and opens its menu

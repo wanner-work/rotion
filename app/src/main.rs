@@ -10,6 +10,7 @@ mod diagnostics;
 mod flows;
 mod fuzzy;
 mod icon_view;
+mod image_blocks;
 mod loading;
 mod move_prompt;
 mod page_find;
@@ -181,6 +182,7 @@ fn setup(s: &mut AppState, waker: Waker) {
     s.events = Some(rx);
     s.quick_find.remote.set_waker(waker.clone());
     s.icons.setup(waker.clone());
+    s.images.setup(waker.clone());
     crate::db::properties::init_timezone(waker.clone());
     s.waker = Some(waker);
 }
@@ -189,6 +191,7 @@ fn setup(s: &mut AppState, waker: Waker) {
 /// only when visible state changed.
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.icons.poll();
+    changed |= s.images.poll();
     changed |= s.drain_events(tx);
     changed |= s.drain_pump(tx);
     changed |= s.drain_worker(tx);

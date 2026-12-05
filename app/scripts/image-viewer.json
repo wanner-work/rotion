@@ -1,0 +1,10 @@
+[
+ {"t":0.2,"type":"tap","key":"image-img-wide"},
+ {"t":0.5,"type":"mark","name":"open"},
+ {"t":0.6,"type":"key","name":"Escape"},
+ {"t":0.9,"type":"mark","name":"closed"},
+ {"t":1.0,"type":"tap","key":"image-img-small"},
+ {"t":1.3,"type":"mark","name":"small"},
+ {"t":1.4,"type":"tap","key":"image-viewer-close"},
+ {"t":1.7,"type":"mark","name":"end"}
+]

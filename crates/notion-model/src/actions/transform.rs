@@ -97,6 +97,43 @@ pub fn set_code_language(map: &RecordMap, context: &EditContext, id: &str, langu
     build(map, context, "CodeBlock.setLanguage", vec![update], &[id], CaretHint::Keep)
 }
 
+/// Resize an image block to `width` points (`format.block_width`), as Notion's resize
+/// handles do: it then no longer spans the column.
+pub fn set_image_width(map: &RecordMap, context: &EditContext, id: &str, width: f64) -> Result<Action> {
+    let current = block(map, context, id)?;
+    if current.block_type() != "image" {
+        return Err(ModelError::Unavailable("not an image block"));
+    }
+    if !width.is_finite() || width <= 0.0 {
+        return Err(ModelError::Unavailable("invalid image width"));
+    }
+    let update = Operation::new(
+        context.block(id),
+        &["format"],
+        "update",
+        json!({ "block_width": width.round(), "block_full_width": false, "block_page_width": false }),
+    );
+    build(map, context, "embedBlockActions.resize", vec![update], &[id], CaretHint::Keep)
+}
+
+/// Set an image block's caption (`properties.caption`); an empty one removes it.
+pub fn set_image_caption(map: &RecordMap, context: &EditContext, id: &str, caption: &str) -> Result<Action> {
+    let current = block(map, context, id)?;
+    if current.block_type() != "image" {
+        return Err(ModelError::Unavailable("not an image block"));
+    }
+    let value = if caption.is_empty() { json!([]) } else { json!([[caption]]) };
+    let pointer = context.block(id);
+    let mut update = Operation::new(
+        pointer.clone(),
+        &["properties"],
+        "updateBlockPropertyValue",
+        json!({ "primitiveOp": { "command": "update", "args": { "caption": value } } }),
+    );
+    update.additional_updated_pointers.push(pointer);
+    build(map, context, "embedBlockActions.setCaption", vec![update], &[id], CaretHint::Keep)
+}
+
 /// Set or remove (`None`) a page's icon: an emoji, an image URL or Notion's `/icons/...` path,
 /// stored in `format.page_icon` like Notion does.
 pub fn set_page_icon(map: &RecordMap, context: &EditContext, id: &str, icon: Option<&str>) -> Result<Action> {

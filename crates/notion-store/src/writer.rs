@@ -46,6 +46,8 @@ pub(crate) enum Cmd {
     ImageInsert {
         key: String,
         bytes: Vec<u8>,
+        /// Other cached images whose key starts with this are deleted (an older version).
+        replaces: Option<String>,
     },
     ImageTouch(String),
     Flush(Sender<Result<(), Error>>),
@@ -63,7 +65,7 @@ struct Pending {
     toggles: BTreeMap<String, bool>,
     acks: Vec<i64>,
     fails: Vec<(i64, String)>,
-    image_inserts: Vec<(String, Vec<u8>)>,
+    image_inserts: Vec<(String, Vec<u8>, Option<String>)>,
     image_touches: Vec<String>,
     commands: usize,
 }
@@ -208,9 +210,9 @@ impl Writer {
                 self.pending.toggles.insert(block_id, open);
                 false
             }
-            Cmd::ImageInsert { key, bytes } => {
+            Cmd::ImageInsert { key, bytes, replaces } => {
                 self.pending.commands += 1;
-                self.pending.image_inserts.push((key, bytes));
+                self.pending.image_inserts.push((key, bytes, replaces));
                 false
             }
             Cmd::ImageTouch(key) => {
@@ -267,9 +269,9 @@ DELETE FROM image_cache;"#,
         let now = now_ms();
 
         // Image bytes are written to disk before the transaction that indexes them.
-        let mut image_rows: Vec<(String, String, i64)> =
+        let mut image_rows: Vec<(String, String, i64, Option<String>)> =
             Vec::with_capacity(self.pending.image_inserts.len());
-        for (key, bytes) in &self.pending.image_inserts {
+        for (key, bytes, replaces) in &self.pending.image_inserts {
             let path = self.images_dir.join(sanitize_key(key));
             if let Err(e) = std::fs::write(&path, bytes) {
                 log::error!("notion-store: image write failed for {key}: {e}");
@@ -279,8 +281,11 @@ DELETE FROM image_cache;"#,
                 key.clone(),
                 path.to_string_lossy().into_owned(),
                 bytes.len() as i64,
+                replaces.clone(),
             ));
         }
+        // Files of replaced images, deleted once the transaction that unindexes them commits.
+        let mut stale_files: Vec<String> = Vec::new();
 
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
@@ -344,7 +349,24 @@ DELETE FROM image_cache;"#,
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO image_cache (key, path, bytes, last_access) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (key) DO UPDATE SET path = excluded.path, bytes = excluded.bytes, last_access = excluded.last_access",
             )?;
-            for (key, path, bytes) in &image_rows {
+            let mut stale = tx.prepare_cached(
+                "SELECT key, path FROM image_cache WHERE substr(key, 1, length(?1)) = ?1 AND key != ?2",
+            )?;
+            let mut delete = tx.prepare_cached("DELETE FROM image_cache WHERE key = ?1")?;
+            for (key, path, bytes, replaces) in &image_rows {
+                if let Some(prefix) = replaces.as_deref().filter(|p| !p.is_empty()) {
+                    let rows = stale
+                        .query_map(rusqlite::params![prefix, key], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    for (old_key, old_path) in rows {
+                        delete.execute([&old_key])?;
+                        if &old_path != path {
+                            stale_files.push(old_path);
+                        }
+                    }
+                }
                 stmt.execute(rusqlite::params![key, path, bytes, now])?;
             }
         }
@@ -356,6 +378,9 @@ DELETE FROM image_cache;"#,
             }
         }
         tx.commit()?;
+        for path in stale_files {
+            let _ = std::fs::remove_file(path);
+        }
 
         self.pending = Pending::default();
         self.evict_images()

@@ -105,6 +105,9 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     if s.quick_find.open {
         root = root.child(palette::overlay(s, pal));
     }
+    if let Some(viewer) = crate::image_blocks::viewer(s, pal) {
+        root = root.child(viewer);
+    }
     if let Some(ghost) = crate::sidebar_dnd::ghost(s, pal) { root = root.child(ghost); }
     root.child(toast_stack(s, pal))
 }

@@ -56,6 +56,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                     embed: Some(inline_db),
                     properties: Some(entry_properties),
                     icon: Some(crate::icon_view::editor_image),
+                    image: Some(crate::image_blocks::editor_image),
                 })
             } else {
                 fallback_page(s, page_id, pal)

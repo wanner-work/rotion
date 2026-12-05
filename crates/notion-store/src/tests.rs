@@ -266,3 +266,31 @@ fn replace_records_ignores_the_version_guard() {
     assert_eq!(a.value_json, r#"{"title":"server"}"#);
     cleanup(&dir);
 }
+
+#[test]
+fn image_replace_deletes_the_older_version() {
+    let dir = temp_dir("image-replace");
+    let store = Store::open(&dir).unwrap();
+    let h = store.handle();
+
+    h.image_insert("img-b1@old", vec![1; 4]);
+    h.image_insert("img-b2@other", vec![2; 4]);
+    store.flush().unwrap();
+    let old = h.image_path("img-b1@old").unwrap().unwrap();
+    assert!(old.exists());
+
+    // Same block, new file id: the old file and row go, the other block keeps its image.
+    h.image_replace("img-b1@new", "img-b1@", vec![3; 4]);
+    store.flush().unwrap();
+    assert!(h.image_path("img-b1@old").unwrap().is_none());
+    assert!(!old.exists());
+    let new = h.image_path("img-b1@new").unwrap().unwrap();
+    assert_eq!(std::fs::read(new).unwrap(), vec![3; 4]);
+    assert!(h.image_path("img-b2@other").unwrap().is_some());
+
+    // Replacing with the same key keeps it.
+    h.image_replace("img-b1@new", "img-b1@", vec![4; 4]);
+    store.flush().unwrap();
+    assert!(h.image_path("img-b1@new").unwrap().is_some());
+    cleanup(&dir);
+}

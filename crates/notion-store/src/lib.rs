@@ -218,6 +218,18 @@ impl StoreHandle {
         let _ = self.send(Cmd::ImageInsert {
             key: key.to_string(),
             bytes,
+            replaces: None,
+        });
+    }
+
+    /// Like [`StoreHandle::image_insert`], deleting every other cached image whose key starts
+    /// with `prefix` (files and rows): a block's image keyed `<prefix><file id>` replaces the
+    /// one it showed before.
+    pub fn image_replace(&self, key: &str, prefix: &str, bytes: Vec<u8>) {
+        let _ = self.send(Cmd::ImageInsert {
+            key: key.to_string(),
+            bytes,
+            replaces: Some(prefix.to_string()),
         });
     }
 

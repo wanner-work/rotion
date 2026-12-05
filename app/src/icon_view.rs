@@ -263,14 +263,15 @@ fn request_key(url: &str, table: &str, id: &str, space: &str) -> String {
         url.to_owned()
     }
 }
-fn needs_signature(url: &str) -> bool {
+pub(crate) fn needs_signature(url: &str) -> bool {
     url.starts_with("attachment:")
+        || url.contains("prod-files-secure")
         || url.contains("secure.notion-static.com")
         || url.contains("secure.notion-static")
         || url.contains("s3.us-west-2.amazonaws.com/secure")
         || url.contains("s3-us-west-2.amazonaws.com/secure")
 }
-fn signed_url(value: &serde_json::Value) -> Option<&str> {
+pub(crate) fn signed_url(value: &serde_json::Value) -> Option<&str> {
     value
         .as_str()
         .filter(|s| s.starts_with("https://"))
@@ -315,7 +316,12 @@ fn fetch(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
     } else {
         task.url.clone()
     };
-    let mut response = agent.get(&url).call().ok()?;
+    let mut request = agent.get(&url);
+    // Notion's file host wants the session's cookies with its signed URLs (only Notion's hosts get them).
+    if crate::image_blocks::is_notion_host(&url) {
+        request = request.header("cookie", task.client.session().cookie_header());
+    }
+    let mut response = request.call().ok()?;
     let bytes = response
         .body_mut()
         .with_config()

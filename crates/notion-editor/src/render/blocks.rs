@@ -45,6 +45,8 @@ pub(super) fn block_view<S: 'static>(
     image: &dyn Fn(&str, f32) -> Option<El>,
     // The icon picker, when it is open on this row (a callout's icon).
     picker: Option<(&crate::icon::IconPicker, Option<crate::IconHook<S>>)>,
+    // An image block's picture from the host (`EditorHooks::image`).
+    picture: Option<(&crate::HostImage, Option<f32>, Option<&rune::TextEdit>)>,
 ) -> El {
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
@@ -175,6 +177,10 @@ pub(super) fn block_view<S: 'static>(
         }
         "bookmark" => line.child(bookmark(r, p, lens)),
         "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0), &r.find)),
+        "image" if r.image.is_some() && picture.is_some() => {
+            let (picture, resizing, caption) = picture.unwrap_or((&crate::HostImage::Loading, None, None));
+            line.child(super::image_view::view(r, picture, resizing, caption, p, lens, read_only, (content_width - indent).max(0.0)))
+        }
         "embed" | "file" | "pdf" | "video" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r

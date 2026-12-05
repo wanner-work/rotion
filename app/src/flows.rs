@@ -228,6 +228,9 @@ impl AppState {
                 SearchMentions { req, query } => {
                     self.sync.submit_search(&query, Some(req));
                 }
+                OpenImage { block_id } => {
+                    self.open_image(&block_id, tx);
+                }
                 UploadImage { .. } => {
                     self.toast("Image upload arrives with P3", tx);
                 }

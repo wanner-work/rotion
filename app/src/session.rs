@@ -89,6 +89,8 @@ impl AppState {
     /// load the cached world, then switch to Ready.
     pub fn begin_with_session(&mut self, session: Session, tx: &mut Tx) {
         self.icons.clear();
+        self.images.clear();
+        self.image_viewer = None;
         self.session = Some(session.clone());
         self.phase = Phase::Launching;
         self.onboarding_note = None;
@@ -110,6 +112,8 @@ impl AppState {
         self.tabs = crate::tabs::Tabs::default();
         self.spaces.clear();
         self.icons.clear();
+        self.images.clear();
+        self.image_viewer = None;
         self.sidebar_requested.clear();
         self.page_errors.clear();
         self.active_space = None;

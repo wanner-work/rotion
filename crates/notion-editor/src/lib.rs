@@ -96,6 +96,10 @@ pub enum EditorEffect {
         block_id: String,
         path: PathBuf,
     },
+    /// A click on an image block: show it large.
+    OpenImage {
+        block_id: String,
+    },
     Toast(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +118,16 @@ pub struct MentionResult {
 /// Draws an image icon: (state, icon, block id, size, dark) → element, `None` while loading.
 pub type IconHook<S> = fn(&S, &str, &str, f32, bool) -> Option<rune::El>;
 
+/// An image block's picture as the host has it.
+#[derive(Clone, Debug)]
+pub enum HostImage {
+    Loading,
+    Ready(rune::Image),
+    Failed,
+}
+/// Loads an image block's picture: (state, block id, source, drawn width in points).
+pub type ImageHook<S> = fn(&S, &str, &str, f32) -> HostImage;
+
 /// Host renderers the editor calls while building rows (all optional).
 pub struct EditorHooks<S> {
     /// Inline database blocks (`collection_view`): called with the app state and the block id.
@@ -123,10 +137,13 @@ pub struct EditorHooks<S> {
     /// An image page icon (a URL, Notion's `/icons/…` or an `attachment:`), called with the
     /// icon, the block it belongs to, the size in points and dark mode; `None` while it loads.
     pub icon: Option<IconHook<S>>,
+    /// Image blocks (`image`): the picture for the block's source; without it they draw as
+    /// a card with the file name.
+    pub image: Option<ImageHook<S>>,
 }
 impl<S> Default for EditorHooks<S> {
     fn default() -> Self {
-        Self { embed: None, properties: None, icon: None }
+        Self { embed: None, properties: None, icon: None, image: None }
     }
 }
 impl<S> Clone for EditorHooks<S> {
@@ -188,6 +205,11 @@ pub struct Editor {
     table_menu: Option<table::Menu>,
     table_range: Option<table::RangeSel>,
     table_resize: Option<table::Resize>,
+    /// An image block being resized by its handles: the block, its width when the drag
+    /// began and its width now.
+    image_resize: Option<(String, f32, f32)>,
+    /// An image block's caption being edited: the block and the text field.
+    image_caption: Option<(String, rune::TextEdit)>,
     table_move: Option<table::Moving>,
     document: std::cell::RefCell<Option<render::DocumentCache>>,
     dirty_rows: std::cell::RefCell<rustc_hash::FxHashSet<String>>,
@@ -245,6 +267,8 @@ impl Editor {
             table_menu: None,
             table_range: None,
             table_resize: None,
+            image_resize: None,
+            image_caption: None,
             table_move: None,
             document: std::cell::RefCell::new(None),
             dirty_rows: std::cell::RefCell::new(rustc_hash::FxHashSet::default()),
@@ -364,7 +388,7 @@ impl Editor {
         embed: fn(&S, &str) -> Option<rune::El>,
         properties: fn(&S, &str) -> Option<rune::El>,
     ) -> rune::El {
-        render::view(self, records, env, pal, cx, lens, EditorHooks { embed: Some(embed), properties: Some(properties), icon: None })
+        render::view(self, records, env, pal, cx, lens, EditorHooks { embed: Some(embed), properties: Some(properties), ..EditorHooks::default() })
     }
     /// The page view with every host renderer in [`EditorHooks`].
     pub fn view_with_hooks<S: 'static>(

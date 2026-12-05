@@ -43,6 +43,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("move-prompt-dark-error", move_prompt_error),
         ("update-ready", update_ready),
         ("whats-new", whats_new),
+        ("images", crate::image_blocks::scene::page),
+        ("image-viewer", crate::image_blocks::scene::viewer),
     ]
 }
 
