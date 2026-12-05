@@ -21,7 +21,7 @@
 
 - **Instant.** The first frame is drawn right away, pages come from a local copy.
 - **Steady.** Pages are laid out before they are drawn, so nothing jumps while it loads.
-- **Small.** Under 20 MB to download, one process, a fraction of the memory.
+- **Small.** About 20 MB to download, one process, a fraction of the memory.
   The [measured numbers](https://rotion.wanner.work/#numbers) are on the website.
 - **Private.** No telemetry. It talks to Notion for your workspace and to GitHub for updates.
 
