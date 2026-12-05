@@ -7,7 +7,7 @@ exclude = ["vendor"]
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.7.0"
+version = "0.8.0"
 
 [workspace.dependencies]
 rune = { path = "vendor/rune/crates/rune", default-features = false, features = ["accessibility", "metal-backend", "svg", "png", "embedded-fonts"] }
