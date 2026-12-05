@@ -4,7 +4,7 @@
     "macos": "27.0.1",
     "memoryGB": 36
   },
-  "measuredAt": "2026-12-02",
+  "measuredAt": "2026-12-05",
   "notion": {
     "bundle": "/Applications/Notion.app",
     "diskMB": 259.1,
@@ -62,57 +62,57 @@
   },
   "rune": {
     "bundle": "/Applications/Rotion.app",
-    "diskMB": 43.8,
-    "downloadMB": 19.7,
-    "idleCpuPercent": 3.8,
-    "memoryMB": 182,
+    "diskMB": 46.6,
+    "downloadMB": 20.3,
+    "idleCpuPercent": 4.3,
+    "memoryMB": 206,
     "processes": 1,
-    "readyMs": 1516,
+    "readyMs": 2128,
     "runs": 5,
     "samples": [
       {
-        "idleCpuPercent": 3.8,
-        "memoryMB": 201,
+        "idleCpuPercent": 3.4,
+        "memoryMB": 217,
         "processes": 1,
-        "readyMs": 1516,
-        "threads": 18,
-        "windowMs": 181
-      },
-      {
-        "idleCpuPercent": 1,
-        "memoryMB": 182,
-        "processes": 1,
-        "readyMs": 2401,
-        "threads": 17,
-        "windowMs": 275
-      },
-      {
-        "idleCpuPercent": 7.7,
-        "memoryMB": 182,
-        "processes": 1,
-        "readyMs": 1089,
-        "threads": 18,
-        "windowMs": 249
-      },
-      {
-        "idleCpuPercent": 0.9,
-        "memoryMB": 182,
-        "processes": 1,
-        "readyMs": 1320,
-        "threads": 18,
-        "windowMs": 223
-      },
-      {
-        "idleCpuPercent": 4.1,
-        "memoryMB": 201,
-        "processes": 1,
-        "readyMs": 4006,
+        "readyMs": 6926,
         "threads": 19,
-        "windowMs": 289
+        "windowMs": 308
+      },
+      {
+        "idleCpuPercent": 4.3,
+        "memoryMB": 206,
+        "processes": 1,
+        "readyMs": 1607,
+        "threads": 18,
+        "windowMs": 240
+      },
+      {
+        "idleCpuPercent": 3.9,
+        "memoryMB": 207,
+        "processes": 1,
+        "readyMs": 2128,
+        "threads": 19,
+        "windowMs": 256
+      },
+      {
+        "idleCpuPercent": 6,
+        "memoryMB": 206,
+        "processes": 1,
+        "readyMs": 2638,
+        "threads": 19,
+        "windowMs": 224
+      },
+      {
+        "idleCpuPercent": 4.7,
+        "memoryMB": 206,
+        "processes": 1,
+        "readyMs": 1857,
+        "threads": 18,
+        "windowMs": 237
       }
     ],
-    "threads": 18,
-    "version": "0.1.2",
-    "windowMs": 249
+    "threads": 19,
+    "version": "0.8.0",
+    "windowMs": 240
   }
 }
