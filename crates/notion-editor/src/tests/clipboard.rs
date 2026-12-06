@@ -188,6 +188,27 @@ fn multi_block_paste_into_text_merges_first_and_moves_the_tail() {
 }
 
 #[test]
+fn paste_into_the_page_title_is_plain_text_only() {
+    let (mut rt, _board) = page();
+    let ids = ["h", "todo", "list"].map(String::from).to_vec();
+    select(&mut rt, input::Selection::Blocks(ids));
+    copy(&mut rt);
+    let undo_before = rt.state.editor.undo.len();
+    paste_at(&mut rt, "page", 5); // "Title|"
+    let s = &rt.state;
+    assert_eq!(value(s, "page"), "TitleHeading Done task Parent Child");
+    assert_eq!(kind(s, "page"), "page");
+    assert_eq!(top(s).len(), 7, "no blocks were added");
+    assert_eq!(s.editor.undo.len(), undo_before + 1);
+    // Formatting does not come along either.
+    let page = s.records.block("page").unwrap();
+    let segments = page.crdt().map(|t| t.segments()).unwrap_or_else(|_| page.title_segments());
+    assert!(segments.iter().all(|seg| seg.marks.is_empty()), "{segments:?}");
+    undo(&mut rt);
+    assert_eq!(value(&rt.state, "page"), "Title");
+}
+
+#[test]
 fn pasting_with_blocks_selected_inserts_after_them() {
     let (mut rt, _board) = page();
     select(&mut rt, input::Selection::Blocks(vec!["h".into()]));

@@ -475,6 +475,20 @@ fn pasted_blocks(content: &ClipboardContent, value: &str, plain: bool) -> Vec<Pa
     markdown::parse(value, plain)
 }
 
+/// Pasted blocks as one line of plain text for the page title.
+fn title_text(blocks: &[PasteBlock]) -> String {
+    fn collect(blocks: &[PasteBlock], parts: &mut Vec<String>) {
+        for block in blocks {
+            let text = block.text.replace('‣', "");
+            parts.extend(text.split('\n').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned));
+            collect(&block.children, parts);
+        }
+    }
+    let mut parts = Vec::new();
+    collect(blocks, &mut parts);
+    parts.join(" ")
+}
+
 pub(crate) fn paste(mut state: EditorMut<'_>, content: &ClipboardContent, now: f64) {
     let plain = std::mem::take(&mut state.editor.paste_plain);
     if state.env.read_only || (content.text().is_empty() && content.html().is_none()) {
@@ -487,6 +501,17 @@ pub(crate) fn paste(mut state: EditorMut<'_>, content: &ClipboardContent, now: f
     match selection {
         Selection::Text { block, anchor, focus } => {
             let range = anchor.min(focus)..anchor.max(focus);
+            if block == state.editor.page_id() {
+                // The page title takes plain text only: no blocks, formatting, links or
+                // mentions; the texts of copied blocks (and lines) are joined with spaces.
+                let text = title_text(&pasted_blocks(content, &value, plain));
+                if text.is_empty() && range.is_empty() {
+                    return;
+                }
+                let action = actions::replace_text(state.records, &state.env.ctx, &block, range, &text);
+                run(&mut state, action, false, now);
+                return;
+            }
             if !plain
                 && !range.is_empty()
                 && !value.contains(char::is_whitespace)
