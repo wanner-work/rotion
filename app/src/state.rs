@@ -182,6 +182,12 @@ pub struct AppState {
     pub waker: Option<rune::Waker>,
     /// Held Cmd (for Cmd-click opens in a new tab), from App::on_modifiers.
     pub cmd_held: bool,
+    /// The main window or the reduced second one (see windows.rs).
+    pub role: crate::windows::Role,
+    /// A tab dragged in another window hovers this strip: where it shows and would land.
+    pub incoming: Option<crate::titlebar::Incoming>,
+    /// The tab strip's last layout (written by the view, read by tab drags).
+    pub tab_geo: std::cell::RefCell<crate::titlebar::TabGeo>,
 }
 
 /// Milliseconds since the epoch, for transactions and edited-time touches.
@@ -270,10 +276,22 @@ impl AppState {
     /// scroll) into the store's kv.
     pub fn persist_tabs(&mut self) {
         self.tabs.save_active_scroll();
+        // The second window's tabs are saved by the main window, after its own.
+        if self.role.is_second() {
+            crate::windows::second_tabs_changed(self);
+            return;
+        }
         let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) else {
             return;
         };
-        let current = self.tabs.snapshot();
+        let mut current = self.tabs.snapshot();
+        // The second window's tabs are saved too (after these), so a quit keeps them: they
+        // come back in the main window on the next launch.
+        for moved in crate::windows::second_tabs_for(self.tabs_space.as_deref()) {
+            current.entries.push((moved.entries, moved.cursor));
+            current.pinned.resize(current.entries.len() - 1, false);
+            current.pinned.push(false);
+        }
         match self.tabs_space.as_deref() {
             // Every workspace's strip in one value, so the startup worker reads them all and
             // a switch never touches the store on the UI thread.

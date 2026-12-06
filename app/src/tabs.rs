@@ -124,6 +124,14 @@ struct ClosedTab {
     index: usize,
 }
 
+/// A tab on its way to the other window: its history, where it stood, whether it was pinned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovedTab {
+    pub entries: Vec<Entry>,
+    pub cursor: usize,
+    pub pinned: bool,
+}
+
 /// How many closed tabs ⌘⇧T remembers.
 const CLOSED_MAX: usize = 25;
 
@@ -228,6 +236,64 @@ impl Tabs {
             tab.editor.restore_scroll();
         }
         Some(closed.id)
+    }
+
+    /// Takes tab `index` out of the strip to move it to the other window (not remembered
+    /// for ⌘⇧T). The last tab leaves an empty one behind, as closing does.
+    pub fn take(&mut self, index: usize) -> Option<MovedTab> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        let mut tab = self.tabs.remove(index);
+        tab.save_scroll();
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new(self.next_id, None));
+            self.next_id += 1;
+        }
+        if index < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+        if let Some(tab) = self.active_tab() {
+            tab.editor.restore_scroll();
+        }
+        Some(MovedTab { entries: tab.entries, cursor: tab.cursor, pinned: tab.pinned })
+    }
+
+    /// A tab from the other window: before tab `slot` (kept within its group: pinned tabs
+    /// first), or at the end of its group; selected when `activate`. An empty tab left from
+    /// closing the last one makes room for it.
+    pub fn insert_moved(&mut self, moved: MovedTab, slot: Option<usize>, activate: bool) {
+        if moved.entries.is_empty() {
+            return;
+        }
+        if self.tabs.len() == 1 && self.tabs[0].entries.is_empty() {
+            self.tabs.clear();
+        }
+        self.save_active_scroll();
+        let mut tab = Tab::new(self.next_id, None);
+        self.next_id += 1;
+        tab.cursor = moved.cursor.min(moved.entries.len() - 1);
+        tab.entries = moved.entries;
+        tab.pinned = moved.pinned;
+        tab.rebind_editor();
+        let pinned = self.pinned_count();
+        let slot = match (tab.pinned, slot) {
+            (true, Some(slot)) => slot.min(pinned),
+            (true, None) => pinned,
+            (false, Some(slot)) => slot.clamp(pinned, self.tabs.len()),
+            (false, None) => self.tabs.len(),
+        };
+        let active_id = self.active_tab().map(|tab| tab.id);
+        self.tabs.insert(slot, tab);
+        if activate || active_id.is_none() {
+            self.active = slot;
+        } else {
+            self.reselect(active_id);
+        }
+        if let Some(tab) = self.active_tab() {
+            tab.editor.restore_scroll();
+        }
     }
 
     /// ⌘⇧T: reopens the most recently closed tab where it was, with its history and
@@ -357,7 +423,7 @@ impl Tabs {
 }
 
 /// The persisted shape: enough to rebuild tabs on launch.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TabsSnapshot {
     pub entries: Vec<(Vec<Entry>, usize)>,
     pub active: usize,

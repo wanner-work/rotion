@@ -98,8 +98,33 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     let pinned_total = pinned as f32 * (PINNED_W + TAB_GAP);
     let preferred = vec![TAB_W; count - pinned];
     let (unpinned_widths, scrolling) = tab_widths(&preferred, (available - pinned_total).max(0.0));
-    let widths: Vec<f32> = std::iter::repeat_n(PINNED_W, pinned).chain(unpinned_widths).collect();
-    let drop_at = drop_slot(s);
+    let mut widths: Vec<f32> = std::iter::repeat_n(PINNED_W, pinned).chain(unpinned_widths).collect();
+    // A tab dragged away (torn out, or over another window's strip) leaves at once: the others
+    // close the gap while the drag goes on, as in a browser.
+    let away = s.tab_drag.as_ref().filter(|drag| drag.away && drag.source < count).map(|drag| drag.source);
+    if let Some(away) = away {
+        let rest = count - pinned - usize::from(away >= pinned);
+        let (rest_widths, _) = tab_widths(&vec![TAB_W; rest], (available - pinned_total).max(0.0));
+        let mut rest_widths = rest_widths.into_iter();
+        for (index, width) in widths.iter_mut().enumerate().skip(pinned) {
+            if index != away {
+                *width = rest_widths.next().unwrap_or(*width);
+            }
+        }
+        widths[away] = 0.0;
+    }
+    // Where each tab sits in the list (for the drags of this and the other windows).
+    let mut lefts = Vec::with_capacity(count);
+    let mut x = 0.0;
+    for (index, width) in widths.iter().enumerate() {
+        lefts.push(x);
+        if Some(index) != away {
+            x += width + TAB_GAP;
+        }
+    }
+    let list_x = cx.layout_size("titlebar-zone").map(|[w, _]| w).unwrap_or(0.0);
+    *s.tab_geo.borrow_mut() = TabGeo { list_x, lefts: lefts.clone(), widths: widths.clone(), pinned };
+    let shifts = tab_shifts(s, &lefts, &widths);
     let mut list = row()
         .key("tab-list")
         .role("tablist")
@@ -111,23 +136,39 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         let active = index == s.tabs.active;
         let title = tab_title(s, index);
         let icon = tab_icon(s, index, pal);
-        let drop = if drop_at == Some(index) {
-            Some(false)
-        } else if drop_at == Some(count) && index + 1 == count {
-            Some(true)
-        } else {
-            None
-        };
-        list = list.child(tab(
-            s,
-            index,
-            title,
-            icon,
-            active,
-            widths[index],
-            drop,
-            pal,
-        ));
+        let dragging = s.tab_drag.as_ref().filter(|drag| drag.source == index && drag.moved && !drag.away);
+        // Keyed by the tab, not its place: a reordered tab slides from where it was.
+        let id = s.tabs.tabs[index].id;
+        let mut slot = row()
+            .key(format!("tab-slot-{id}"))
+            .h(TAB_H)
+            .center_y()
+            .motion(TAB_SPRING)
+            .child(tab(s, index, title, icon, active, widths[index], pal));
+        if let Some(drag) = dragging {
+            // Stuck to the pointer, above its neighbours.
+            // Opaque, so the tabs it passes don't show through.
+            slot = slot.offset(drag.offset, 0.0).offset_motion(rune::Anim::INSTANT).raise().fill(pal.sidebar_bg).radius(8.0);
+        } else if Some(index) == away {
+            slot = slot.w(0.0).ml(-TAB_GAP).opacity(0.0);
+        } else if shifts[index] != 0.0 {
+            slot = slot.offset(shifts[index], 0.0);
+        }
+        list = list.child(slot);
+    }
+    // A tab dragged in another window hovers this strip: it shows here, under the pointer.
+    if let Some(incoming) = &s.incoming {
+        list = list.child(
+            row()
+                .key("tab-incoming")
+                .absolute(incoming.x, 0.0)
+                .motion(rune::Spring::NONE)
+                .raise()
+                .inert()
+                .fill(pal.sidebar_bg)
+                .radius(8.0)
+                .child(ghost_tab(s, &incoming.location, incoming.width, pal)),
+        );
     }
 
     let mut viewport = row()
@@ -166,6 +207,25 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
     // With the sidebar shown, the left zone (traffic lights + toggle + search) is as
     // wide as the sidebar column, so the first tab starts exactly at the page panel's
     // left edge. With the sidebar hidden, tabs follow the icons directly.
+    if s.role.is_second() {
+        // The reduced window: its tabs with "+", history, and at the far end the way back
+        // into the main window.
+        let zone = row().key("titlebar-zone").h(TAB_H).pl(leading).center_y();
+        return row()
+            .key("titlebar")
+            .w_full()
+            .h(TITLEBAR_H)
+            .pr(10.0)
+            .pt(TITLEBAR_H - TAB_H)
+            .center_y()
+            .fill(pal.sidebar_bg)
+            .window_drag()
+            .child(zone)
+            .child(strip)
+            .child(history_nav(s, pal))
+            .child(row().key("main-window-divider").w(1.0).h(16.0).ml(8.0).mr(6.0).fill(pal.border))
+            .child(main_window_button(pal));
+    }
     let gutter = notion_ui::style::SHELL_GUTTER;
     let panel_left = gutter + crate::sidebar::SIDEBAR_W + gutter;
     // Icons sit right-aligned in the zone, next to the tabs. With the sidebar shown, the
@@ -199,6 +259,33 @@ pub fn titlebar_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(strip)
         .children(update_button(s, pal))
         .child(history_nav(s, pal))
+}
+
+/// The second window's way back: the main window's own outline (a window with its sidebar)
+/// and its name. A click moves this window's tabs back into the main window and closes it.
+fn main_window_button(pal: &'static Pal) -> El {
+    row()
+        .key("main-window")
+        .h(28.0)
+        .pl(8.0)
+        .pr(10.0)
+        .gap(7.0)
+        .center_y()
+        .radius(7.0)
+        .hover_fill(pal.hover)
+        .press_fill(pal.active)
+        .hover_motion(HOVER_FADE, HOVER_FADE)
+        .role("button")
+        .label("Back to main window")
+        .help("Move these tabs back to the main window and close this one")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 1.0, pal.accent.alpha(0.42))
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .on_press_tx(crate::windows::back_to_main)
+        .child(sidebar_glyph(true, pal))
+        .child(text("Main window").font(T::CHROME).color(pal.text_muted))
 }
 
 const UPDATE_H: f32 = 26.0;
@@ -359,8 +446,6 @@ fn tab(
     icon: Option<El>,
     active: bool,
     width: f32,
-    // A drop indicator while a tab is dragged: `Some(false)` before this tab, `Some(true)` after.
-    drop: Option<bool>,
     pal: &'static Pal,
 ) -> El {
     let pinned = s.tabs.tabs.get(index).is_some_and(|tab| tab.pinned);
@@ -418,7 +503,6 @@ fn tab(
         .focus_selected(active)
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
         .cursor(if s.tab_drag.as_ref().is_some_and(|drag| drag.moved) { Cursor::Grabbing } else { Cursor::Pointer })
-        .opacity(if dragged { 0.4 } else { 1.0 })
         .drag_threshold(5.0)
         .on_drag(move |s: &mut AppState, event, tx| drag_tab(s, index, event, tx))
         .on_secondary_press(move |s: &mut AppState, _press: rune::PointerPress, tx| {
@@ -437,18 +521,9 @@ fn tab(
                 tx.instant();
             }
         });
-    if let Some(after) = drop {
-        let x = if after { width + TAB_GAP / 2.0 - 1.0 } else { -TAB_GAP / 2.0 - 1.0 };
-        tab = tab.child(
-            row()
-                .key(format!("tab-drop-{index}"))
-                .absolute(x, (TAB_H - 18.0) / 2.0)
-                .size(2.0, 18.0)
-                .radius(1.0)
-                .fill(pal.accent)
-                .inert()
-                .a11y_hidden(),
-        );
+    if dragged {
+        // Lifted off the strip while it follows the pointer.
+        tab = tab.fill(if active { pal.active } else { pal.hover }).shadow(2.0, 10.0, Color::BLACK.alpha(if pal.dark { 0.4 } else { 0.12 }));
     }
     if pinned {
         // Icon only: the page's icon (or a neutral page/database glyph), the title as tooltip.
@@ -471,6 +546,12 @@ pub fn close_tab(s: &mut AppState, index: usize, tx: &mut rune::Tx) {
     s.tab_menu = None;
     s.tab_drag = None;
     s.tabs.close(index);
+    // The second window closes with its last tab.
+    if s.role.is_second() && s.tabs.tabs.iter().all(|tab| tab.current().is_none()) {
+        tx.close_window();
+        tx.instant();
+        return;
+    }
     s.restore_active_scroll(tx);
     s.open_current_page(tx);
     s.persist_tabs();
@@ -490,76 +571,178 @@ pub fn reopen_closed_tab(s: &mut AppState, tx: &mut rune::Tx) {
     tx.instant();
 }
 
-/// A tab dragged along the strip; it lands before slot `target` on release.
+/// A tab dragged along the strip: it follows the pointer, the others make room, and it lands
+/// at `target` (its index once moved) on release.
 #[derive(Clone, Debug)]
 pub struct TabDrag {
     pub source: usize,
     pub target: Option<usize>,
-    /// Past the drag threshold (a plain click never dims the tab).
+    /// Past the drag threshold (a plain click never moves the tab).
     pub moved: bool,
+    /// The pointer at the press, in window points, and its distance from the tab's left edge:
+    /// a window carried along keeps the pointer on the same spot.
+    pub grab: [f32; 2],
+    pub grab_in_tab: f32,
+    /// How far the tab is drawn from its place (it sticks to the pointer).
+    pub offset: f32,
+    /// Torn out, or over another window's strip: it has left this strip.
+    pub away: bool,
+    /// Detached into a window, over another window's strip, ... (see windows.rs).
+    pub win: crate::windows::WindowDrag,
 }
 
-/// The slot the drop indicator shows, only when dropping there would move the tab.
-fn drop_slot(s: &AppState) -> Option<usize> {
-    let drag = s.tab_drag.as_ref()?;
-    let target = drag.target?;
-    (drag.moved && target != drag.source && target != drag.source + 1).then_some(target)
+/// The tab strip's last layout, for the drags: the list's left edge in the window, each tab's
+/// left edge in the list and width, and how many tabs are pinned.
+#[derive(Clone, Debug, Default)]
+pub struct TabGeo {
+    pub list_x: f32,
+    pub lefts: Vec<f32>,
+    pub widths: Vec<f32>,
+    pub pinned: usize,
+}
+
+/// A tab from another window hovering this strip: where it is drawn and where it would land.
+#[derive(Clone, Debug)]
+pub struct Incoming {
+    pub location: Location,
+    /// Its left edge in the list.
+    pub x: f32,
+    pub width: f32,
+    pub slot: usize,
+}
+
+/// The springs tabs make room and settle on.
+const TAB_SPRING: rune::Spring = rune::Spring::new(0.22, 0.0);
+
+/// How far each tab is pushed aside: by the dragged tab passing it, or by a tab from another
+/// window hovering the strip.
+fn tab_shifts(s: &AppState, lefts: &[f32], widths: &[f32]) -> Vec<f32> {
+    let mut shifts = vec![0.0; lefts.len()];
+    if let Some(drag) = s.tab_drag.as_ref().filter(|drag| drag.moved && !drag.away)
+        && let Some(target) = drag.target
+        && drag.source < lefts.len()
+    {
+        let room = widths[drag.source] + TAB_GAP;
+        for (index, shift) in shifts.iter_mut().enumerate() {
+            if drag.source < index && index <= target {
+                *shift = -room;
+            } else if target <= index && index < drag.source {
+                *shift = room;
+            }
+        }
+    }
+    if let Some(incoming) = &s.incoming {
+        for shift in shifts.iter_mut().skip(incoming.slot) {
+            *shift += incoming.width + TAB_GAP;
+        }
+    }
+    shifts
 }
 
 fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut rune::Tx) {
     if event.cancelled() {
+        crate::windows::drag_cancelled(s);
         s.tab_drag = None;
-        tx.instant();
         return;
     }
     match event.phase {
         rune::Phase::Down => {
             s.tab_menu = None;
-            s.tab_drag = Some(TabDrag { source: index, target: None, moved: false });
+            s.tab_drag = Some(TabDrag {
+                source: index,
+                target: None,
+                moved: false,
+                grab: event.window_point(),
+                grab_in_tab: event.start_x,
+                offset: 0.0,
+                away: false,
+                win: Default::default(),
+            });
+            // As in a browser, the pressed tab is selected at once.
+            if s.tabs.active != index {
+                s.tabs.activate(index);
+                s.restore_active_scroll(tx);
+                s.open_current_page(tx);
+                s.persist_tabs();
+            }
         }
         rune::Phase::Move => {
             if let Some(drag) = &mut s.tab_drag {
                 drag.moved = true;
             }
-            pick_slot(event.window_point(), false, tx);
-            tx.instant();
+            // Out of the strip, onto another window's: the windows handle it.
+            if !crate::windows::drag_moved(s, event, tx) {
+                follow_pointer(s, event.dx);
+            }
+            // The others slide aside on their spring; the dragged tab follows the pointer.
+            tx.animated();
         }
         rune::Phase::Up => {
-            if s.tab_drag.as_ref().is_some_and(|drag| drag.moved) {
-                pick_slot(event.window_point(), true, tx);
-            } else {
+            if !s.tab_drag.as_ref().is_some_and(|drag| drag.moved) {
                 s.tab_drag = None;
+            } else if !crate::windows::drag_released(s, event, tx) {
+                let drag = s.tab_drag.take();
+                if let Some(drag) = drag
+                    && let Some(target) = drag.target
+                {
+                    // `move_tab` takes the slot before which it lands.
+                    let to = if target > drag.source { target + 1 } else { target };
+                    if s.tabs.move_tab(drag.source, to) {
+                        s.persist_tabs();
+                    }
+                }
+                // The dropped tab slides into its place.
+                tx.animated();
             }
         }
     }
 }
 
-/// Finds the slot under the pointer: before the hovered tab on its left half, after it on
-/// its right half, kept within the dragged tab's group (pinned or not).
-fn pick_slot(point: [f32; 2], release: bool, tx: &mut rune::Tx) {
-    tx.elements_at_in("tab-list", point[0], point[1], move |s: &mut AppState, picked, tx| {
-        let Some(mut drag) = s.tab_drag.clone() else { return };
-        let hit = (0..s.tabs.tabs.len()).find_map(|index| {
-            let key = format!("tab-{index}");
-            picked.iter().find(|p| p.key() == Some(key.as_str())).map(|p| (index, p.rect()))
-        });
-        if let Some((index, rect)) = hit {
-            let slot = if point[0] < rect[0] + rect[2] / 2.0 { index } else { index + 1 };
-            let group = s.tabs.group_range(drag.source);
-            drag.target = Some(slot.clamp(group.start, group.end));
-        }
-        if release {
-            s.tab_drag = None;
-            if let Some(target) = drag.target
-                && s.tabs.move_tab(drag.source, target)
-            {
-                s.persist_tabs();
-            }
-        } else {
-            s.tab_drag = Some(drag);
-        }
-        tx.instant();
-    });
+/// The dragged tab follows the pointer along its group (pinned tabs among the pinned ones);
+/// its index once dropped is where its middle has passed the others' middles.
+fn follow_pointer(s: &mut AppState, dx: f32) {
+    let geo = s.tab_geo.borrow().clone();
+    let Some(mut drag) = s.tab_drag.clone() else { return };
+    let source = drag.source;
+    if source >= geo.lefts.len() {
+        return;
+    }
+    let group = s.tabs.group_range(source);
+    let group = group.start..group.end.min(geo.lefts.len());
+    let (left, width) = (geo.lefts[source], geo.widths[source]);
+    let min = geo.lefts.get(group.start).copied().unwrap_or(left) - left;
+    let max = group.end.checked_sub(1).map(|last| geo.lefts[last] + geo.widths[last]).unwrap_or(left + width) - (left + width);
+    drag.offset = dx.clamp(min.min(0.0), max.max(0.0));
+    let middle = left + drag.offset + width / 2.0;
+    // Passing a neighbour's middle swaps with it (at the group's ends the middles meet).
+    let before = group
+        .clone()
+        .filter(|&index| {
+            let other = geo.lefts[index] + geo.widths[index] / 2.0;
+            (index < source && other < middle) || (index > source && other <= middle)
+        })
+        .count();
+    drag.target = Some(group.start + before);
+    s.tab_drag = Some(drag);
+}
+
+/// A tab drawn for another window's dragged tab (no handlers: the drag belongs to that window).
+fn ghost_tab(s: &AppState, location: &Location, width: f32, pal: &'static Pal) -> El {
+    let icon = page_icon(s, location).map(|icon| crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 16.0));
+    row()
+        .w(width)
+        .h(TAB_H)
+        .pl(10.0)
+        .pr(CLOSE_INSET)
+        .gap(6.0)
+        .center_y()
+        .radius(8.0)
+        .fill(pal.active)
+        .border(1.0, pal.border)
+        .shadow(2.0, 10.0, Color::BLACK.alpha(if pal.dark { 0.4 } else { 0.12 }))
+        .children(icon.map(|icon| row().size(16.0, 16.0).center().child(icon)))
+        .child(tab_title_label(&location_title(s, location), true, pal))
+        .child(row().size(18.0, 18.0).center().child(icons::ic(&icons::X, 12.0, pal.text_faint)))
 }
 
 /// A tab's context menu: pin or unpin, close.
@@ -588,6 +771,18 @@ pub fn tab_menu(s: &AppState, index: usize, pal: &'static Pal) -> El {
                 s.persist_tabs();
                 tx.instant();
             })
+        }))
+        .children((has_page && (!s.role.is_second() || s.tabs.tabs.iter().filter(|tab| tab.current().is_some()).count() > 1)).then(|| {
+            menu_row(pal, "menuitem", icons::ic(&icons::ARROW_UP_RIGHT, 15.0, pal.text_muted), "Move to new window", false, false)
+                .key("menu-move-tab-new")
+                .cursor(Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx| crate::windows::move_tab_to_new(s, index, tx))
+        }))
+        .children((has_page && s.role.is_second()).then(|| {
+            menu_row(pal, "menuitem", icons::ic(&icons::ARROW_LEFT, 15.0, pal.text_muted), "Move to main window", false, false)
+                .key("menu-move-tab-main")
+                .cursor(Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx| crate::windows::move_tab(s, index, tx))
         }))
         .children(has_page.then(|| menu_separator(pal)))
         .child(
@@ -672,12 +867,15 @@ pub fn page_icon(s: &AppState, location: &Location) -> Option<String> {
 }
 
 pub fn tab_title(s: &AppState, index: usize) -> String {
-    let Some(tab) = s.tabs.tabs.get(index) else {
-        return "New tab".into();
-    };
-    let Some(entry) = tab.current() else {
-        return "New tab".into();
-    };
+    match s.tabs.tabs.get(index).and_then(|tab| tab.current()) {
+        Some(entry) => location_title(s, &entry.location),
+        None => "New tab".into(),
+    }
+}
+
+/// The title a tab showing `location` carries.
+pub fn location_title(s: &AppState, location: &Location) -> String {
+    let entry = crate::tabs::Entry { location: location.clone(), scroll_y: 0.0 };
     let title = s
         .records
         .get("block", entry.location.page_id())

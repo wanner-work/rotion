@@ -14,6 +14,8 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("shell", shell),
         ("sidebar-dnd", crate::sidebar_dnd::fixture),
         ("many-tabs", many_tabs),
+        ("second-window", second_window),
+        ("second-window-menu", second_window_menu),
         ("workspaces", workspaces),
         ("page-icon-image", page_icon_image),
         ("page-icon-notion", page_icon_notion),
@@ -126,6 +128,21 @@ fn many_tabs(s: &mut AppState) {
     }
     s.tabs.active = 2;
     s.flattened = crate::page_host::flattened_blocks(s);
+}
+
+/// The reduced second window: tabs with "+", the way back to the main window, the page.
+fn second_window(s: &mut AppState) {
+    install_world(s);
+    s.role = crate::windows::Role::Second(1);
+    s.sidebar_hidden = true;
+    s.tabs.open_new(Location::Page("page-roadmap".into()));
+    s.flattened = crate::page_host::flattened_blocks(s);
+}
+
+/// The second window's tab menu ("Move to main window").
+fn second_window_menu(s: &mut AppState) {
+    second_window(s);
+    s.tab_menu = Some(1);
 }
 
 fn loading(s: &mut AppState) {

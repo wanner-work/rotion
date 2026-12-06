@@ -331,7 +331,8 @@ fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
     settle(&mut rt, &mut t);
     assert!(rt.state.tab_drag.is_none());
     assert_eq!(ids(&rt), [before[2].clone(), before[1].clone(), before[0].clone()]);
-    assert_eq!(ids(&rt)[rt.state.tabs.active], active, "the active tab stays active");
+    // As in Chrome, pressing a tab to drag it selects it.
+    assert_eq!(ids(&rt)[rt.state.tabs.active], before[0], "the dragged tab is selected");
 
     // An unpinned tab can't be dragged in front of a pinned one.
     let (x, y) = rt.find("tab-2").unwrap();

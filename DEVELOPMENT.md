@@ -139,6 +139,40 @@ the last workspace is restored at launch (`AppState::adopt_space_tabs`; test:
 history, scroll and pin; up to 25 closed tabs per workspace, not kept across launches or
 workspace switches (`Tabs::reopen_closed`; test: `cargo test -p rotion reopen`).
 
+Tabs drag as in Chrome (`app/src/titlebar.rs`, `app/src/windows.rs`, modelled on Chromium's
+`TabDragController`). Pressing a tab selects it. In its strip the dragged tab sticks to the pointer
+(`El::offset` with an instant curve, `raise`, an opaque background) and the others slide aside on
+a spring (the drag handler commits `tx.animated()`); it lands where its middle passed theirs and
+slides into place (slots are keyed by tab id). When the pointer leaves the strip (15 pt of vertical
+magnetism) the tab detaches: it leaves the strip at once (the others close up) and a window the
+size of this one opens under the pointer with it and follows (`Drag::screen_point`,
+`WindowHandle::set_position`); a second window's only tab drags its own window instead. Over the
+strip of another window (the topmost of ours under the pointer, by
+`NSWindow::windowNumbersWithOptions`, never the dragged one) the tab attaches there: the dragged
+window hides, that window comes to the front, and the tab shows in its strip while its tabs make
+room; leaving detaches again, and the own strip takes it back the same way. Released attached, it
+lands in that strip (an opened window closes); released detached, the window stays and gets focus.
+Hovering a window (not its strip) for 750 ms while dragging brings it to the front. Escape puts
+everything back. Nothing takes focus during the drag (the window holding the pointer would cancel
+it): windows open inactive (`open_inactive`), hide by turning transparent (`setAlphaValue`) and
+come forward with `orderFront`. The strip's layout (list origin, tab lefts and widths) is cached in
+`AppState::tab_geo` by the view for these computations.
+
+Second windows can be as many as wanted. Each is reduced: its tabs with "+", back/forward, and
+at the right end "Main window", which moves its tabs back and closes it; no sidebar, no update
+button, no dialogs. Also the tab menu ("Move to new window", "Move to main window") and ⇧⌘N
+(File › Move Tab to New Window; in a second window: back to the main window). A second window's
+last tab closing or leaving closes it, closing it sends its tabs back to the main strip, and
+closing the main window quits. Every window runs an `AppState`; the shared part (records, store,
+sync, caches, workspace…) moves into the window whose turn it is through Rune's `turn_scope`
+(`windows::enter_turn` / `leave_turn`, swapping the fields listed in `swap_shared`), so one
+copy exists. Only the main window drains the workers; a turn that changed
+`RecordMap::revision` or the toggles marks every other window dirty (its editor drops stale
+layouts) and wakes it, and the open-page poll covers the second windows' pages too. Their tabs
+are saved with the main strip (they come back there after a relaunch); a workspace switch sends
+them back to their workspace's strip. Scenes `second-window`, `second-window-menu`; tests:
+`cargo test -p rotion windows`, `cargo test -p rotion moved`, `cargo test -p rotion reorder`.
+
 ⌘F (Edit › Find…) opens a find bar over the page's top right corner, as in a browser
 (`app/src/page_find.rs`): matches are case-insensitive unless "Aa" is on, counted as "3 of 12"
 and painted as text highlights (all yellow, the current one orange). ↩ / ⇧↩, ↑ / ↓ and ⌘G / ⇧⌘G

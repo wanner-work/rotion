@@ -252,3 +252,59 @@ fn background_tabs_do_not_change_the_active_tab() {
     assert_eq!(tabs.tabs.len(), 1);
     assert_eq!(tabs.active_tab().unwrap().current().unwrap().location, page("a"));
 }
+
+#[test]
+fn a_tab_moves_out_and_in_with_its_history() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.tabs[0].navigate(page("b"));
+    tabs.open_new(page("c"));
+    let moved = tabs.take(0).unwrap();
+    assert_eq!(moved.entries.len(), 2);
+    assert_eq!(moved.cursor, 1);
+    assert_eq!(tabs.tabs.len(), 1);
+    assert_eq!(tabs.active, 0);
+    assert!(!tabs.reopen_closed(), "a moved tab is not a closed one");
+
+    // The other strip: its empty tab makes room.
+    let mut other = Tabs::default();
+    other.new_tab();
+    other.insert_moved(moved, None, true);
+    assert_eq!(other.tabs.len(), 1);
+    assert_eq!(other.tabs[0].current().unwrap().location, page("b"));
+    other.tabs[0].go(false);
+    assert_eq!(other.tabs[0].current().unwrap().location, page("a"));
+
+    // Taking the last tab leaves an empty one.
+    let last = tabs.take(0).unwrap();
+    assert_eq!(tabs.tabs.len(), 1);
+    assert!(tabs.tabs[0].current().is_none());
+
+    // Without activation the selected tab stays selected; pinned tabs join the pinned group.
+    other.insert_moved(last, None, false);
+    assert_eq!(other.active, 0);
+    let mut pinned = other.take(1).unwrap();
+    pinned.pinned = true;
+    other.insert_moved(pinned, None, true);
+    assert_eq!(other.active, 0);
+    assert!(other.tabs[0].pinned);
+    assert_eq!(other.tabs[0].current().unwrap().location, page("c"));
+}
+
+#[test]
+fn a_moved_tab_lands_at_the_slot_within_its_group() {
+    let mut tabs = Tabs::default();
+    tabs.open(page("a"));
+    tabs.open_new(page("b"));
+    tabs.set_pinned(0, true);
+    let moved = |id: &str| MovedTab { entries: vec![Entry { location: page(id), scroll_y: 0.0 }], cursor: 0, pinned: false };
+    tabs.insert_moved(moved("x"), Some(1), true);
+    let ids: Vec<_> = tabs.tabs.iter().map(|t| t.current().unwrap().location.page_id().to_owned()).collect();
+    assert_eq!(ids, ["a", "x", "b"]);
+    assert_eq!(tabs.active, 1);
+    // Not before the pinned tabs.
+    tabs.insert_moved(moved("y"), Some(0), false);
+    let ids: Vec<_> = tabs.tabs.iter().map(|t| t.current().unwrap().location.page_id().to_owned()).collect();
+    assert_eq!(ids, ["a", "y", "x", "b"]);
+    assert_eq!(tabs.active, 2, "the selected tab stays selected");
+}

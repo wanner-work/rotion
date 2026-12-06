@@ -33,6 +33,7 @@ mod titlebar;
 mod toasts;
 mod updater;
 mod whats_new;
+mod windows;
 mod writes;
 
 mod sync;
@@ -104,6 +105,13 @@ fn main() {
                 .keys_first(),
         )
         .menu_item(
+            rune::MenuItem::new("Move Tab to New Window", windows::move_active_tab)
+                .id("move-tab-window")
+                .menu("File")
+                .key_equivalent(shortcut("cmd+shift+n"))
+                .keys_first(),
+        )
+        .menu_item(
             rune::MenuItem::new("New Subpage", menu_new_subpage)
                 .id("new-subpage")
                 .menu("File")
@@ -156,7 +164,15 @@ fn main() {
         .on_modifiers(|s: &mut AppState, mods: rune::Mods, _| {
             s.cmd_held = mods.cmd;
         })
-        .on_close(|s: &mut AppState, _| s.save_for_exit())
+        .turn_scope(windows::enter_turn, windows::leave_turn)
+        // Closing the main window ends the app, the second window with it (its tabs are saved
+        // with the main strip and come back there).
+        .on_close(|s: &mut AppState, tx| {
+            s.save_for_exit();
+            if windows::any_second_open() {
+                tx.quit();
+            }
+        })
         .on_quit(|s: &mut AppState, _| {
             s.save_for_exit();
             updater::install_on_quit(s);
@@ -165,7 +181,9 @@ fn main() {
     // The first frame is up: start the slow work (keychain, store) now,
     // never before.
     let handle = app.handle();
-    app.on_ready(move |_| {
+    windows::set_main_app(handle.clone());
+    app.on_ready(move |window| {
+        windows::set_main_window(window.clone());
         handle.update(|s: &mut AppState, tx: &mut Tx| {
             s.start_from_keychain(tx);
             tx.instant();
@@ -184,22 +202,30 @@ fn setup(s: &mut AppState, waker: Waker) {
     s.events_tx = Some(tx);
     s.events = Some(rx);
     s.quick_find.remote.set_waker(waker.clone());
-    s.icons.setup(waker.clone());
-    s.images.setup(waker.clone());
-    s.files.setup(waker.clone());
+    // Pictures, icons and files show in the second window too: their workers wake both.
+    let shared = windows::shared_waker(waker.clone());
+    s.icons.setup(shared.clone());
+    s.images.setup(shared.clone());
+    s.files.setup(shared);
     crate::db::properties::init_timezone(waker.clone());
+    windows::set_main_waker(waker.clone());
     s.waker = Some(waker);
 }
 
 /// The tick: drain workers, apply results, advance timers. Returns true
 /// only when visible state changed.
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.icons.poll();
+    let mut changed = windows::poll_main(s, tx);
+    changed |= s.icons.poll();
     changed |= s.images.poll();
     changed |= s.poll_files(tx);
     changed |= s.drain_events(tx);
     changed |= s.drain_pump(tx);
     changed |= s.drain_worker(tx);
+    if changed {
+        // Pictures, icons, files and server answers land here; the second window may show them.
+        windows::wake_seconds();
+    }
     changed |= s.drain_quick_find(tx);
     if s.phase == state::Phase::Ready
         && let Some(tab) = s.tabs.active_tab_mut()
@@ -217,7 +243,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 
 /// Global shortcuts (headless and when nothing else has focus); the menu
 /// items with keys_first route here too.
-fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == rune::Key::Escape && s.sidebar.dnd.drag.is_some() {
         s.sidebar.dnd.drag = None;
         tx.instant();
@@ -238,6 +264,12 @@ fn on_key(s: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         true
     } else if event.is_command('g') {
         page_find::step(s, !event.mods.shift, tx);
+        true
+    } else if event.is_command('n') && event.mods.shift {
+        windows::move_active_tab(s, tx);
+        true
+    } else if s.role.is_second() && ((event.is_command('s') && !event.mods.shift) || event.is_command('\\')) {
+        // The second window has no sidebar.
         true
     } else if (event.is_command('s') && !event.mods.shift) || event.is_command('\\') {
         // ⌘S (⌘\ still works); ⌘⇧S stays the editor's strikethrough.

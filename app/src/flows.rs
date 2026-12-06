@@ -456,6 +456,8 @@ impl AppState {
                 let merged = self.merge_records(&value);
                 if let Some(req) = mention_req {
                     let results = parse_mention_results(&value);
+                    // The search may have come from the second window's editor.
+                    crate::windows::mention_results(req, results.clone());
                     if let Some(tab) = self.tabs.active_tab_mut() {
                         tab.editor.set_mention_results(req, results);
                     }
@@ -933,8 +935,32 @@ impl AppState {
     /// The syncRecordValues request set for polling the open page: the page
     /// block plus its loaded children, each with its version.
     fn open_page_requests(&self) -> Option<Vec<SyncRecordRequest>> {
-        let page_id = self.current_page()?.to_owned();
         let space_id = self.active_space.clone()?;
+        let mut pages: Vec<String> = self.current_page().map(str::to_owned).into_iter().collect();
+        // The second windows' pages are polled with the main window's.
+        if self.role == crate::windows::Role::Main {
+            for page in crate::windows::second_pages() {
+                if !pages.contains(&page)
+                    && self.records.block(&page).is_some_and(|b| !matches!(b.block_type(), "collection_view_page" | "collection_view"))
+                {
+                    pages.push(page);
+                }
+            }
+        }
+        if pages.is_empty() {
+            return None;
+        }
+        let mut requests = Vec::new();
+        for page_id in pages {
+            requests.extend(self.page_requests(&page_id, &space_id));
+        }
+        Some(requests)
+    }
+
+    /// One page's poll requests: the page block plus its loaded children, with versions.
+    fn page_requests(&self, page_id: &str, space_id: &str) -> Vec<SyncRecordRequest> {
+        let page_id = page_id.to_owned();
+        let space_id = space_id.to_owned();
         let page_version = self
             .records
             .get("block", &page_id)
@@ -964,7 +990,7 @@ impl AppState {
                 ));
             }
         }
-        Some(requests)
+        requests
     }
 
     /// App focus (or a manual refresh): poll the open page now.
@@ -1021,6 +1047,17 @@ impl AppState {
         if let Some(tab) = self.tabs.active_tab_mut() {
             let mut ids = changed;
             ids.push(page_id);
+            tab.editor.records_changed(&ids);
+        }
+    }
+
+    /// The other window changed records or toggles: the active editor drops the layouts of
+    /// every block it shows (any of them may have changed) and rebuilds its structure.
+    pub fn notify_editor_page_changed(&mut self) {
+        let Some(page_id) = self.active_location().map(|l| l.page_id().to_owned()) else { return };
+        let mut ids: Vec<String> = self.flattened.iter().map(|block| block.id.clone()).collect();
+        ids.push(page_id);
+        if let Some(tab) = self.tabs.active_tab_mut() {
             tab.editor.records_changed(&ids);
         }
     }

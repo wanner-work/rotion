@@ -42,6 +42,9 @@ impl Record {
 #[derive(Clone, Debug, Default)]
 pub struct RecordMap {
     tables: FxHashMap<String, FxHashMap<String, Record>>,
+    /// Bumped by every change (insert, replace, remove, absorb, merge): a cheap "did anything
+    /// change" signal, unlike a `Tracked` version, which moves on every mutable borrow.
+    revision: u64,
 }
 
 impl RecordMap {
@@ -52,6 +55,9 @@ impl RecordMap {
         map.merge_response(response);
         map
     }
+
+    /// How many changes the map has seen (see the field).
+    pub fn revision(&self) -> u64 { self.revision }
 
     pub fn get(&self, table: &str, id: &str) -> Option<&Record> {
         self.tables.get(table)?.get(id)
@@ -75,11 +81,16 @@ impl RecordMap {
     }
 
     pub(crate) fn replace(&mut self, table: String, id: String, record: Record) {
+        self.revision += 1;
         self.tables.entry(table).or_default().insert(id, record);
     }
 
     pub fn remove(&mut self, table: &str, id: &str) -> Option<Record> {
-        self.tables.get_mut(table)?.remove(id)
+        let removed = self.tables.get_mut(table)?.remove(id);
+        if removed.is_some() {
+            self.revision += 1;
+        }
+        removed
     }
 
     pub fn table(&self, table: &str) -> impl Iterator<Item = (&str, &Record)> {
@@ -99,10 +110,13 @@ impl RecordMap {
     /// Moves every record of `other` in, keeping strictly newer local versions (like
     /// `merge_response`). Into an empty map this is a move, without copying any record.
     pub fn absorb(&mut self, other: RecordMap) {
+        let revision = self.revision.max(other.revision) + 1;
         if self.is_empty() {
             *self = other;
+            self.revision = revision;
             return;
         }
+        self.revision = revision;
         for (table, records) in other.tables {
             let local = self.tables.entry(table).or_default();
             for (id, record) in records {

@@ -17,6 +17,10 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Phase::Onboarding => session::onboarding_view(s, cx),
         Phase::Ready => shell(s, cx, pal),
     };
+    // The second window shows only its tabs and pages; dialogs belong to the main window.
+    if s.role.is_second() {
+        return base;
+    }
     // "Move to Applications?" sits over every phase (it shows at launch, often before login).
     if let Some(overlay) = crate::move_prompt::overlay(s, pal) {
         return col().key("move-host").w_full().h_full().child(base.grow(1.0)).child(overlay);
