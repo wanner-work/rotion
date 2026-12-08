@@ -118,7 +118,10 @@ pub fn describe(transaction: &notion_model::Transaction, kind: impl Fn(&str) -> 
     let marks = blocks(&|op| matches!(op.command.as_str(), "addAnnotation" | "removeAnnotation"));
     let turned = ops.iter().find(|op| op.pointer.table == "block" && op.command == "update" && !created(op))
         .and_then(|op| op.args.get("type")).and_then(|t| t.as_str());
-    let what = if !deleted.is_empty() {
+    let what = if !deleted.is_empty() && !added.is_empty() {
+        // "/page", turning a block into another one: the old block goes, a new one takes its place.
+        format!("Replaced {} with {}", name(&deleted), name(&added))
+    } else if !deleted.is_empty() {
         format!("Deleted {}", name(&deleted))
     } else if !added.is_empty() {
         format!("Added {}", name(&added))
@@ -193,6 +196,12 @@ mod tests {
             Operation::update(block("page-2222"), json!({ "alive": false })),
         ]);
         assert_eq!(describe(&pages, kind), "Deleted 2 blocks (page) · x.y");
+
+        let replace = tx("actionRegistry.createInsertAction", vec![
+            Operation::new(block("page-new1"), &[], "set", json!({ "type": "page", "alive": true })),
+            Operation::update(block("aaaa11112222"), json!({ "alive": false })),
+        ]);
+        assert_eq!(describe(&replace, kind), "Replaced to_do block …11112222 with page …pagenew1 · actionRegistry.createInsertAction");
 
         let add = tx("Text.handleEnter", vec![Operation::new(block("bbbb"), &[], "set", json!({ "type": "to_do", "alive": true }))]);
         assert!(describe(&add, kind).starts_with("Added to_do block …bbbb"));

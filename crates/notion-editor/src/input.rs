@@ -202,6 +202,8 @@ pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
     };
     let body = text(&state, &menu.block);
     state.editor.slash = None;
+    let place = caret_place(&state);
+    state.editor.note_activity(format!("Chose \"{}\" in the slash menu{place}", command.kind));
     if command.kind == "table" { table_slash::create(state, &menu, &body, now); return; }
     if menu.start == 0 && menu.end == body.len() {
         let action = actions::slash_replace(

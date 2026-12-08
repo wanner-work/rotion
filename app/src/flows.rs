@@ -199,6 +199,11 @@ impl AppState {
         for what in activity {
             crate::activity::log(what);
         }
+        // Commits first: an effect after a structural edit (/page opens the new page) must see
+        // the creation already queued, or the page is loaded from Notion before it exists there
+        // ("Could not load page: http 404").
+        let mut effects = effects;
+        effects.sort_by_key(|effect| !matches!(effect, notion_editor::EditorEffect::Commit { .. }));
         for effect in effects {
             changed = true;
             use notion_editor::EditorEffect::*;
@@ -822,12 +827,18 @@ impl AppState {
         }
     }
 
+    /// A block with a change still waiting for Notion's acknowledgement (a fresh page is not
+    /// known there yet, so loading it would fail).
+    pub(crate) fn creation_unsent(&self, page_id: &str) -> bool {
+        let pointer = ("block".to_owned(), page_id.to_owned());
+        self.pending_writes.values().any(|touched| touched.contains(&pointer))
+    }
+
     /// Whether opening `page_id` must load it from Notion. A page created here whose
     /// creation is still unsent has no `content` yet, but Notion does not know it either:
     /// loading it then fails with a 400 ("Could not load page") right after Cmd-N / "+".
     pub(crate) fn page_needs_load(&self, page_id: &str) -> bool {
-        let pointer = ("block".to_owned(), page_id.to_owned());
-        if self.pending_writes.values().any(|touched| touched.contains(&pointer)) {
+        if self.creation_unsent(page_id) {
             return false;
         }
         crate::sidebar_tree::needs_fetch(&self.records, page_id)
@@ -1079,6 +1090,7 @@ impl AppState {
         if self.sidebar.toggle(id) {
             if self.records.team(id).is_none()
                 && crate::sidebar_tree::needs_fetch(&self.records, id)
+                && !self.creation_unsent(id)
             {
                 self.sync.submit_load_page(id);
             }
@@ -1089,7 +1101,7 @@ impl AppState {
 
     /// Hover prefetch for sidebar rows (spec 5.1: prefetch + cache).
     pub fn prefetch_page(&mut self, id: &str) {
-        if self.prefetched.contains(id) || !crate::sidebar_tree::needs_fetch(&self.records, id) {
+        if self.prefetched.contains(id) || !crate::sidebar_tree::needs_fetch(&self.records, id) || self.creation_unsent(id) {
             return;
         }
         self.prefetched.insert(id.to_owned());
