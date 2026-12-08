@@ -90,7 +90,7 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     if let Some(index) = s.tab_menu.filter(|index| *index < s.tabs.tabs.len()) {
         root = root.child(
             crate::titlebar::tab_menu(s, index, pal)
-                .anchored(format!("tab-{index}"), rune::Side::Bottom, rune::Align::Start, 6.0)
+                .anchored(crate::titlebar::tab_key(s.tabs.tabs[index].id), rune::Side::Bottom, rune::Align::Start, 6.0)
                 .modal_tx(true, |s: &mut AppState, tx| {
                     s.tab_menu = None;
                     tx.instant();

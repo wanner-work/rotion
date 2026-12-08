@@ -108,13 +108,13 @@ fn switching_tabs_keeps_each_tabs_scroll_position() {
     assert!(before > 100.0, "scrolled: {before}");
     let mut t = 2.0;
     let top_of = |rt: &Runtime<AppState>| rt.find("text-b-long-0").map(|(_, y)| y);
-    for tab in ["tab-1", "tab-0"] {
-        let (tx, ty) = rt.find(tab).unwrap();
+    for index in [1, 0] {
+        let (tx, ty) = rt.find(&crate::titlebar::tab_key(rt.state.tabs.tabs[index].id)).unwrap();
         rt.pointer_down(tx, ty);
         rt.pointer_up(tx, ty);
         rt.frame(t);
         t += 0.02;
-        if tab == "tab-0" {
+        if index == 0 {
             // The very first frame is already at the old height, not at the top.
             assert!(top_of(&rt).is_none_or(|y| y < 0.0), "first frame at the top: {:?}", top_of(&rt));
         }
@@ -300,7 +300,7 @@ fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
     let active = before[rt.state.tabs.active].clone();
 
     // Right-click the last tab, "Pin tab": it moves first and shrinks to its icon.
-    let (x, y) = rt.find("tab-2").unwrap();
+    let (x, y) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[2].id)).unwrap();
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     settle(&mut rt, &mut t);
@@ -312,15 +312,15 @@ fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
     assert!(rt.state.tab_menu.is_none());
     assert_eq!(ids(&rt), [before[2].clone(), before[0].clone(), before[1].clone()]);
     assert!(rt.state.tabs.tabs[0].pinned);
-    let (pinned_rect, _) = rt.presented("tab-0").unwrap();
-    let (normal_rect, _) = rt.presented("tab-1").unwrap();
+    let (pinned_rect, _) = rt.presented(&format!("tab-{}", rt.state.tabs.tabs[0].id)).unwrap();
+    let (normal_rect, _) = rt.presented(&format!("tab-{}", rt.state.tabs.tabs[1].id)).unwrap();
     assert!(pinned_rect[2] < 40.0 && normal_rect[2] > 100.0, "{pinned_rect:?} {normal_rect:?}");
-    assert!(rt.find("tab-close-0").is_none(), "pinned tabs show only the icon");
+    assert!(rt.find(&format!("tab-close-{}", rt.state.tabs.tabs[0].id)).is_none(), "pinned tabs show only the icon");
     assert_eq!(ids(&rt)[rt.state.tabs.active], active);
 
     // Drag the second tab past the third.
-    let (x, y) = rt.find("tab-1").unwrap();
-    let (x2, _) = rt.find("tab-2").unwrap();
+    let (x, y) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[1].id)).unwrap();
+    let (x2, _) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[2].id)).unwrap();
     rt.pointer_down(x, y);
     for step in 1..=10 {
         rt.pointer_move(x + (x2 + 40.0 - x) * step as f32 / 10.0, y);
@@ -335,8 +335,8 @@ fn tabs_pin_from_the_context_menu_and_reorder_by_dragging() {
     assert_eq!(ids(&rt)[rt.state.tabs.active], before[0], "the dragged tab is selected");
 
     // An unpinned tab can't be dragged in front of a pinned one.
-    let (x, y) = rt.find("tab-2").unwrap();
-    let (x0, _) = rt.find("tab-0").unwrap();
+    let (x, y) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[2].id)).unwrap();
+    let (x0, _) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[0].id)).unwrap();
     rt.pointer_down(x, y);
     for step in 1..=10 {
         rt.pointer_move(x + (x0 - 10.0 - x) * step as f32 / 10.0, y);
@@ -509,8 +509,8 @@ fn middle_click_closes_a_tab_and_opens_pages_in_the_background() {
     };
 
     // The close button is as far from the tab's right edge as from its top and bottom.
-    let (tab_rect, _) = rt.presented("tab-1").unwrap();
-    let (close_rect, _) = rt.presented("tab-close-1").unwrap();
+    let (tab_rect, _) = rt.presented(&format!("tab-{}", rt.state.tabs.tabs[1].id)).unwrap();
+    let (close_rect, _) = rt.presented(&format!("tab-close-{}", rt.state.tabs.tabs[1].id)).unwrap();
     let top = close_rect[1] - tab_rect[1];
     let bottom = tab_rect[1] + tab_rect[3] - close_rect[1] - close_rect[3];
     let right = tab_rect[0] + tab_rect[2] - close_rect[0] - close_rect[2];
@@ -525,7 +525,7 @@ fn middle_click_closes_a_tab_and_opens_pages_in_the_background() {
     assert_eq!(rt.state.tabs.active, 1, "the current tab stays selected");
 
     // A middle click on an inactive tab closes it.
-    let (x, y) = rt.find("tab-0").unwrap();
+    let (x, y) = rt.find(&format!("tab-{}", rt.state.tabs.tabs[0].id)).unwrap();
     rt.button_down(x, y, rune::PointerButton::Middle);
     rt.button_up(x, y, rune::PointerButton::Middle);
     settle(&mut rt);

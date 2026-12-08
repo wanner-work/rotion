@@ -450,8 +450,11 @@ fn tab(
 ) -> El {
     let pinned = s.tabs.tabs.get(index).is_some_and(|tab| tab.pinned);
     let dragged = s.tab_drag.as_ref().is_some_and(|drag| drag.source == index && drag.moved);
+    // Keyed by the tab, not its place: after a reorder each element keeps its own tab, so no
+    // fill or close button fades over from the tab that held the slot before.
+    let id = s.tabs.tabs[index].id;
     let mut close = row()
-        .key(format!("tab-close-{index}"))
+        .key(format!("tab-close-{id}"))
         .size(18.0, 18.0)
         .center()
         .radius(4.0)
@@ -476,7 +479,7 @@ fn tab(
     }
 
     let mut tab = row()
-        .key(format!("tab-{index}"))
+        .key(tab_key(id))
         .w(width)
         .role("tab")
         .label(title.clone())
@@ -540,6 +543,11 @@ fn tab(
     tab.children(icon.map(|icon| row().size(16.0, 16.0).center().child(icon)))
         .child(tab_title_label(&title, active, pal))
         .child(close)
+}
+
+/// The tab element's key (by tab id, not index).
+pub fn tab_key(id: u64) -> String {
+    format!("tab-{id}")
 }
 
 /// Closes tab `index` (close button, context menu, ⌘W) and shows the newly active one.
@@ -668,6 +676,8 @@ fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut run
                 s.restore_active_scroll(tx);
                 s.open_current_page(tx);
                 s.persist_tabs();
+                // Switching tabs never animates.
+                tx.instant();
             }
         }
         rune::Phase::Move => {

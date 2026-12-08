@@ -376,6 +376,8 @@ pub(crate) fn copy_selection(state: EditorMut<'_>, tx: &mut Tx, cut: bool) -> bo
             mods: rune::Mods::default(),
         };
         key(state, &ev, tx.clock());
+        // The cut text goes at once, like typing (no fade or slide).
+        tx.instant();
     }
     true
 }
