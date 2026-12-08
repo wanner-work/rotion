@@ -146,7 +146,7 @@ impl AppState {
         if path.metadata().is_ok_and(|m| m.len() > 0) {
             self.files.wanted.borrow_mut().take();
             if !crate::quick_look::show(&path) {
-                self.toast(format!("Couldn't open {name}"), tx);
+                self.file_error(&name, &block_id, "Quick Look didn't show the cached file", tx);
             }
             return;
         }
@@ -185,6 +185,13 @@ impl AppState {
         tx.instant();
     }
 
+    /// "Couldn't open <name>": the toast names the file, its report doesn't (only the block).
+    fn file_error(&mut self, name: &str, block_id: &str, why: &str, tx: &mut Tx) {
+        let report = crate::report::Report::capture("Files", &format!("Couldn't open file block {}: {why}", crate::activity::short(block_id)));
+        self.toasts.report(format!("Couldn't open {name}"), report, tx.clock());
+        tx.instant();
+    }
+
     /// Applies finished downloads (Quick Look for the one clicked last, a toast when it failed);
     /// true while one is in flight or one finished, so its progress redraws.
     pub fn poll_files(&mut self, tx: &mut Tx) -> bool {
@@ -204,10 +211,14 @@ impl AppState {
                 continue;
             }
             self.files.wanted.borrow_mut().take();
-            let shown = done.file.as_deref().is_ok_and(crate::quick_look::show);
-            if !shown {
+            let why = match done.file.as_deref() {
+                Ok(path) if crate::quick_look::show(path) => None,
+                Ok(_) => Some("Quick Look didn't show the downloaded file".to_owned()),
+                Err(e) => Some(format!("download failed: {e}")),
+            };
+            if let Some(why) = why {
                 let name = file_of(self, &done.block_id).map_or_else(|| "the file".to_owned(), |(_, name)| name);
-                self.toast(format!("Couldn't open {name}"), tx);
+                self.file_error(&name, &done.block_id, &why, tx);
             }
         }
         changed

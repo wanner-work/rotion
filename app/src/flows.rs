@@ -95,7 +95,7 @@ impl AppState {
                         if !requests.is_empty() { self.sync.submit_ack_refresh(space_id, requests); }
                     }
                     let effects = self.wq.step(crate::sync::WqEvent::Acked { count });
-                    changed |= apply_wq_effects(self, effects);
+                    changed |= apply_wq_effects(self, effects, now);
                 }
                 crate::sync::PumpEvent::Failed {
                     count,
@@ -122,17 +122,17 @@ impl AppState {
                         self.resync_records(&affected, tx);
                         if self.wq.is_offline() { self.wq.state = crate::sync::WqState::Online; }
                         self.wq.pending = self.wq.pending.saturating_sub(count);
-                        self.toasts.show(message, None, now, TOAST_SECS);
+                        self.error_at("Sync", message, now);
                         continue;
                     }
                     if rate_limited {
                         let effects = self.wq.step(crate::sync::WqEvent::RateLimited { now });
-                        changed |= apply_wq_effects(self, effects);
+                        changed |= apply_wq_effects(self, effects, now);
                         continue;
                     }
                     if !retryable && !unauthorized {
                         let effects = self.wq.step(crate::sync::WqEvent::Stuck);
-                        changed |= apply_wq_effects(self, effects);
+                        changed |= apply_wq_effects(self, effects, now);
                         continue;
                     }
                     let effects = self.wq.step(crate::sync::WqEvent::Failed {
@@ -141,7 +141,7 @@ impl AppState {
                         unauthorized,
                         now,
                     });
-                    changed |= apply_wq_effects(self, effects);
+                    changed |= apply_wq_effects(self, effects, now);
                 }
             }
         }
@@ -192,10 +192,13 @@ impl AppState {
     /// Editor effects from the active tab's editor.
     pub fn drain_editor_effects(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
-        let effects = match self.tabs.active_tab_mut() {
-            Some(tab) => tab.editor.drain_effects(),
-            None => Vec::new(),
+        let (effects, activity) = match self.tabs.active_tab_mut() {
+            Some(tab) => (tab.editor.drain_effects(), tab.editor.drain_activity()),
+            None => (Vec::new(), Vec::new()),
         };
+        for what in activity {
+            crate::activity::log(what);
+        }
         for effect in effects {
             changed = true;
             use notion_editor::EditorEffect::*;
@@ -218,20 +221,25 @@ impl AppState {
                     }
                 }
                 OpenUrl(url) => {
+                    crate::activity::log("Opened a link");
                     let _ = tx.open_url(&url);
                 }
                 SetToggle { block_id, open } => {
+                    crate::activity::log(format!("{} toggle {}", if open { "Opened" } else { "Closed" }, crate::activity::short(&block_id)));
                     self.set_toggle(&block_id, open);
                     // Toggles open and close without animation.
                     tx.instant();
                 }
                 SearchMentions { req, query } => {
+                    crate::activity::log("Searched pages to mention");
                     self.sync.submit_search(&query, Some(req));
                 }
                 OpenImage { block_id } => {
+                    crate::activity::log(format!("Opened image {}", crate::activity::short(&block_id)));
                     self.open_image(&block_id, tx);
                 }
                 OpenFile { block_id } => {
+                    crate::activity::log(format!("Opened file {}", crate::activity::short(&block_id)));
                     self.open_file(&block_id, tx);
                 }
                 UploadImage { .. } => {
@@ -242,7 +250,7 @@ impl AppState {
                     let page = self.current_page().map(str::to_owned);
                     let inputs = self.tabs.active_tab().map(|t| t.editor.input_log()).unwrap_or_default();
                     crate::diagnostics::record("editor_error", &message, page.as_deref(), inputs, serde_json::Value::Null);
-                    self.toast(message, tx);
+                    self.error("Editor", message, tx);
                 }
             }
         }
@@ -280,7 +288,7 @@ impl AppState {
             let effects = self
                 .wq
                 .step(crate::sync::WqEvent::RetryDue { attempt, now });
-            changed |= apply_wq_effects(self, effects);
+            changed |= apply_wq_effects(self, effects, now);
         }
         if let Some((_, due)) = self.wq.scheduled() {
             tx.wake_at(due);
@@ -361,7 +369,7 @@ impl AppState {
                             _ => "Request failed",
                         };
                         let message = format!("{label}: {other}");
-                        self.toasts.show(message, None, tx.clock(), TOAST_SECS);
+                        self.error("Loading", message, tx);
                         log::warn!("job failed: {kind:?}: {other}");
                     }
                 }
@@ -588,6 +596,7 @@ impl AppState {
     /// location needs (page chunks or the db query) and persists tabs.
     pub fn open_location(&mut self, location: Location, new_tab: bool, tx: &mut Tx) {
         let location = self.resolved_location(location);
+        crate::activity::log(format!("Opened {}{}", describe(&location), if new_tab { " in a new tab" } else { "" }));
         if new_tab {
             self.tabs.open_new(location);
         } else {
@@ -604,6 +613,7 @@ impl AppState {
     /// selected. The page loads when its tab is selected.
     pub fn open_location_background(&mut self, location: Location, tx: &mut Tx) {
         let location = self.resolved_location(location);
+        crate::activity::log(format!("Opened {} in a background tab", describe(&location)));
         let was_empty = self.tabs.active_tab().is_none_or(|tab| tab.current().is_none());
         self.tabs.open_background(location);
         self.workspace_menu = false;
@@ -638,6 +648,7 @@ impl AppState {
     /// Rebuild the cache of the open page and all its subpages: reload each from Notion
     /// and replace the local records (memory and store), whatever their versions.
     pub fn start_rebuild(&mut self, tx: &mut Tx) {
+        crate::activity::log("Rebuild cache");
         if self.rebuild.is_some() {
             return;
         }
@@ -1064,6 +1075,7 @@ impl AppState {
 
     /// A sidebar row was expanded/collapsed.
     pub fn toggle_sidebar_row(&mut self, id: &str, tx: &mut Tx) {
+        crate::activity::log(format!("Expanded/collapsed sidebar row {}", crate::activity::short(id)));
         if self.sidebar.toggle(id) {
             if self.records.team(id).is_none()
                 && crate::sidebar_tree::needs_fetch(&self.records, id)
@@ -1124,10 +1136,19 @@ impl AppState {
     // The write path lives in writes.rs.
 }
 
+/// A location for the activity log: its kind and the end of its id, never its title.
+fn describe(location: &Location) -> String {
+    match location {
+        Location::Page(id) => format!("page {}", crate::activity::short(id)),
+        Location::Db(id) => format!("database {}", crate::activity::short(id)),
+    }
+}
+
 /// Applies the write machine's effects (toasts, kill switch, resends).
 fn apply_wq_effects(
     s: &mut AppState,
     effects: rune::machine::Effects<crate::sync::WqEffect>,
+    now: f64,
 ) -> bool {
     let mut changed = false;
     for effect in effects {
@@ -1146,8 +1167,12 @@ fn apply_wq_effects(
                     client.set_read_only(true);
                 }
             }
+            // The kill switch is an error worth a report; "Back online" and the like are notes.
+            crate::sync::WqEffect::ShowToast(message) if s.wq.is_read_only() => {
+                s.error_at("Sync", message, now);
+            }
             crate::sync::WqEffect::ShowToast(message) => {
-                s.toasts.show(message, None, 0.0, TOAST_SECS);
+                s.toasts.show(message, None, now, TOAST_SECS);
             }
         }
     }
@@ -1185,6 +1210,7 @@ fn parse_mention_results(value: &Value) -> Vec<notion_editor::MentionResult> {
 /// The workspace menu: switch the active workspace. Its tabs replace the current ones,
 /// which stay stored with their workspace for when you come back.
 pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
+    crate::activity::log(format!("Switched workspace {}", crate::activity::short(space_id)));
     if s.active_space.as_deref() == Some(space_id) {
         s.workspace_menu = false;
         tx.instant();

@@ -237,11 +237,25 @@ pub struct Editor {
     document_revision: std::cell::Cell<u64>,
     /// Recent input (key, modifiers, block kind, caret) for diagnostics when a command fails.
     input_log: std::collections::VecDeque<String>,
+    /// Clicks and editing keys for the host's activity log (no typed characters or text), drained
+    /// by [`Editor::drain_activity`].
+    activity: Vec<String>,
 }
 impl Editor {
     /// The most recent editor inputs, oldest first (diagnostics).
     pub fn input_log(&self) -> Vec<String> {
         self.input_log.iter().cloned().collect()
+    }
+    /// What the user did in the page since the last call, oldest first: clicks into text and
+    /// editing keys, with the block kind, the end of its id and the caret offset, never the text.
+    pub fn drain_activity(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.activity)
+    }
+    pub(crate) fn note_activity(&mut self, what: String) {
+        // The host drains every frame; a cap only guards a host that never does.
+        if self.activity.len() < 64 {
+            self.activity.push(what);
+        }
     }
     /// Open or close a toggle (or toggle heading).
     pub(crate) fn set_toggle(&mut self, block_id: String, open: bool) {
@@ -256,6 +270,7 @@ impl Editor {
             last_press: None,
             effects: Vec::new(),
             input_log: std::collections::VecDeque::new(),
+            activity: Vec::new(),
             scroll_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             pending_scroll: std::rc::Rc::new(std::cell::Cell::new(None)),
             viewport: [0.0; 4],

@@ -947,4 +947,59 @@ fn log_input(state: &mut EditorMut<'_>, ev: &KeyEvent) {
         log.pop_front();
     }
     log.push_back(format!("{chord}  [{place}]"));
+    // The activity log: editing keys with where the caret was; typed characters stay out (the
+    // saved change says "Edited text"), moving keys without the place so a run counts up.
+    if matches!(ev.key, Key::Text(_)) {
+        return;
+    }
+    let editing = matches!(ev.key, Key::Backspace | Key::Delete | Key::Enter | Key::Tab)
+        || matches!(ev.key, Key::Command(c) if c != 'c');
+    let place = if editing { caret_place(state) } else { String::new() };
+    let what = format!("Pressed {}{place}", key_name(ev));
+    state.editor.note_activity(what);
+}
+
+/// "Backspace", "⇧Tab", "⌘⇧Z".
+fn key_name(ev: &KeyEvent) -> String {
+    let mods = ev.mods;
+    let mut name = String::new();
+    for (held, symbol) in [(mods.ctrl, "⌃"), (mods.alt, "⌥"), (mods.shift, "⇧"), (mods.cmd, "⌘")] {
+        if held {
+            name.push_str(symbol);
+        }
+    }
+    match &ev.key {
+        Key::Command(c) => name.extend(c.to_uppercase()),
+        other => name.push_str(&format!("{other:?}")),
+    }
+    name
+}
+
+/// " in paragraph block …ab12cd34 at 0 of 12" (or "with 3..8 of 12 selected"): where the caret
+/// was, without the text.
+pub(crate) fn caret_place(state: &EditorMut<'_>) -> String {
+    match &state.editor.selection {
+        Some(Selection::Text { block, anchor, focus }) => {
+            let (kind, len) = state
+                .records
+                .block(block)
+                .map(|b| (b.block_type().to_owned(), b.crdt().ok().map(|v| v.visible_text().chars().count()).unwrap_or(0)))
+                .unwrap_or_default();
+            let at = if anchor == focus {
+                format!("at {anchor} of {len}")
+            } else {
+                format!("with {}..{} of {len} selected", anchor.min(focus), anchor.max(focus))
+            };
+            format!(" in {kind} block {} {at}", short_id(block))
+        }
+        Some(Selection::Blocks { .. }) => " with blocks selected".to_owned(),
+        Some(_) => " with a selection".to_owned(),
+        None => String::new(),
+    }
+}
+
+/// The last 8 characters of an id, without dashes.
+pub(crate) fn short_id(id: &str) -> String {
+    let clean: String = id.chars().filter(|c| *c != '-').collect();
+    format!("…{}", &clean[clean.len().saturating_sub(8)..])
 }

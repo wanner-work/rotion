@@ -566,15 +566,6 @@ fn rebuild_button(s: &AppState, pal: &'static Pal) -> El {
         .child(button)
 }
 
-fn action_is_undo(action: &crate::toasts::ToastAction) -> bool {
-    matches!(action, crate::toasts::ToastAction::UndoArchive { .. })
-}
-
-fn undo_ops(action: &crate::toasts::ToastAction) -> Vec<notion_model::Operation> {
-    match action {
-        crate::toasts::ToastAction::UndoArchive { ops } => ops.clone(),
-    }
-}
 
 fn toast_stack(s: &AppState, pal: &'static Pal) -> El {
     let mut stack = col()
@@ -597,9 +588,14 @@ fn toast_stack(s: &AppState, pal: &'static Pal) -> El {
                 .label(label.clone())
                 .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
                     s.toasts.dismiss(id);
-                    if action_is_undo(&action) {
-                        let ops = undo_ops(&action);
-                        s.undo_archive(ops, tx);
+                    match &action {
+                        crate::toasts::ToastAction::UndoArchive { ops } => {
+                            s.undo_archive(ops.clone(), tx);
+                        }
+                        crate::toasts::ToastAction::Report(report) => {
+                            let _ = tx.open_url(&report.url());
+                            tx.instant();
+                        }
                     }
                 })
                 .child(text(label.clone()).font(T::CHROME_SMALL).color(pal.text))

@@ -34,6 +34,7 @@ pub fn is_open(s: &AppState) -> bool {
 /// ⌘F: opens the bar (or focuses it) with the query selected; text selected in one block
 /// becomes the query.
 pub fn open(s: &mut AppState, tx: &mut Tx) {
+    crate::activity::log("Opened find in page (⌘F)");
     let Some(page) = active_page(s) else { return };
     // Only one page shows matches: a bar left open in another tab goes away.
     for tab in s.tabs.tabs.iter_mut() {

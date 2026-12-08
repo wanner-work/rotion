@@ -18,6 +18,10 @@ impl AppState {
     /// app action: persist the touched records, make the transactions
     /// durable, then batch them to the server (structural: immediately).
     pub fn commit_transactions(&mut self, transactions: &[Transaction], flush_now: bool) {
+        for transaction in transactions {
+            let kind = |id: &str| self.records.block(id).map(|b| b.block_type().to_owned());
+            crate::activity::log(crate::activity::describe(transaction, kind));
+        }
         let edited: Vec<_> = transactions.iter().flat_map(|t| &t.operations).filter(|op| op.pointer.table == "block")
             .map(|op| (op.pointer.id.clone(), self.records.block(&op.pointer.id).filter(|b| b.parent_table() == Some("collection")).and_then(|b| b.parent_id()).map(str::to_owned))).collect();
         let collections: std::collections::HashMap<_,_> = self.db.keys().filter_map(|block| crate::db::collection_id(&self.records, block).map(|c| (block.clone(),c))).collect();
@@ -96,17 +100,12 @@ impl AppState {
         ) {
             Ok(action) => action,
             Err(err) => {
-                self.toast(format!("Could not create page: {err}"), tx);
+                self.error("Pages", format!("Could not create page: {err}"), tx);
                 return None;
             }
         };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(
-                format!("Could not create page: {err}"),
-                None,
-                tx.clock(),
-                TOAST_SECS,
-            );
+            self.error("Pages", format!("Could not create page: {err}"), tx);
             return None;
         }
         Some(new_page_id(&action))
@@ -126,17 +125,12 @@ impl AppState {
         ) {
             Ok(action) => action,
             Err(err) => {
-                self.toast(format!("Could not create page: {err}"), tx);
+                self.error("Pages", format!("Could not create page: {err}"), tx);
                 return None;
             }
         };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(
-                format!("Could not create page: {err}"),
-                None,
-                tx.clock(),
-                TOAST_SECS,
-            );
+            self.error("Pages", format!("Could not create page: {err}"), tx);
             return None;
         }
         Some(new_page_id(&action))
@@ -150,10 +144,10 @@ impl AppState {
         let ctx = self.edit_context();
         let action = match actions::create_database_page(&self.records, &ctx, &collection, view_id, block_id, at_end, &order) {
             Ok(action) => action,
-            Err(err) => { self.toast(format!("Could not add row: {err}"), tx); return None; }
+            Err(err) => { self.error("Database", format!("Could not add row: {err}"), tx); return None; }
         };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toast(format!("Could not add row: {err}"), tx);
+            self.error("Database", format!("Could not add row: {err}"), tx);
             return None;
         }
         Some(new_page_id(&action))
@@ -164,16 +158,11 @@ impl AppState {
         if self.read_only() { return; }
         let ctx = self.edit_context();
         let Ok(action) = actions::delete_blocks(&self.records, &ctx, &[page_id]) else {
-            self.toast("Could not archive page", tx);
+            self.error("Pages", "Could not archive page", tx);
             return;
         };
         if let Err(err) = self.apply_action(&action, tx) {
-            self.toasts.show(
-                format!("Could not archive: {err}"),
-                None,
-                tx.clock(),
-                TOAST_SECS,
-            );
+            self.error("Pages", format!("Could not archive: {err}"), tx);
             return;
         }
         let inverse = action.inverse.clone();
@@ -208,12 +197,7 @@ impl AppState {
         }
 
         if let Err(err) = self.records.apply_operations(&ops) {
-            self.toasts.show(
-                format!("Could not restore: {err}"),
-                None,
-                tx.clock(),
-                TOAST_SECS,
-            );
+            self.error("Pages", format!("Could not restore: {err}"), tx);
             return;
         }
         let touched: FxHashSet<String> = ops
@@ -261,7 +245,7 @@ impl AppState {
         let result = actions::set_favorite(&self.records, &ctx, &view_id, page_id, favorite)
             .and_then(|action| self.apply_action(&action, tx));
         if let Err(err) = result {
-            self.toast(format!("Could not update Favorites: {err}"), tx);
+            self.error("Favorites", format!("Could not update Favorites: {err}"), tx);
             return;
         }
         self.persist_record("space_view", &view_id);
@@ -273,12 +257,13 @@ impl AppState {
         if self.sidebar.dnd.undo.as_deref().is_some_and(whole_list) {
             self.sidebar.dnd.undo = None;
         }
-        self.toasts.retain_actions(|ToastAction::UndoArchive { ops }| !whole_list(ops));
+        self.toasts.retain_actions(|action| !matches!(action, ToastAction::UndoArchive { ops } if whole_list(ops)));
         tx.instant();
     }
 
     /// Opens the page on app.notion.com (the Notion app takes the link when installed).
     pub fn open_in_notion(&mut self, page_id: &str, tx: &mut Tx) {
+        crate::activity::log("Opened page in Notion");
         let _ = tx.open_url(&notion_url(page_id));
     }
 
@@ -293,6 +278,20 @@ impl AppState {
     pub fn toast(&mut self, message: impl Into<String>, tx: &mut Tx) {
         self.toasts.show(message, None, tx.clock(), TOAST_SECS);
         tx.instant();
+    }
+
+    /// An error toast with a "Report" button: the report keeps the error and the steps before
+    /// it (`area` starts the issue title: "Editor", "Sync", "Database", …).
+    pub fn error(&mut self, area: &str, message: impl Into<String>, tx: &mut Tx) {
+        self.error_at(area, message, tx.clock());
+        tx.instant();
+    }
+
+    /// [`Self::error`] where only the clock is at hand.
+    pub fn error_at(&mut self, area: &str, message: impl Into<String>, now: f64) {
+        let message = message.into();
+        let report = crate::report::Report::capture(area, &message);
+        self.toasts.report(message, report, now);
     }
 }
 

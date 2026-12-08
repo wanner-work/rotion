@@ -4,6 +4,7 @@
 //! The scene fixture is one deep json! literal.
 #![recursion_limit = "256"]
 
+mod activity;
 mod blocks_scene;
 mod db;
 mod diagnostics;
@@ -20,6 +21,7 @@ mod palette;
 mod pdf_page;
 mod quick_find;
 mod quick_look;
+mod report;
 mod scene;
 mod session;
 mod shell;
@@ -64,6 +66,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("rotion {}", updater::VERSION);
         return;
+    }
+    // Headless scenes and snapshots must not leave a crash report for the real app.
+    if !std::env::args().any(|arg| arg.starts_with("--scene") || arg.starts_with("--snap")) {
+        report::install_crash_hook();
     }
     let app = App::new(spec())
         .titlebar(Titlebar::new(shell::TITLEBAR_H).traffic_lights(shell::LIGHTS_X, shell::CHROME_INSET))
@@ -186,6 +192,9 @@ fn main() {
         windows::set_main_window(window.clone());
         handle.update(|s: &mut AppState, tx: &mut Tx| {
             s.start_from_keychain(tx);
+            if let Some(crash) = report::take_last_crash() {
+                s.toasts.report("Rotion quit unexpectedly last time", crash, tx.clock());
+            }
             tx.instant();
         });
     })
@@ -306,6 +315,7 @@ pub fn menu_quick_find(s: &mut AppState, tx: &mut Tx) {
 /// Opens the same search palette for ⌘K and ⌘T; `new_tab` only decides
 /// where the chosen page opens.
 fn open_quick_find(s: &mut AppState, new_tab: bool, tx: &mut Tx) {
+    activity::log(if new_tab { "Opened search for a new tab (⌘T)" } else { "Opened search (⌘K)" });
     s.row_menu = None;
     s.tab_menu = None;
     s.workspace_menu = false;
@@ -316,6 +326,7 @@ fn open_quick_find(s: &mut AppState, new_tab: bool, tx: &mut Tx) {
 }
 
 pub fn menu_toggle_sidebar(s: &mut AppState, tx: &mut Tx) {
+    activity::log(if s.sidebar_hidden { "Showed the sidebar" } else { "Hid the sidebar" });
     s.sidebar_hidden = !s.sidebar_hidden;
     s.workspace_menu = false;
     s.row_menu = None;
@@ -341,6 +352,7 @@ fn menu_reopen_closed_tab(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn menu_new_subpage(s: &mut AppState, tx: &mut Tx) {
+    activity::log("New subpage (⌘N)");
     s.new_subpage(tx);
 }
 
@@ -353,9 +365,11 @@ fn menu_find_previous(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn menu_back(s: &mut AppState, tx: &mut Tx) {
+    activity::log("Back (⌘[)");
     s.go_history(false, tx);
 }
 
 fn menu_forward(s: &mut AppState, tx: &mut Tx) {
+    activity::log("Forward (⌘])");
     s.go_history(true, tx);
 }

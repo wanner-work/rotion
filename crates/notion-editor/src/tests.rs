@@ -411,6 +411,27 @@ fn nonempty_backspace_merge_undo() {
     assert_eq!(value(&rt.state, "next"), "def");
 }
 #[test]
+fn clicks_and_editing_keys_reach_the_activity_log_without_text() {
+    let mut s = state();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "Title", &["block", "next"]));
+    s.records.insert(Pointer::block("next", "space"), editable("next", "text", "def", &[]));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("text-next").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    rt.state.editor.selection = Some(input::Selection::caret("next".into(), 0));
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    rt.state.editor.selection = Some(input::Selection::caret("next".into(), 0));
+    send(&mut rt, Key::Backspace, Mods::default());
+    let log = rt.state.editor.drain_activity();
+    assert!(log[0].starts_with("Clicked into text block …next at "), "{log:?}");
+    assert_eq!(log[1], "Pressed Backspace in text block …next at 0 of 4", "{log:?}");
+    assert_eq!(log.len(), 2, "typed characters stay out: {log:?}");
+    assert!(rt.state.editor.drain_activity().is_empty());
+}
+#[test]
 fn bold_selection_emits_annotation() {
     let mut rt = setup();
     rt.update(|s, _| {

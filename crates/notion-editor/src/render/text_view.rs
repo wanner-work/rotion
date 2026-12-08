@@ -287,6 +287,11 @@ pub(super) fn text_drag<S: 'static>(
                 }
             }
             if phase == rune::Phase::Down {
+                let kind = state.records.block(&block).map(|b| b.block_type().to_owned()).unwrap_or_default();
+                let how = match clicks { 1 => "Clicked", 2 => "Double-clicked", _ => "Triple-clicked" };
+                let len = visible.chars().count();
+                let short = crate::input::short_id(&block);
+                state.editor.note_activity(format!("{how} into {kind} block {short} at {at} of {len}"));
                 crate::input::begin_text_drag(&mut state, block, at, clicks);
             } else {
                 crate::input::extend_text_drag(&mut state, block, at);

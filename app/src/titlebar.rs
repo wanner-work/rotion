@@ -514,6 +514,7 @@ fn tab(
         .on_middle_press(move |s: &mut AppState, tx| close_tab(s, index, tx))
         .on_press_tx(move |s: &mut AppState, tx| {
             if s.tabs.active != index {
+                crate::activity::log(format!("Switched to tab {}", index + 1));
                 s.tabs.activate(index);
                 s.restore_active_scroll(tx);
                 s.open_current_page(tx);
@@ -543,6 +544,7 @@ fn tab(
 
 /// Closes tab `index` (close button, context menu, ⌘W) and shows the newly active one.
 pub fn close_tab(s: &mut AppState, index: usize, tx: &mut rune::Tx) {
+    crate::activity::log("Closed tab");
     s.tab_menu = None;
     s.tab_drag = None;
     s.tabs.close(index);
@@ -560,6 +562,7 @@ pub fn close_tab(s: &mut AppState, index: usize, tx: &mut rune::Tx) {
 
 /// ⌘⇧T: reopens the most recently closed tab and shows it.
 pub fn reopen_closed_tab(s: &mut AppState, tx: &mut rune::Tx) {
+    crate::activity::log("Reopened closed tab");
     s.tab_menu = None;
     s.tab_drag = None;
     if !s.tabs.reopen_closed() {
@@ -660,6 +663,7 @@ fn drag_tab(s: &mut AppState, index: usize, event: &mut rune::Drag, tx: &mut run
             });
             // As in a browser, the pressed tab is selected at once.
             if s.tabs.active != index {
+                crate::activity::log(format!("Switched to tab {}", index + 1));
                 s.tabs.activate(index);
                 s.restore_active_scroll(tx);
                 s.open_current_page(tx);
@@ -767,6 +771,7 @@ pub fn tab_menu(s: &AppState, index: usize, pal: &'static Pal) -> El {
             .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut AppState, tx| {
                 s.tab_menu = None;
+                crate::activity::log(if pinned { "Unpinned tab" } else { "Pinned tab" });
                 s.tabs.set_pinned(index, !pinned);
                 s.persist_tabs();
                 tx.instant();

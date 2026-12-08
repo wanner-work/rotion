@@ -129,6 +129,21 @@ dragging a column border trades width with the neighbour. Scenes `table`, `table
 (`hover`: insertion previews, `rail`: column menu and delete preview, `select`: drag selection
 and row drag, `corner`: table menu); tests: `cargo test -p notion-editor table`.
 
+Error reports (`app/src/activity.rs`, `app/src/report.rs`): the app keeps the last 10 user
+actions in memory (opened page/database, tab and window actions, shortcuts, toggles, clicks into text and editing keys (Backspace, Delete,
+Enter, Tab, ⌘ chords) with block kind and caret offset (`Editor::drain_activity`; typed characters
+never), and every saved
+change in words from its operations: deleted/added/restored/moved/turned-into blocks and pages,
+text edits, formatting, property and Favorites changes, undo, each followed by Notion's `userAction`
+(`activity::describe`); repeats count up as "×3"), never page content: records appear only as
+the last 8 characters of their id. An error toast (`AppState::error`, 10 s) has a "Report" button
+that opens a prefilled GitHub issue (`issues/new?labels=bug&title=…&body=…`): title "Area: message",
+the error, the steps with their time before the error, Rotion/macOS version. Nothing is sent by the
+app; the user reviews the issue in the browser. A panic writes `last-crash.json` to the data dir and
+the next launch shows "Rotion quit unexpectedly last time" with the same button (not in `--scene`
+runs). Notes and confirmations ("Link copied", "Back online") stay plain toasts via `AppState::toast`.
+Tests: `cargo test -p rotion activity`, `cargo test -p rotion report`.
+
 Each workspace keeps its own tab strip (pages, history, pins, scroll): switching workspaces
 parks the current strip and brings back the other's, so no page of one workspace stays open in
 another. All strips are stored in one kv value (`tabs_by_space`), read by the startup worker;

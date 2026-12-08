@@ -333,6 +333,7 @@ pub fn mention_results(req: u64, results: Vec<notion_editor::MentionResult>) {
 /// Tab menu / ⇧⌘N: a main-window tab gets a new window of its own, a second window's tab goes
 /// back to the main window.
 pub fn move_tab(s: &mut AppState, index: usize, tx: &mut Tx) {
+    crate::activity::log("Moved tab to another window");
     match s.role {
         Role::Main => move_tab_to_new(s, index, tx),
         Role::Second(_) => move_tab_to(s, index, Role::Main, None, tx),
@@ -551,6 +552,7 @@ fn discard_second(id: u32) {
 
 /// The second window's "Main window" button: its tabs go back, it closes.
 pub fn back_to_main(_s: &mut AppState, tx: &mut Tx) {
+    crate::activity::log("Sent tabs back to the main window");
     focus_main();
     tx.close_window();
 }

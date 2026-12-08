@@ -165,6 +165,7 @@ fn selections(s: &AppState, edit: &ValueEditor) -> Vec<String> {
 
 impl AppState {
     pub fn open_db_value(&mut self, page: &str, column: Column, anchor: String, tx: &mut Tx) {
+        crate::activity::log(format!("Edit database value {:?} of row {}", column.kind, crate::activity::short(page)));
         if self.read_only() || !editable(column.kind) {
             return;
         }
@@ -279,9 +280,9 @@ impl AppState {
                     self.commit_transactions(&transactions, false);
                     self.db_undo = Some(action.inverse);
                 }
-                Err(e) => self.toast(format!("Could not change property: {e}"), tx),
+                Err(e) => self.error("Database", format!("Could not change property: {e}"), tx),
             },
-            Err(e) => self.toast(format!("Could not change property: {e}"), tx),
+            Err(e) => self.error("Database", format!("Could not change property: {e}"), tx),
         }
         tx.instant();
     }

@@ -10,7 +10,12 @@ pub enum ToastAction {
     /// Undo an archive: inverse ops applied locally and sent as one undo
     /// transaction.
     UndoArchive { ops: Vec<Operation> },
+    /// An error: "Report" opens a GitHub issue with the error and the steps before it.
+    Report(Box<crate::report::Report>),
 }
+
+/// Error toasts stay longer than notes, so there is time to press "Report".
+pub const ERROR_SECS: f64 = 10.0;
 
 pub struct Toast {
     pub id: u64,
@@ -48,6 +53,11 @@ impl Toasts {
             self.toasts.remove(0);
         }
         id
+    }
+
+    /// An error toast with a "Report" button.
+    pub fn report(&mut self, message: impl Into<String>, report: crate::report::Report, now: f64) -> u64 {
+        self.show(message, Some(("Report".to_owned(), ToastAction::Report(Box::new(report)))), now, ERROR_SECS)
     }
 
     /// Drops toasts whose action `keep` rejects (e.g. an undo that went stale).

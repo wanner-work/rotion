@@ -195,6 +195,7 @@ fn drain(s: &mut AppState, tx: &mut Tx) -> bool {
                 report = Some(format!("Update {version} is available. {why}"));
             }
             Msg::Failed(why) => {
+                crate::activity::log("Update failed");
                 log::warn!("updater: {why}");
                 u.status = Status::Failed(why.clone());
                 done = true;
@@ -302,7 +303,7 @@ pub fn restart_to_update(s: &mut AppState, tx: &mut Tx) {
         Err(why) => {
             log::warn!("updater: couldn't install {}: {why}", staged.version);
             s.updater.status = Status::Failed(why.clone());
-            s.toast(format!("Couldn't install the update: {why}"), tx);
+            s.error("Updates", format!("Couldn't install the update: {why}"), tx);
         }
     }
 }

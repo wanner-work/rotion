@@ -416,7 +416,7 @@ fn finish(s: &mut AppState, tx: &mut Tx) {
         Ok(())
     }) {
         Ok(()) => {}
-        Err(err) => s.toast(format!("Could not move page: {err}"), tx),
+        Err(err) => s.error("Sidebar", format!("Could not move page: {err}"), tx),
     }
 }
 

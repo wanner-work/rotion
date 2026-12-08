@@ -104,6 +104,7 @@ impl AppState {
     // ------------------------------------------------------------------
 
     pub fn logout(&mut self, tx: &mut Tx) {
+        crate::activity::log("Logged out");
         self.phase = Phase::Onboarding;
         self.session = None;
         self.pending_writes.clear();
