@@ -167,6 +167,8 @@ pub struct AppState {
     pub prefetched: FxHashSet<String>,
     /// App-clock time of each page's last full load (stale-while-revalidate on open).
     pub page_loaded_at: FxHashMap<String, f64>,
+    /// When each database (block id) was last queried (stale-while-revalidate).
+    pub db_queried_at: FxHashMap<String, std::time::Instant>,
     pub sidebar_requested: FxHashSet<String>,
     pub page_errors: FxHashMap<String, String>,
     /// The active page's flattened blocks, refreshed in poll when the

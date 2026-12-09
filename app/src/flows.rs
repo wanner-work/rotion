@@ -312,6 +312,8 @@ impl AppState {
                 self.sync.submit_sync_records(requests);
                 changed = true;
             }
+            // Shown databases re-query their rows every PAGE_REVALIDATE_SECS.
+            self.revalidate_dbs();
             self.sync.page_poll_due = now + crate::sync::PAGE_POLL_INTERVAL;
             tx.wake_at(self.sync.page_poll_due);
         } else if self.sync.is_ready() {
@@ -466,6 +468,10 @@ impl AppState {
                 self.blocks_changed(&blocks);
                 if merged > 0 {
                     self.notify_editor_records_changed();
+                    // Blocks added in Notion while the page is open: fetch the new ids.
+                    if let Some(page_id) = self.current_page().map(str::to_owned) {
+                        self.ensure_inline_dbs(&page_id);
+                    }
                 }
                 true
             }
@@ -748,6 +754,7 @@ impl AppState {
             }
         }
         state.loading = true;
+        self.db_queried_at.insert(block_id.to_owned(), std::time::Instant::now());
         // After "Load more" a refresh keeps the larger limit, or the list would shrink.
         let more = (state.limit > 0).then(|| state.compiled.clone().map(|c| (c, state.limit))).flatten();
         self.sync.submit_query_db(block_id, view_id, more);
@@ -899,12 +906,55 @@ impl AppState {
                 }
             }
         }
+        self.revalidate_dbs();
         // Poll the fresh state right away.
         if let Some(requests) = self.open_page_requests() {
             self.sync.submit_sync_records(requests);
         }
         self.sync.page_poll_due = tx.clock() + crate::sync::PAGE_POLL_INTERVAL;
         tx.wake_at(self.sync.page_poll_due);
+    }
+
+    /// The shown databases (the database tab, or the open page's inline ones) query their
+    /// view again when the last query is older than `crate::sync::PAGE_REVALIDATE_SECS`, and
+    /// refresh their schema and view records (name, properties, sort, filter) by version.
+    /// The current rows stay on screen until the answer lands.
+    pub(crate) fn revalidate_dbs(&mut self) {
+        let blocks = match self.active_location() {
+            Some(Location::Page(id)) => crate::sidebar_tree::inline_dbs(&self.records, &id),
+            Some(Location::Db(id)) => vec![id],
+            None => return,
+        };
+        let max_age = std::time::Duration::from_secs_f64(crate::sync::PAGE_REVALIDATE_SECS);
+        let mut refresh: Vec<(String, Vec<SyncRecordRequest>)> = Vec::new();
+        for block_id in blocks {
+            // Not queried yet: opening the page starts that query.
+            let Some(state) = self.db.get(&block_id) else { continue };
+            if state.loading || state.loading_more
+                || self.db_queried_at.get(&block_id).is_some_and(|at| at.elapsed() < max_age)
+            {
+                continue;
+            }
+            let views = crate::db::view_ids(&self.records, &block_id);
+            let Some(view_id) = views.get(state.view_index).cloned() else { continue };
+            self.start_db_query(&block_id, &view_id);
+            let Some(space_id) = self.records.get("block", &block_id).and_then(|r| r.space_id()).map(str::to_owned) else { continue };
+            let mut pointers: Vec<(&str, String)> = views.into_iter().map(|v| ("collection_view", v)).collect();
+            pointers.extend(crate::db::collection_id(&self.records, &block_id).map(|c| ("collection", c)));
+            let requests = pointers.into_iter().filter_map(|(table, id)| {
+                let version = self.records.get(table, &id)?.version as i64;
+                Some(SyncRecordRequest::new(table, id, Some(space_id.clone()), version))
+            });
+            match refresh.iter_mut().find(|(space, _)| space == &space_id) {
+                Some((_, list)) => list.extend(requests),
+                None => refresh.push((space_id.clone(), requests.collect())),
+            }
+        }
+        for (space_id, requests) in refresh {
+            if !requests.is_empty() {
+                self.sync.submit_sidebar_records(space_id, requests);
+            }
+        }
     }
 
     /// After login/launch: put something on screen when the tab is empty.
@@ -1044,6 +1094,7 @@ impl AppState {
         if let Some(page_id) = self.current_page().map(str::to_owned) {
             self.revalidate_page(&page_id, tx.clock());
         }
+        self.revalidate_dbs();
         if let Some(requests) = self.open_page_requests() {
             self.sync.submit_sync_records(requests);
         }
@@ -1318,6 +1369,27 @@ mod poll_tests {
         }}}));
         let ids: Vec<String> = state.page_requests("page", "space").into_iter().map(|r| r.id).collect();
         assert_eq!(ids, ["page", "toggle", "inner", "deep", "sub"]);
+    }
+
+    /// A shown database queries its rows again once its last query is old enough,
+    /// keeping the rows it already shows.
+    #[test]
+    fn shown_databases_requery_when_stale() {
+        let mut state = AppState::default();
+        state.merge_records(&json!({"recordMap": {"block": {"db": {"value": {"value": {
+            "id": "db", "type": "collection_view_page", "version": 1, "view_ids": ["v1"], "space_id": "space"
+        }}}}}}));
+        state.tabs.open(crate::tabs::Location::Db("db".into()));
+        state.start_db_query("db", "v1");
+        let db = state.db.get_mut("db").unwrap();
+        db.loading = false;
+        db.rows = vec!["row".into()];
+        state.revalidate_dbs();
+        assert!(!state.db["db"].loading, "a fresh query is not repeated");
+        state.db_queried_at.insert("db".into(), std::time::Instant::now() - std::time::Duration::from_secs(60));
+        state.revalidate_dbs();
+        assert!(state.db["db"].loading);
+        assert_eq!(state.db["db"].rows, ["row"]);
     }
 
     #[test]
