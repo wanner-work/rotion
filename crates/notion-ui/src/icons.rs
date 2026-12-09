@@ -5,9 +5,21 @@
 
 use rune::{Color, El, Icon, icon};
 
-/// An icon tinted with color, sized size points square.
+/// Every chrome icon's line weight in points, whatever size it is drawn at.
+pub const STROKE_PT: f32 = 1.25;
+
+/// The stroke-width the generated bodies carry, in 24-unit view space.
+pub const SOURCE_STROKE: f32 = 1.75;
+
+/// The `icon_stroke_scale` that draws a `width`-unit stroke of a `view`-unit icon at
+/// [`STROKE_PT`] points when the icon is `size` points square.
+pub fn stroke_scale(size: f32, view: f32, width: f32) -> f32 {
+    if size > 0.0 && view > 0.0 && width > 0.0 { STROKE_PT * view / (width * size) } else { 1.0 }
+}
+
+/// An icon tinted with color, sized size points square, at the shared [`STROKE_PT`] weight.
 pub fn ic(static_icon: &'static Icon, size: f32, color: Color) -> El {
-    icon(static_icon, size).color(color)
+    icon(static_icon, size).color(color).icon_stroke_scale(stroke_scale(size, static_icon.view, SOURCE_STROKE))
 }
 
 /// Every icon in this module, by static name.
@@ -29,6 +41,7 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("CHEVRON_UP", &CHEVRON_UP),
     ("CHEVRONS_UP_DOWN", &CHEVRONS_UP_DOWN),
     ("CIRCLE_ALERT", &CIRCLE_ALERT),
+    ("CIRCLE_CHECK", &CIRCLE_CHECK),
     ("CLOUD_OFF", &CLOUD_OFF),
     ("CODE", &CODE),
     ("COLUMNS_2", &COLUMNS_2),
@@ -196,6 +209,12 @@ pub static CIRCLE_ALERT: Icon = Icon {
     name: "lucide-circle-alert",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <line x1="12" x2="12" y1="8" y2="12" /> <line x1="12" x2="12.01" y1="16" y2="16" /></g>"#,
+};
+
+pub static CIRCLE_CHECK: Icon = Icon {
+    name: "lucide-circle-check",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="m16 9-5.5 5.5L8 12" /></g>"#,
 };
 
 pub static CLOUD_OFF: Icon = Icon {

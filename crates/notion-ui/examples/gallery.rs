@@ -219,7 +219,7 @@ fn icon_grid(p: &Pal) -> El {
     col()
         .pt(16.0)
         .gap(8.0)
-        .child(label(p, "ICONS · LUCIDE 1.84 · STROKE 1.75"))
+        .child(label(p, "ICONS · LUCIDE 1.84 · STROKE 1.25 PT"))
         .child(grid)
 }
 

@@ -330,7 +330,7 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
             row()
                 .key("update-arrow")
                 .sequence(Sequence::new(&UPDATE_HOP).repeating())
-                .child(icons::ic(glyph, 14.0, Color::WHITE).icon_stroke_scale(1.3)),
+                .child(icons::ic(glyph, 14.0, Color::WHITE)),
         );
     let shine = row()
         .key("update-shine")

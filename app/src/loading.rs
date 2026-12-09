@@ -13,7 +13,10 @@ pub fn spinner(size: f32, color: Color) -> El {
 
 /// The spinner's arc, turning only when `turning` (a hidden spinner costs no frames).
 pub fn spinner_turning(size: f32, color: Color, turning: bool) -> El {
-    let arc = icon(&ARC, size).size(size, size).color(color).role("progressbar").label("Loading");
+    let arc = icon(&ARC, size)
+        .size(size, size)
+        .color(color)
+        .icon_stroke_scale(notion_ui::icons::stroke_scale(size, ARC.view, 1.8)).role("progressbar").label("Loading");
     if turning { arc.looping(LoopSpec::rotation(0.9)) } else { arc }
 }
 

@@ -174,7 +174,11 @@ fn spinner(size: f32, color: rune::Color) -> El {
         view: 16.0,
         body: r#"<path d="M8 2 A6 6 0 1 1 2 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
     };
-    rune::icon(&ARC, size).size(size, size).color(color).role("progressbar").label("Opening").looping(rune::LoopSpec::rotation(0.9))
+    rune::icon(&ARC, size)
+        .size(size, size)
+        .color(color)
+        .icon_stroke_scale(notion_ui::icons::stroke_scale(size, ARC.view, 1.8))
+        .role("progressbar").label("Opening").looping(rune::LoopSpec::rotation(0.9))
 }
 
 #[cfg(test)]

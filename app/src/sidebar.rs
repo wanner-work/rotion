@@ -600,7 +600,9 @@ pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
 pub fn favorite_icon(favorite: bool, size: f32, pal: &'static Pal) -> El {
     if favorite {
         // Notion's favorited star: the same warm gold in light and dark.
-        rune::icon(&STAR_FILLED, size).color(rune::color::hex("#F5C142").unwrap_or(pal.accent))
+        rune::icon(&STAR_FILLED, size)
+            .color(rune::color::hex("#F5C142").unwrap_or(pal.accent))
+            .icon_stroke_scale(icons::stroke_scale(size, STAR_FILLED.view, icons::SOURCE_STROKE))
     } else {
         icons::ic(&icons::STAR, size, pal.text_muted)
     }

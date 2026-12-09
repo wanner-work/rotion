@@ -158,7 +158,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
             widgets::icon_button(
                 pal,
                 "Copy link",
-                icons::ic(&icons::LINK, 15.0, pal.text_muted),
+                icons::ic(&icons::LINK, HEADER_ICON, pal.text_muted),
                 move |s: &mut AppState, tx| {
                     tx.copy(crate::writes::notion_url(&link_id));
                     s.toast("Link copied", tx);
@@ -171,7 +171,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
             widgets::icon_button(
                 pal,
                 "Open in Notion",
-                icons::ic(&icons::EXTERNAL_LINK, 15.0, pal.text_muted),
+                icons::ic(&icons::EXTERNAL_LINK, HEADER_ICON, pal.text_muted),
                 move |s: &mut AppState, tx| s.open_in_notion(&notion_id, tx),
             )
             .key("page-open-in-notion")
@@ -184,7 +184,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
                 widgets::icon_button(
                     pal,
                     if favorite { "Remove from Favorites" } else { "Add to Favorites" },
-                    sidebar::favorite_icon(favorite, 16.0, pal),
+                    sidebar::favorite_icon(favorite, HEADER_ICON, pal),
                     move |s: &mut AppState, tx| s.toggle_favorite(&favorite_id, tx),
                 )
                 .key("page-favorite")
@@ -195,7 +195,7 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
             widgets::icon_button(
                 pal,
                 "Page actions",
-                icons::ic(&icons::MORE_HORIZONTAL, 16.0, pal.text_muted),
+                icons::ic(&icons::MORE_HORIZONTAL, HEADER_ICON, pal.text_muted),
                 move |s: &mut AppState, tx| {
                     s.row_menu = Some(RowMenu { page_id: page_id.clone(), row_key: "page-more".into() });
                     s.workspace_menu = false;
@@ -360,16 +360,20 @@ fn sync_shown(s: &AppState) -> SyncShown {
     }
 }
 
+/// Every icon in the page header (sync state, link, open, favorite, more): one size, and
+/// `pal.text_muted` unless the state itself is the message (error red, favorited gold).
+const HEADER_ICON: f32 = 16.0;
+
 /// The single sync indicator in the page header: saving, the 5 s page poll and every other
 /// state share this one icon button; a click opens the details.
 fn sync_button(s: &AppState, pal: &'static Pal) -> El {
     let shown = sync_shown(s);
     let glyph = match shown {
-        SyncShown::Syncing => crate::loading::spinner(14.0, pal.text_faint),
-        SyncShown::Synced => icons::ic(&icons::CHECK, 14.0, pal.text_faint),
-        SyncShown::Offline => icons::ic(&icons::WIFI_OFF, 14.0, pal.text_muted),
-        SyncShown::LoggedOut => icons::ic(&icons::LOCK, 14.0, pal.text_muted),
-        SyncShown::Error => icons::ic(&icons::CIRCLE_ALERT, 14.0, pal.notion_color("red")),
+        SyncShown::Syncing => crate::loading::spinner(HEADER_ICON, pal.text_muted),
+        SyncShown::Synced => icons::ic(&icons::CIRCLE_CHECK, HEADER_ICON, pal.text_muted),
+        SyncShown::Offline => icons::ic(&icons::WIFI_OFF, HEADER_ICON, pal.text_muted),
+        SyncShown::LoggedOut => icons::ic(&icons::LOCK, HEADER_ICON, pal.text_muted),
+        SyncShown::Error => icons::ic(&icons::CIRCLE_ALERT, HEADER_ICON, pal.notion_color("red")),
     };
     // Synced ⇄ syncing cross-fade (see sync_fade).
     let glyph = match shown {
@@ -396,7 +400,7 @@ fn sync_button(s: &AppState, pal: &'static Pal) -> El {
             tx.instant();
         })
         // Keyed by state so a change cross-fades in place.
-        .child(row().key(glyph_key).size(14.0, 14.0).center().child(glyph))
+        .child(row().key(glyph_key).size(HEADER_ICON, HEADER_ICON).center().child(glyph))
 }
 
 thread_local! {
@@ -451,19 +455,19 @@ fn sync_fade(syncing: bool, pal: &'static Pal) -> El {
     });
     rune::row()
         .key("sync-fade")
-        .size(14.0, 14.0)
+        .size(HEADER_ICON, HEADER_ICON)
         .role(if syncing { "progressbar" } else { "img" })
         .label(if syncing { "Syncing" } else { "Synced" })
         .child(
-            rune::row().key("sync-fade-check").absolute(0.0, 0.0).size(14.0, 14.0).center()
+            rune::row().key("sync-fade-check").absolute(0.0, 0.0).size(HEADER_ICON, HEADER_ICON).center()
                 .live_opacity(check_opacity)
-                .child(icons::ic(&icons::CHECK, 14.0, pal.text_faint)),
+                .child(icons::ic(&icons::CIRCLE_CHECK, HEADER_ICON, pal.text_muted)),
         )
         // Always mounted, so its opacity fades in too; it only turns while visible.
         .child(
-            rune::row().key("sync-fade-spinner").absolute(0.0, 0.0).size(14.0, 14.0).center()
+            rune::row().key("sync-fade-spinner").absolute(0.0, 0.0).size(HEADER_ICON, HEADER_ICON).center()
                 .live_opacity(spinner_opacity)
-                .child(crate::loading::spinner_turning(14.0, pal.text_faint, mounted)),
+                .child(crate::loading::spinner_turning(HEADER_ICON, pal.text_muted, mounted)),
         )
 }
 

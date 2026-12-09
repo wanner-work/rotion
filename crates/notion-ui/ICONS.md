@@ -17,8 +17,11 @@ rune::icon(&icons::PLUS, 14.0).color(pal.text)     // same thing, explicit
 The element colour is the icon colour. Use `pal.text` for an active control,
 `pal.text_muted` for ordinary chrome, `pal.text_faint` for quiet affordances
 (tab close, empty-state art) and `pal.accent`/`pal.danger` for emphasis.
-Icons draw at `stroke-width: 1.75` from the source body; `.icon_stroke_scale(x)`
-multiplies it if one spot needs a lighter or heavier weight.
+Every chrome icon draws with the same line weight, `icons::STROKE_PT` (1.25 pt),
+at any size: `ic()` sets `icon_stroke_scale` from the size so a 12 pt and a
+24 pt icon look equally heavy. Do not override it per call site. A one-off
+`rune::Icon` (spinner, filled star) applies
+`icons::stroke_scale(size, ICON.view, its_stroke_width)` itself.
 
 Suggested sizes, matching Notion's chrome:
 
@@ -47,7 +50,8 @@ static from this module.
    python3 crates/notion-ui/scripts/gen-icons.py
    ```
    It strips the root `<svg>`, wraps the shapes in a group with
-   `fill="none" stroke="currentColor" stroke-width="1.75"` and round joins,
+   `fill="none" stroke="currentColor" stroke-width="1.75"` and round joins
+   (`ic()` rescales that to `STROKE_PT` on screen),
    sets `view: 24.0`, and writes [src/icons.rs](src/icons.rs) plus the
    `icons::ALL` table. The file is checked in; do not edit it by hand.
 3. Use `icons::YOUR_NAME` (the file name upper-cased, `-` → `_`).
@@ -66,7 +70,7 @@ All names are `notion_ui::icons::<NAME>`; `icons::ALL` lists them at runtime
 | Actions | `PLUS` `MINUS` `X` `CHECK` `SEARCH` `MORE_HORIZONTAL` `MORE_VERTICAL` `GRIP_VERTICAL` `ELLIPSIS` `DOT` `COPY` `UNDO_2` `REDO_2` `REFRESH_CW` `TRASH_2` `ARCHIVE` `LOG_IN` `LOG_OUT` `SETTINGS` |
 | Files & pages | `FILE` `FILE_TEXT` `FILE_PLUS` `FOLDER` `FOLDER_OPEN` `IMAGE` `BOOKMARK` `STAR` `LINK` `LINK_2` `EXTERNAL_LINK` `MESSAGE_SQUARE_PLUS` `LOCK` |
 | People & workspace | `USER` `USERS` `AT_SIGN` `SMILE` `CALENDAR` `TABLE` `DATABASE` `KEYBOARD` `COMMAND` `PALETTE` |
-| Status | `INFO` `CIRCLE_ALERT` `WIFI_OFF` `CLOUD_OFF` |
+| Status | `INFO` `CIRCLE_ALERT` `CIRCLE_CHECK` `WIFI_OFF` `CLOUD_OFF` |
 | Text & blocks | `TYPE` `HEADING_1` `HEADING_2` `HEADING_3` `BOLD` `ITALIC` `UNDERLINE` `STRIKETHROUGH` `CODE` `QUOTE` `LIST` `LIST_ORDERED` `LIST_TODO` `SQUARE` `SQUARE_CHECK` `LIGHTBULB` |
 
 ## Glyph → icon mapping (editor)

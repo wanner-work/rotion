@@ -21,12 +21,23 @@ HEADER = """//! Lucide icon statics (ISC, see assets/icons/lucide/LICENSE).
 
 use rune::{Color, El, Icon, icon};
 
-/// An icon tinted with color, sized size points square.
+/// Every chrome icon's line weight in points, whatever size it is drawn at.
+pub const STROKE_PT: f32 = 1.25;
+
+/// The stroke-width the generated bodies carry, in 24-unit view space.
+pub const SOURCE_STROKE: f32 = 1.75;
+
+/// The `icon_stroke_scale` that draws a `width`-unit stroke of a `view`-unit icon at
+/// [`STROKE_PT`] points when the icon is `size` points square.
+pub fn stroke_scale(size: f32, view: f32, width: f32) -> f32 {
+    if size > 0.0 && view > 0.0 && width > 0.0 { STROKE_PT * view / (width * size) } else { 1.0 }
+}
+
+/// An icon tinted with color, sized size points square, at the shared [`STROKE_PT`] weight.
 pub fn ic(static_icon: &'static Icon, size: f32, color: Color) -> El {
-    icon(static_icon, size).color(color)
+    icon(static_icon, size).color(color).icon_stroke_scale(stroke_scale(size, static_icon.view, SOURCE_STROKE))
 }
 """
-
 
 def ident(stem: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", stem).upper()
