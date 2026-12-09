@@ -312,7 +312,8 @@ static UPDATE_HOP: [Beat; 5] = [
     Beat::new(4.2),
 ];
 
-/// A vivid orange button at the titlebar's right edge once a newer release is known: an orange glow, a top-lit rim, an arrow badge that hops and a light that sweeps
+/// A solid button at the titlebar's right edge once a newer release is known, inverting with the
+/// theme (white on dark, near-black on light): a soft neutral glow, a hairline rim, an arrow badge that hops and a light that sweeps
 /// across it every few seconds. Just "Update"; the tooltip names the version and says what a click does
 /// (restart into the staged build, or open the release page when this bundle can't replace itself).
 fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
@@ -322,9 +323,12 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
         Status::Blocked { version, why } => (version.clone(), format!("Rotion {version} is available. {why}"), &icons::ARROW_UP_RIGHT),
         _ => return None,
     };
-    // The login screen's orange (the app icon's), solid: no gradient.
+    // The login screen's primary button, solid: no gradient.
     let brand = crate::session::Brand::new(pal.dark);
-    let (fill, glow) = (brand.accent, brand.accent);
+    let (fill, ink) = (brand.accent, brand.on_accent);
+    // The sweep, hover light and glow in the button's own contrast: a grey shine and a soft
+    // shadow on the white (dark theme) button, a white shine and grey shadow on the black one.
+    let (sheen, sheen_a, lift_a) = if pal.dark { (Color::BLACK, 0.10, 0.0) } else { (Color::WHITE, 0.26, 0.10) };
     let right = std::f32::consts::FRAC_PI_2;
     let badge = row()
         .key("update-badge")
@@ -334,16 +338,16 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
             row()
                 .key("update-arrow")
                 .sequence(Sequence::new(&UPDATE_HOP).repeating())
-                .child(icons::ic(glyph, 14.0, Color::WHITE)),
+                .child(icons::ic(glyph, 14.0, ink)),
         );
     let shine = row()
         .key("update-shine")
         .absolute(0.0, 0.0)
         .size(SHINE_W, UPDATE_H)
         .linear_gradient(right, [
-            (0.0, Color::WHITE.alpha(0.0)),
-            (0.5, Color::WHITE.alpha(0.38)),
-            (1.0, Color::WHITE.alpha(0.0)),
+            (0.0, sheen.alpha(0.0)),
+            (0.5, sheen.alpha(sheen_a)),
+            (1.0, sheen.alpha(0.0)),
         ])
         .sequence(Sequence::new(&UPDATE_SHINE).repeating())
         .inert()
@@ -352,7 +356,7 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
     let lift = row()
         .key("update-lift")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(Color::WHITE.alpha(0.14))
+        .fill(Color::WHITE.alpha(lift_a))
         .group_opacity(0.0, 1.0)
         .opacity_motion(HOVER_FADE)
         .inert()
@@ -370,9 +374,13 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
             .fill(fill)
             .hover_fill(brand.accent_hover)
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .border_gradient(1.0, Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.0))
-            .shadow(4.0, 14.0, glow.alpha(if pal.dark { 0.6 } else { 0.45 }))
-            .shadow(1.0, 2.0, Color::BLACK.alpha(0.12))
+            .border_gradient(
+                1.0,
+                if pal.dark { Color::WHITE.alpha(0.0) } else { Color::WHITE.alpha(0.16) },
+                if pal.dark { Color::BLACK.alpha(0.10) } else { Color::WHITE.alpha(0.0) },
+            )
+            .shadow(3.0, 12.0, if pal.dark { Color::WHITE.alpha(0.12) } else { Color::BLACK.alpha(0.18) })
+            .shadow(1.0, 2.0, Color::BLACK.alpha(if pal.dark { 0.30 } else { 0.12 }))
             .hover_group()
             .press_scale(0.95)
             .role("button")
@@ -380,7 +388,7 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
             .help(help)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, glow.alpha(0.45))
+            .focus_ring(2.0, 2.0, pal.accent.alpha(0.45))
             .cursor(Cursor::Pointer)
             .no_window_drag()
             .on_press_tx(|s: &mut AppState, tx| match s.updater.status.clone() {
@@ -400,7 +408,7 @@ fn update_button(s: &AppState, pal: &'static Pal) -> Option<El> {
                     .child(shine),
             )
             .child(badge)
-            .child(text("Update").font(T::CHROME_MEDIUM).color(Color::WHITE)),
+            .child(text("Update").font(T::CHROME_MEDIUM).color(ink)),
     )
 }
 

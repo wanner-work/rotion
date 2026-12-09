@@ -1,6 +1,6 @@
 //! "What's new": after an update, the first launch of the new version shows the changes of
 //! every release since the version that ran before, in the login screen's brand (app icon over
-//! an orange glow and the faint grid, tight headline, one orange action).
+//! the faint grid, tight headline, one black-and-white action).
 //!
 //! The version that ran last is kept in `<data dir>/last-version`. Without that file (a fresh
 //! install, or the first version with this dialog) it only shows when a signed-in user's data
@@ -97,21 +97,22 @@ pub fn overlay(s: &AppState, dark: bool) -> Option<El> {
         .key("whats-new-icon")
         .size(64.0, 64.0)
         .pixels_fit(app_icon_pixels(), rune::SurfaceFit::Fit)
-        .shadow(10.0, 28.0, b.accent.alpha(if dark { 0.35 } else { 0.25 }))
+        .shadow(8.0, 24.0, Color::BLACK.alpha(if dark { 0.45 } else { 0.14 }))
         .a11y_hidden();
     let caption = row()
         .h(22.0)
         .px(9.0)
         .center_y()
         .radius(6.0)
-        .fill(b.accent.alpha(if dark { 0.14 } else { 0.09 }))
+        .fill(b.surface_2)
+        .border(1.0, b.line)
         .child(
             text(format!("v{VERSION}"))
                 .font(rune::TextStyle::new(11.0, 500.0).family(rune::tok::Family::SystemMono).lh(14.0).tracking(0.4))
-                .color(b.accent),
+                .color(b.fg_2),
         );
     let grid_line = if dark { Color::WHITE.alpha(0.07) } else { Color::BLACK.alpha(0.06) };
-    let glow = b.accent.alpha(if dark { 0.22 } else { 0.13 });
+    let glow = b.glow;
     let header = col()
         .key("whats-new-header")
         .w_full()
@@ -203,10 +204,10 @@ pub fn overlay(s: &AppState, dark: bool) -> Option<El> {
         .radius(10.0)
         .fill(b.accent)
         .hover_fill(b.accent_hover)
-        .press_fill(b.accent.mix(Color::BLACK, 0.12))
+        .press_fill(b.accent_press)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .press_scale(0.97)
-        .shadow(8.0, 22.0, b.accent.alpha(if dark { 0.32 } else { 0.24 }))
+        .shadow(6.0, 18.0, if dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.16) })
         .role("button")
         .label("Got it")
         .focusable(true)

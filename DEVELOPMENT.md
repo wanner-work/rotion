@@ -261,7 +261,7 @@ Installed apps (`crates/notion-update`, `app/src/updater.rs`, after opencode-run
 read `releases/latest/download/latest.json` 10 s after launch and every two hours, check
 the signature against the public key compiled in, download and verify the zip (size,
 SHA-256, bundle id, version, code signature) in the background, then show the **Update**
-button (orange, glow, a sweeping shine; scene `update-ready`) at the titlebar's right edge:
+button (solid white on dark, near-black on light, a soft neutral glow and a sweeping shine; scene `update-ready`) at the titlebar's right edge:
 a click restarts into the new version, and quitting installs it too. **Rotion › Check for Updates…**
 checks at once. Versions with a pre-release part (`0.2.0-beta.1`) become GitHub
 pre-releases, which apps ignore.

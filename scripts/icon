@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Rebuilds the app icon from app/icon/background.svg and app/icon/rotion-logo-3d.svg:
+#
+#   scripts/icon
+#
+# Regenerates app/icon/{background.png,rotion-icon-preview.png,rotion.icns,onboarding-icon.png}
+# and website/public/icon.png. Needs Homebrew cairo (brew install cairo); cairosvg and Pillow
+# are installed into a cached venv on first run.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VENV="${XDG_CACHE_HOME:-$HOME/.cache}/rotion-icon-venv"
+
+if [[ ! -x "$VENV/bin/python" ]]; then
+  echo "==> creating $VENV"
+  python3 -m venv "$VENV"
+  "$VENV/bin/pip" install --quiet --disable-pip-version-check cairosvg pillow
+fi
+
+# cairocffi needs to find Homebrew's libcairo.
+export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:-}:/opt/homebrew/lib:/usr/local/lib"
+exec "$VENV/bin/python" "$ROOT/scripts/icon.py" "$@"

@@ -602,7 +602,8 @@ const TOKEN_STEPS: [&str; 3] = [
 ];
 
 /// The website's brand tokens (website/DESIGN.md), with a light counterpart: near-black
-/// or near-white page, hairline borders, three greys and the Rune orange of the app icon.
+/// or near-white page, hairline borders, three greys and a monochrome accent that inverts with
+/// the theme (white on dark, near-black on light), as Notion's own primary buttons.
 pub(crate) struct Brand {
     pub dark: bool,
     pub bg: Color,
@@ -615,7 +616,10 @@ pub(crate) struct Brand {
     pub fg_3: Color,
     pub accent: Color,
     pub accent_hover: Color,
+    pub accent_press: Color,
     pub on_accent: Color,
+    /// A neutral light behind heroes: a faint white haze on dark, nothing on light.
+    pub glow: Color,
 }
 
 impl Brand {
@@ -632,9 +636,11 @@ impl Brand {
                 fg: c("#F5F5F5"),
                 fg_2: c("#A3A3A3"),
                 fg_3: c("#6B6B6B"),
-                accent: c("#F35C02"),
-                accent_hover: c("#FF7424"),
-                on_accent: c("#FFFFFF"),
+                accent: c("#FFFFFF"),
+                accent_hover: c("#E6E6E6"),
+                accent_press: c("#D4D4D4"),
+                on_accent: c("#0A0A0A"),
+                glow: Color::WHITE.alpha(0.07),
             }
         } else {
             Self {
@@ -647,9 +653,11 @@ impl Brand {
                 fg: c("#0A0A0A"),
                 fg_2: c("#525252"),
                 fg_3: c("#8F8F8F"),
-                accent: c("#F35C02"),
-                accent_hover: c("#E25200"),
+                accent: c("#191919"),
+                accent_hover: c("#333333"),
+                accent_press: c("#000000"),
                 on_accent: c("#FFFFFF"),
+                glow: Color::TRANSPARENT,
             }
         }
     }
@@ -718,7 +726,7 @@ pub(crate) fn hero_grid(size: [f32; 2], line: Color) -> rune::Shape {
 }
 
 /// The onboarding screen, in the website's brand: the app icon over a faint grid and an
-/// orange glow, a tight two-line headline, one orange primary action, an opt-in token form
+/// soft neutral glow, a tight two-line headline, one black-and-white primary action, an opt-in token form
 /// with a three-step how-to, and the unofficial-app notice at the foot.
 pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
@@ -749,8 +757,8 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let headline = col()
         .center()
-        .child(text("Your Notion workspace,").font(display).color(b.fg))
-        .child(text("without the jumping around.").font(display).color(b.fg));
+        .child(text("Notion, without").font(display).color(b.fg))
+        .child(text("the jumping around.").font(display).color(b.fg));
     let subline = text("A native Mac app for Notion. Sign in to open your workspace.")
         .font(brand_type(15.0, 400.0, 22.0, -0.005))
         .color(b.fg_2)
@@ -768,9 +776,9 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .radius(10.0)
         .fill(if busy { b.accent.mix(b.bg, 0.25) } else { b.accent })
         .hover_fill(b.accent_hover)
-        .press_fill(b.accent.mix(Color::BLACK, 0.12))
+        .press_fill(b.accent_press)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-        .shadow(10.0, 30.0, b.accent.alpha(if b.dark { 0.30 } else { 0.22 }))
+        .shadow(8.0, 24.0, if b.dark { Color::WHITE.alpha(0.10) } else { Color::BLACK.alpha(0.16) })
         .role("button")
         .label("Log in with Notion")
         .focusable(true)
@@ -928,7 +936,7 @@ pub fn onboarding_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(notice);
 
     let grid_line = if b.dark { Color::WHITE.alpha(0.085) } else { Color::BLACK.alpha(0.075) };
-    let glow = b.accent.alpha(if b.dark { 0.16 } else { 0.10 });
+    let glow = b.glow;
     col()
         .key("onboarding")
         .w_full()
