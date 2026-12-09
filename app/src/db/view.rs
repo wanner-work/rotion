@@ -6,6 +6,11 @@ use crate::tabs::Location;
 use notion_ui::{EditorMetrics, Pal, TextStyles as T, icons, widgets};
 use rune::{Color, El, col, row, text};
 
+/// Height of one table row (header, rows, "New page", "Load more").
+const ROW_H: f32 = 36.0;
+/// Inner horizontal padding of every cell, header cells included, so text lines up.
+const CELL_PX: f32 = 8.0;
+
 /// The whole database view for one collection_view block.
 pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
     db_view_impl(s, block_id, pal, false)
@@ -136,17 +141,16 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
             row()
                 .key(format!("{kp}db-col-{}", column.id))
                 .w(column.width)
-                .h(30.0)
-                .px(2.0)
-                .py(1.0)
-                .child(row().w_full().h_full().px(6.0).gap(4.0).center_y()
-                .radius(6.0)
+                .h_full()
+                .px(CELL_PX)
+                .gap(4.0)
+                .center_y()
                 .child(
                     text(label)
                         .font(T::CHROME_SMALL)
                         .color(pal.text_muted)
                         .truncate(),
-                ))
+                )
 
         })
         .collect();
@@ -170,8 +174,6 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         .key(format!("{kp}db-header"))
                         .w_full()
                         .h(32.0)
-                        .py(1.0)
-                        .px(4.0)
                         .border_sides([0.0, 0.0, 1.0, 0.0], pal.border)
                         .children(header),
                 )
@@ -186,12 +188,12 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                     col()
                         .key(format!("{kp}db-rows"))
                         .w_full()
-                        .h(row_count as f32 * 32.0)
-                        .min_h(row_count as f32 * 32.0)
+                        .h(row_count as f32 * ROW_H)
+                        .min_h(row_count as f32 * ROW_H)
                         .growth(rune::GrowthSpec::default())
                         .virtual_rows(
                             row_count,
-                            32.0,
+                            ROW_H,
                             move |s: &AppState, index| {
                                 let rows = sorted_rows_of(s, &key_block);
                                 rows.get(index).cloned().unwrap_or_default().into()
@@ -199,7 +201,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                             move |s: &AppState, index| {
                                 let rows = sorted_rows_of(s, &build_block);
                                 let Some(row_id) = rows.get(index).cloned() else {
-                                    return row().w_full().h(32.0);
+                                    return row().w_full().h(ROW_H);
                                 };
                                 db_row(s, &row_id, &build_block, pal)
                             },
@@ -208,15 +210,15 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .children(state.has_more.then(|| load_more_row(block_id, &kp, state.loading_more, pal)))
                 .child({
                     let block = block_id.to_owned(); let view = view_id.clone();
-                    row().w_full().h(32.0).py(1.0).child(
-                    row().key(format!("{kp}db-new-page")).w_full().h(30.0).px(8.0).gap(8.0).center_y().radius(6.0).hover_fill(pal.hover)
+                    row().key(format!("{kp}db-new-page")).w_full().h(ROW_H).px(CELL_PX).gap(6.0).center_y()
+                        .hover_fill(pal.hover)
                         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
                         .cursor(rune::Cursor::Pointer)
                         .focusable(true).press_on_return()
                         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
                         .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
-                        .child(icons::ic(&icons::PLUS, 14.0, pal.text_faint))
-                        .child(text("New page").font(T::CHROME).color(pal.text_faint)))
+                        .child(icons::ic(&icons::PLUS, 15.0, pal.text_faint))
+                        .child(text("New page").font(T::CHROME).color(pal.text_faint))
                 })
                 .children(loading.then(|| {
                     row().w_full().py(12.0).center().child(
@@ -268,15 +270,18 @@ fn sorted_rows_of(s: &AppState, block_id: &str) -> Vec<String> {
 /// One table row.
 fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let views = super::view_ids(&s.records, block_id);
-    let Some(state) = s.db.get(block_id) else { return row().w_full().h(32.0) };
+    let Some(state) = s.db.get(block_id) else { return row().w_full().h(ROW_H) };
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
     let columns = super::columns(&s.records, block_id, &view_id);
     let owned = row_id.to_owned(); let menu_block = block_id.to_owned();
     let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id);
-    row().w_full().h(32.0).py(1.0).child(row()
+    // Full-width rows split by hairlines; the whole row lights up on hover, the cell under
+    // the pointer only gets an outline (no second fill stacked on the row's).
+    row()
         .key(format!("db-row-{row_id}"))
         .hover_group()
-        .w_full().h(30.0).center_y().radius(6.0)
+        .w_full().h(ROW_H).center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], pal.hover)
         .fill(if active { pal.hover } else { Color::TRANSPARENT }).hover_fill(pal.hover)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .on_secondary_press(move |s: &mut AppState, _, tx| {
@@ -285,17 +290,24 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         .children(columns.iter().map(|column| {
             if column.kind == ColumnKind::Title { title_cell(s, row_id, column, pal) }
             else { cell_el(s, row_id, column, pal) }
-        })))
+        }))
+}
+
+/// Hover affordance of a clickable cell: an outline inside the row, no extra fill.
+fn cell_hover(cell: El, pal: &'static Pal) -> El {
+    cell.radius(4.0)
+        .border(1.0, Color::TRANSPARENT)
+        .hover_border(pal.border)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
 }
 
 fn title_cell(s: &AppState, page: &str, column: &super::Column, pal: &'static Pal) -> El {
     let open_page = page.to_owned();
     let title = super::cell(&s.records, page, column).sort_text();
+    // The row's hover is the title's affordance: a click anywhere on it opens the page.
     row()
         .key(format!("db-cell-{page}-{}", column.id))
-        .w(column.width).h(30.0).px(8.0).gap(6.0).center_y().radius(4.0)
-        .hover_fill(pal.hover)
-        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .w(column.width).h_full().px(CELL_PX).gap(6.0).center_y().radius(4.0)
         .cursor(rune::Cursor::Pointer)
         .focusable(true).press_on_return()
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
@@ -345,12 +357,12 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
         .key(anchor.clone())
         .label(label)
         .w(column.width)
-        .h(32.0)
-        .px(8.0)
+        .h_full()
+        .px(CELL_PX)
         .center_y()
         .child(body);
     if editable {
-        cell.radius(4.0).hover_fill(pal.hover)
+        cell_hover(cell, pal)
             .cursor(rune::Cursor::Pointer)
             .focusable(true).press_on_return()
             .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
@@ -363,11 +375,11 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
 /// Notion's "Load more" row under the loaded rows: the server has more.
 fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El {
     let block = block_id.to_owned();
-    row().w_full().h(32.0).py(1.0).child(
-        row()
+    row()
             .key(format!("{kp}db-load-more"))
             .label("Load more")
-            .w_full().h(30.0).px(8.0).gap(8.0).center_y().radius(6.0)
+            .w_full().h(ROW_H).px(CELL_PX).gap(6.0).center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], pal.hover)
             .hover_fill(pal.hover)
             .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
             .cursor(rune::Cursor::Pointer)
@@ -377,9 +389,8 @@ fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El 
                 s.load_more_db_rows(&block);
                 tx.instant();
             })
-            .child(icons::ic(&icons::ARROW_DOWN, 14.0, pal.text_faint))
-            .child(text(if busy { "Loading…" } else { "Load more" }).font(T::CHROME).color(pal.text_faint)),
-    )
+            .child(icons::ic(&icons::ARROW_DOWN, 15.0, pal.text_faint))
+            .child(text(if busy { "Loading…" } else { "Load more" }).font(T::CHROME).color(pal.text_faint))
 }
 
 fn empty_state(pal: &'static Pal) -> El {
