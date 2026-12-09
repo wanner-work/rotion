@@ -8,24 +8,22 @@ export default function Shifts() {
         <div className="flex flex-col gap-6 lg:col-span-5">
           <h2 className="text-h2">The official app arrives in pieces.</h2>
           <p className="text-lead text-fg-2">
-            The window opens, then the sidebar fills in, then a banner, then the
-            images, and every step pushes what is already there. You aim for
-            something and it moves. You start reading and the paragraph drops a
-            line. On launch, on every page switch, in every database view.
+            Sidebar, banner, images: everything that loads late pushes what is
+            already there. You aim for something and it moves.
           </p>
           <CheckList
             items={[
               {
                 title: 'Laid out first',
-                text: 'Rotion knows the size of every block before it draws the first frame.'
+                text: 'Every block is sized before the first frame.'
               },
               {
                 title: 'Local copy',
-                text: 'Pages you have opened come from a local copy and update in the background.'
+                text: 'Opened pages load instantly and sync in the background.'
               },
               {
                 title: 'No late arrivals',
-                text: 'No banners, no upsells, no late sidebar.'
+                text: 'No banners, no upsells.'
               }
             ]}
           />

@@ -17,14 +17,8 @@ export default function Closing({ downloadMB }: Props) {
             <span className="text-fg-2">That’s the whole app.</span>
           </h2>
           <p className="text-body text-fg-2">
-            Free and open source. Signed and notarized by Apple, and it keeps
-            itself up to date. Your pages, databases and teamspaces, without the
-            browser around them.
-          </p>
-          <p className="text-body text-fg-2">
-            <span className="font-semibold text-fg">No telemetry.</span> Rotion
-            talks to Notion for your workspace and to GitHub to check for
-            updates. Nothing else leaves your Mac.
+            Free, open source, notarized and self-updating.{' '}
+            <span className="font-semibold text-fg">No telemetry.</span>
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <DownloadButton />

@@ -18,23 +18,23 @@ export default function Problems({ notion, rune }: Props) {
     {
       stat: String(notion.processes),
       unit: 'processes',
-      versus: `Rune: ${rune.processes}`,
+      versus: `Rotion: ${rune.processes}`,
       title: 'Electron.',
-      text: `A web page in its own copy of Chromium: a main process, a GPU process, renderers and helpers. Together ${formatValue(notion.memoryMB, 'MB')} of memory after launch.`
+      text: `A web page in its own Chromium, using ${formatValue(notion.memoryMB, 'MB')} of memory.`
     },
     {
       stat: formatValue(notion.readyMs, 'ms'),
       unit: 'busy after launch',
-      versus: `Rune: ${formatValue(rune.readyMs, 'ms')}`,
+      versus: `Rotion: ${formatValue(rune.readyMs, 'ms')}`,
       title: 'Open is not ready.',
-      text: 'The window shows up quickly. What is inside keeps loading after that: placeholders, spinners, a sidebar that fills in late.'
+      text: 'The window is quick. Its contents keep loading long after.'
     },
     {
       stat: 'AI',
       unit: 'in every corner',
       versus: 'Rotion: none',
       title: 'Prompts you did not ask for.',
-      text: 'Ask-AI buttons, AI hints in empty lines, AI in the sidebar and the slash menu. In the way when you only want to write.'
+      text: 'AI buttons and hints everywhere, even when you just want to write.'
     }
   ]
 

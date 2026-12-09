@@ -151,9 +151,9 @@ fn world() -> Value {
     for (id, value) in [
         page_record("p-home", "sp-1", "Home", &[]),
         page_record("p-launch", "sp-1", "Atlas 2.0 launch plan", &[
-            "b-intro", "b-callout", "b-h-milestones", "b-m1", "b-m2", "b-m3", "b-m4",
-            "b-h-scope", "b-l1", "b-l2", "b-l3", "b-q1", "b-quote", "b-code", "b-div",
-            "b-h-tasks", "b-tasks",
+            "b-intro", "b-tasks", "b-q1", "b-h-milestones", "b-m1", "b-m2",
+            "b-m3", "b-m4", "b-h-scope", "b-l1", "b-l2", "b-l3", "b-callout", "b-quote",
+            "b-code", "b-div",
         ]),
         page_record("p-weekly", "sp-1", "Weekly sync", &[
             "w-intro", "w-h-agenda", "w-a1", "w-a2", "w-a3", "w-h-notes", "w-n1", "w-n2", "w-n3",
@@ -196,8 +196,7 @@ fn world() -> Value {
         block("b-quote", "quote", json!([["Ship the boring version first. Make it fast, then make it clever."]]), json!({})),
         block("b-code", "code", json!([["atlas migrate --from 1.x --dry-run"]]), json!({ "properties": { "title": [["atlas migrate --from 1.x --dry-run"]], "language": [["Shell"]] } })),
         block("b-div", "divider", json!([]), json!({})),
-        block("b-h-tasks", "header", json!([["Tasks"]]), json!({})),
-        block("b-tasks", "collection_view", json!([]), json!({ "collection_id": "col-1", "view_ids": ["v-launch"] })),
+        block("b-tasks", "collection_view", json!([]), json!({ "collection_id": "col-1", "view_ids": ["v-launch"], "format": { "hide_inline_collection_name": true } })),
         weekly_block("w-intro", "text", json!([
             ["Thursdays, 10:00 in the big room. Notes by "], ["Priya", [["b"]]], [", decisions in "], ["bold", [["b"]]], ["."],
         ])),
@@ -256,6 +255,12 @@ fn world() -> Value {
         { "property": "due", "visible": true, "width": 150.0 },
         { "property": "pts", "visible": true, "width": 80.0 },
     ]);
+    // Narrower set for the inline view on the launch plan, so it fits the page width.
+    let inline_columns = json!([
+        { "property": "status", "visible": true, "width": 120.0 },
+        { "property": "owner", "visible": true, "width": 105.0 },
+        { "property": "tags", "visible": true, "width": 160.0 },
+    ]);
 
     json!({ "recordMap": {
         "space": { "sp-1": { "value": { "value": { "id": "sp-1", "version": 3, "name": [["Northwind Studio"]] } } } },
@@ -310,7 +315,7 @@ fn world() -> Value {
             "v-mine": { "value": { "value": { "id": "v-mine", "version": 1, "type": "table", "name": [["My tasks"]],
                 "format": { "table_properties": columns } } } },
             "v-launch": { "value": { "value": { "id": "v-launch", "version": 1, "type": "table", "name": [["Launch"]],
-                "format": { "table_properties": columns } } } },
+                "format": { "table_properties": inline_columns } } } },
         },
         "block": Value::Object(blocks),
     } })

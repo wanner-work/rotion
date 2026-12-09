@@ -17,7 +17,7 @@ export default function SiteHeader({ sections }: Props) {
         </a>
         <div className="flex items-center gap-4">
           <GooeyNav items={sections} className="hidden md:inline-block" />
-          <DownloadButton size="md" label="Download" />
+          <DownloadButton size="md" label="Download" icon={false} />
         </div>
       </div>
     </header>

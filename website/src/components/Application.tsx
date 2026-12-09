@@ -22,7 +22,7 @@ export default function Application() {
     <>
       <SiteHeader sections={SECTIONS} />
       <main className="mx-auto max-w-page px-4 sm:px-6">
-        <Hero version={__APP_VERSION__} downloadMB={downloadMB} />
+        <Hero />
         <Shifts />
         <Problems notion={benchmark.notion} rune={benchmark.rune} />
         <Numbers benchmark={benchmark} />

@@ -15,7 +15,7 @@ export default function Numbers({ benchmark }: Props) {
     <section id="numbers" className="border-t border-line py-20 md:py-24">
       <SectionHead
         title="Same Mac, same script, real numbers."
-        text={`Both apps launched and quit ${rune.runs} times each by a script in the repository. You can run it on your own Mac.`}
+        text="Measured by a script you can run on your own Mac."
       />
 
       <div

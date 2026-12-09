@@ -59,8 +59,7 @@ export default function InteractiveShowcase() {
           ))}
       </AppFrame>
       <p className="mt-4 text-center font-mono text-mono text-fg-3">
-        Click the tabs, the sidebar or the toggle. Every view is a real Rotion
-        render.
+        Click around. Every view is a real render.
       </p>
     </div>
   )

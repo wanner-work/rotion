@@ -58,14 +58,10 @@ export default function SiteFooter({ version, measuredAt }: Props) {
         <span className="text-fg-3">MIT licence</span>
       </div>
       <div className="flex max-w-[760px] flex-col gap-2 text-caption text-fg-3 md:col-span-12">
+        <p>Provided as is, without warranty. Use at your own risk.</p>
         <p>
-          Provided as is, without warranty of any kind. You use Rotion entirely
-          at your own risk; we take no responsibility for lost data, damage or
-          any other consequences of using it.
-        </p>
-        <p>
-          Independent project. Not affiliated with, endorsed by or sponsored by
-          Notion Labs, Inc. Notion is a trademark of Notion Labs, Inc.
+          Not affiliated with Notion Labs, Inc. Notion is a trademark of Notion
+          Labs, Inc.
         </p>
       </div>
     </footer>

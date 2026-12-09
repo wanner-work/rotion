@@ -59,7 +59,7 @@ const SHOWCASE: {
     {
       label: 'Toggle: Do we keep the legacy export format?',
       target: 'toggle',
-      box: [33.8, 79.84, 21.7, 3.04]
+      box: [33.8, 77.6, 21.7, 3.04]
     }
   ]
 }
