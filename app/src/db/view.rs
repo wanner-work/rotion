@@ -9,7 +9,9 @@ use rune::{Color, El, col, row, text};
 /// Height of one table row (header, rows, "New page", "Load more").
 const ROW_H: f32 = 36.0;
 /// Inner horizontal padding of every cell, header cells included, so text lines up.
-const CELL_PX: f32 = 8.0;
+const CELL_PX: f32 = 12.0;
+/// The body card sits this far inside the frame; the header is shifted by it too.
+const CARD_INSET: f32 = 2.0;
 
 /// The whole database view for one collection_view block.
 pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
@@ -168,15 +170,32 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 .w_full()
                 .px(side)
                 .pb(if inline { 8.0 } else { 64.0 })
-                .gap(0.0)
+                .child(
+                // Like the editor's simple table: a tinted frame holds the header, the rows
+                // sit in a rounded card inside it, split by hairlines.
+                col()
+                .key(format!("{kp}db-frame"))
+                .w_full()
+                .radius(10.0)
+                .border(1.0, pal.table_frame_border)
+                .fill(pal.table_frame_bg)
                 .child(
                     row()
                         .key(format!("{kp}db-header"))
                         .w_full()
                         .h(32.0)
-                        .border_sides([0.0, 0.0, 1.0, 0.0], pal.border)
+                        .pl(CARD_INSET)
                         .children(header),
                 )
+                .child(col().w_full().px(CARD_INSET).pb(CARD_INSET).child(
+                col()
+                .key(format!("{kp}db-card"))
+                .w_full()
+                .radius(8.0)
+                .border(1.0, pal.table_card_border)
+                .fill(pal.table_card_bg)
+                .shadow(1.0, 1.0, pal.table_card_shadow)
+                .clip_rounded(8.0)
                 .child(if inline {
                     // Inside a page (and its sideways scroller) the rows render directly:
                     // a windowed list needs the vertical viewport as its nearest scroller.
@@ -228,6 +247,8 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                     )
                 }))
                 .children((row_count == 0 && !loading && !state.loading).then(|| empty_state(pal))),
+                )),
+            ),
         );
     let table = if inline {
         table_base.scroll_x()
@@ -275,14 +296,14 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let columns = super::columns(&s.records, block_id, &view_id);
     let owned = row_id.to_owned(); let menu_block = block_id.to_owned();
     let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id);
-    // Full-width rows split by hairlines; the whole row lights up on hover, the cell under
-    // the pointer only gets an outline (no second fill stacked on the row's).
+    // Rows split by hairlines; the whole row lights up faintly on hover, the clickable cell
+    // under the pointer a bit more, edge to edge like a spreadsheet cell.
     row()
         .key(format!("db-row-{row_id}"))
         .hover_group()
         .w_full().h(ROW_H).center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], pal.hover)
-        .fill(if active { pal.hover } else { Color::TRANSPARENT }).hover_fill(pal.hover)
+        .border_sides([0.0, 0.0, 1.0, 0.0], pal.table_row_divider)
+        .fill(if active { pal.hover } else { Color::TRANSPARENT }).hover_fill(pal.hover.alpha(pal.hover.a * 0.5))
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
         .on_secondary_press(move |s: &mut AppState, _, tx| {
             s.db_menu = Some(super::interactions::Menu { page: owned.clone(), block: menu_block.clone() }); tx.instant();
@@ -293,11 +314,9 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
         }))
 }
 
-/// Hover affordance of a clickable cell: an outline inside the row, no extra fill.
+/// Hover affordance of a clickable cell: the whole cell, square, on top of the row's tint.
 fn cell_hover(cell: El, pal: &'static Pal) -> El {
-    cell.radius(4.0)
-        .border(1.0, Color::TRANSPARENT)
-        .hover_border(pal.border)
+    cell.hover_fill(pal.hover)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
 }
 
@@ -307,7 +326,7 @@ fn title_cell(s: &AppState, page: &str, column: &super::Column, pal: &'static Pa
     // The row's hover is the title's affordance: a click anywhere on it opens the page.
     row()
         .key(format!("db-cell-{page}-{}", column.id))
-        .w(column.width).h_full().px(CELL_PX).gap(6.0).center_y().radius(4.0)
+        .w(column.width).h_full().px(CELL_PX).gap(6.0).center_y()
         .cursor(rune::Cursor::Pointer)
         .focusable(true).press_on_return()
         .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
@@ -379,7 +398,7 @@ fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El 
             .key(format!("{kp}db-load-more"))
             .label("Load more")
             .w_full().h(ROW_H).px(CELL_PX).gap(6.0).center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], pal.hover)
+            .border_sides([0.0, 0.0, 1.0, 0.0], pal.table_row_divider)
             .hover_fill(pal.hover)
             .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
             .cursor(rune::Cursor::Pointer)
