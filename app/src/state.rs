@@ -165,6 +165,8 @@ pub struct AppState {
     pub db_rows_cache: FxHashMap<String, Vec<String>>,
     /// Pages already prefetched from a sidebar hover this session.
     pub prefetched: FxHashSet<String>,
+    /// App-clock time of each page's last full load (stale-while-revalidate on open).
+    pub page_loaded_at: FxHashMap<String, f64>,
     pub sidebar_requested: FxHashSet<String>,
     pub page_errors: FxHashMap<String, String>,
     /// The active page's flattened blocks, refreshed in poll when the
@@ -397,6 +399,12 @@ impl AppState {
     /// merged records and bumps the tracked version. Returns how many
     /// records changed; 0 leaves the tracked version untouched.
     pub fn merge_records(&mut self, response: &serde_json::Value) -> usize {
+        self.merge_records_changed(response).0
+    }
+
+    /// `merge_records` that also returns the ids of the blocks that changed, so every
+    /// editor can drop their layouts (nested blocks included, not just the page's children).
+    pub fn merge_records_changed(&mut self, response: &serde_json::Value) -> (usize, Vec<String>) {
         let pending: FxHashSet<_> = self.pending_writes.values().flat_map(|p| p.iter().cloned()).collect();
         let incoming = RecordMap::from_response(response);
         self.awaiting_refresh.retain(|(table, id)| {
@@ -426,12 +434,13 @@ impl AppState {
         let inputs = crate::sync::apply::merge_changed_protected(&mut self.records, response, &protected);
         let count = inputs.len();
         if count == 0 {
-            return 0;
+            return (0, Vec::new());
         }
+        let blocks = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
         if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
             store.put_records(inputs);
         }
-        count
+        (count, blocks)
     }
 }
 

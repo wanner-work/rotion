@@ -4,6 +4,7 @@
 use crate::state::{AppEvent, AppState, Phase};
 use crate::tabs::{Entry, Location};
 use notion_api::bodies::SyncRecordRequest;
+use rustc_hash::FxHashSet;
 use rune::Tx;
 use serde_json::Value;
 
@@ -410,7 +411,8 @@ impl AppState {
                 merged > 0
             }
             crate::sync::JobKind::SidebarSections | crate::sync::JobKind::SidebarRecords(_) => {
-                let merged = self.merge_records(&value);
+                let (merged, blocks) = self.merge_records_changed(&value);
+                self.blocks_changed(&blocks);
                 if let Some(page_id) = self.current_page().map(str::to_owned) {
                     self.ensure_page_property_records(&page_id);
                     if merged > 0 {
@@ -429,7 +431,8 @@ impl AppState {
             }
             crate::sync::JobKind::LoadPage(page_id) => {
                 self.page_errors.remove(&page_id);
-                let merged = self.merge_records(&value);
+                let (merged, blocks) = self.merge_records_changed(&value);
+                self.blocks_changed(&blocks);
                 self.ensure_page_property_records(&page_id);
                 if self.records.get("block", &page_id).is_none() {
                     self.page_errors
@@ -459,7 +462,8 @@ impl AppState {
             crate::sync::JobKind::SyncRecords(_) => {
                 self.sync.page_poll_busy = false;
                 self.last_synced_at = Some(std::time::SystemTime::now());
-                let merged = self.merge_records(&value);
+                let (merged, blocks) = self.merge_records_changed(&value);
+                self.blocks_changed(&blocks);
                 if merged > 0 {
                     self.notify_editor_records_changed();
                 }
@@ -845,6 +849,20 @@ impl AppState {
             || crate::sidebar_tree::page_tree_incomplete(&self.records, page_id)
     }
 
+    /// Loads the page when it is missing, and reloads a cached page in full when its last
+    /// load is older than `crate::sync::PAGE_REVALIDATE_SECS` (stale-while-revalidate): the
+    /// open-page poll only sees what is already cached, a full load also brings new blocks
+    /// and everything Notion changed while the page was closed.
+    pub(crate) fn revalidate_page(&mut self, page_id: &str, now: f64) {
+        if self.creation_unsent(page_id) {
+            return;
+        }
+        let due = self.page_loaded_at.get(page_id).is_none_or(|at| now - at >= crate::sync::PAGE_REVALIDATE_SECS);
+        if (self.page_needs_load(page_id) || due) && self.sync.submit_load_page(page_id).is_some() {
+            self.page_loaded_at.insert(page_id.to_owned(), now);
+        }
+    }
+
     /// Makes sure the active tab's location is loaded (stale-while-
     /// revalidate) and the db state exists.
     pub fn open_current_page(&mut self, tx: &mut Tx) {
@@ -856,10 +874,8 @@ impl AppState {
         };
         match &entry.location {
             Location::Page(page_id) => {
-                if self.page_needs_load(page_id) {
-                    self.sync.submit_load_page(page_id);
-                }
                 let page_id = page_id.clone();
+                self.revalidate_page(&page_id, tx.clock());
                 self.ensure_page_property_records(&page_id);
                 self.ensure_inline_dbs(&page_id);
             }
@@ -955,7 +971,7 @@ impl AppState {
     }
 
     /// The syncRecordValues request set for polling the open page: the page
-    /// block plus its loaded children, each with its version.
+    /// block plus its cached content tree, each with its version.
     fn open_page_requests(&self) -> Option<Vec<SyncRecordRequest>> {
         let space_id = self.active_space.clone()?;
         let mut pages: Vec<String> = self.current_page().map(str::to_owned).into_iter().collect();
@@ -979,7 +995,7 @@ impl AppState {
         Some(requests)
     }
 
-    /// One page's poll requests: the page block plus its loaded children, with versions.
+    /// One page's poll requests: the page block plus its cached content tree, with versions.
     fn page_requests(&self, page_id: &str, space_id: &str) -> Vec<SyncRecordRequest> {
         let page_id = page_id.to_owned();
         let space_id = space_id.to_owned();
@@ -994,23 +1010,27 @@ impl AppState {
             Some(space_id.clone()),
             page_version,
         )];
-        if let Some(block) = self.records.get("block", &page_id) {
-            for child in block.value["content"].as_array().into_iter().flatten() {
-                let Some(child_id) = child.as_str() else {
-                    continue;
-                };
-                let version = self
-                    .records
-                    .get("block", child_id)
-                    .map(|record| record.version as i64)
-                    .unwrap_or(-1);
-                requests.push(SyncRecordRequest::new(
-                    "block",
-                    child_id,
-                    Some(space_id.clone()),
-                    version,
-                ));
+        // The whole cached tree (toggles, callouts, columns, tables…), not only the page's
+        // direct children; subpages and databases are polled as blocks but not descended.
+        let mut stack: Vec<String> = self.records.get("block", &page_id)
+            .map(|block| block.value["content"].as_array().into_iter().flatten().rev().filter_map(|c| c.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        while let Some(id) = stack.pop() {
+            if requests.len() >= crate::sync::PAGE_POLL_MAX_RECORDS {
+                break;
             }
+            if id == page_id || !seen.insert(id.clone()) {
+                continue;
+            }
+            let record = self.records.get("block", &id);
+            let version = record.map(|record| record.version as i64).unwrap_or(-1);
+            requests.push(SyncRecordRequest::new("block", &id, Some(space_id.clone()), version));
+            let Some(record) = record else { continue };
+            if matches!(record.value["type"].as_str(), Some("page" | "collection_view_page" | "collection_view")) {
+                continue;
+            }
+            stack.extend(record.value["content"].as_array().into_iter().flatten().rev().filter_map(|c| c.as_str().map(str::to_owned)));
         }
         requests
     }
@@ -1019,6 +1039,10 @@ impl AppState {
     pub fn focus_refresh(&mut self, tx: &mut Tx) {
         if self.phase != crate::state::Phase::Ready || !self.sync.is_ready() {
             return;
+        }
+        // Back from another app (often Notion itself): reload the page in full when due.
+        if let Some(page_id) = self.current_page().map(str::to_owned) {
+            self.revalidate_page(&page_id, tx.clock());
         }
         if let Some(requests) = self.open_page_requests() {
             self.sync.submit_sync_records(requests);
@@ -1045,6 +1069,17 @@ impl AppState {
             .collect();
         if !requests.is_empty() {
             self.sync.submit_sync_records(requests);
+        }
+    }
+
+    /// Blocks changed remotely: every tab's editor drops their layouts, so a tab coming
+    /// back to a page (or a nested block, e.g. inside a toggle or callout) shows the new state.
+    pub fn blocks_changed(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        for tab in &mut self.tabs.tabs {
+            tab.editor.records_changed(ids);
         }
     }
 
@@ -1259,5 +1294,38 @@ pub fn set_tab_location(s: &mut AppState, location: Location) {
             scroll_y: 0.0,
         }];
         tab.cursor = 0;
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use crate::state::AppState;
+    use serde_json::json;
+
+    /// Remote edits inside toggles, callouts or tables must be polled too, not only the
+    /// page's direct children; subpages are polled but not descended.
+    #[test]
+    fn page_requests_cover_the_nested_tree() {
+        let mut state = AppState::default();
+        let block = |id: &str, kind: &str, content: &[&str]| json!({"value": {"value": {"id": id, "type": kind, "version": 1, "content": content}}});
+        state.merge_records(&json!({"recordMap": {"block": {
+            "page": block("page", "page", &["toggle", "sub"]),
+            "toggle": block("toggle", "toggle", &["inner"]),
+            "inner": block("inner", "callout", &["deep"]),
+            "deep": block("deep", "text", &[]),
+            "sub": block("sub", "page", &["sub-child"]),
+            "sub-child": block("sub-child", "text", &[]),
+        }}}));
+        let ids: Vec<String> = state.page_requests("page", "space").into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, ["page", "toggle", "inner", "deep", "sub"]);
+    }
+
+    #[test]
+    fn merge_reports_changed_nested_blocks() {
+        let mut state = AppState::default();
+        let deep = |version: u64, text: &str| json!({"recordMap": {"block": {"deep": {"value": {"value": {"id": "deep", "type": "text", "version": version, "properties": {"title": [[text]]}}}}}}});
+        state.merge_records(&deep(1, "old"));
+        assert_eq!(state.merge_records_changed(&deep(1, "old")).1, Vec::<String>::new());
+        assert_eq!(state.merge_records_changed(&deep(2, "new")).1, ["deep"]);
     }
 }

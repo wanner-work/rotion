@@ -17,6 +17,10 @@ pub use write_queue::{Wq, WqEffect, WqEvent, WqState};
 
 /// How often the open page is polled (spec 3.3: ~5 s).
 pub const PAGE_POLL_INTERVAL: f64 = 5.0;
+/// At most this many records per polled page (the page and its content tree).
+pub const PAGE_POLL_MAX_RECORDS: usize = 1000;
+/// A cached page opened (or the app focused) after this many seconds is reloaded in full.
+pub const PAGE_REVALIDATE_SECS: f64 = 30.0;
 /// The page-chunk limit per loadPageChunk request.
 pub const PAGE_CHUNK_LIMIT: u32 = 100;
 
