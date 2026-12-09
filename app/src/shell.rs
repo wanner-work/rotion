@@ -158,10 +158,11 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
             widgets::icon_button(
                 pal,
                 "Copy link",
-                icons::ic(&icons::LINK, HEADER_ICON, pal.text_muted),
-                move |s: &mut AppState, tx| {
+                copy_link_glyph(pal),
+                move |_: &mut AppState, tx| {
                     tx.copy(crate::writes::notion_url(&link_id));
-                    s.toast("Link copied", tx);
+                    LINK_COPIES.with(|c| c.set(c.get().wrapping_add(1)));
+                    tx.instant();
                 },
             )
             .key("page-copy-link")
@@ -364,6 +365,44 @@ fn sync_shown(s: &AppState) -> SyncShown {
 /// `pal.text_muted` unless the state itself is the message (error red, favorited gold).
 const HEADER_ICON: f32 = 16.0;
 
+thread_local! {
+    /// How often "Copy link" was pressed: each press replays the link → check flash under a
+    /// fresh key.
+    static LINK_COPIES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The check fades and pops in, holds, then fades back out.
+static COPIED_CHECK: [rune::Beat; 4] = [
+    rune::Beat::new(0.0).opacity(0.0).scale(0.7),
+    rune::Beat::new(0.2).opacity(1.0).scale(1.0).easing(rune::Easing::EASE_OUT),
+    rune::Beat::new(1.4).opacity(1.0).scale(1.0),
+    rune::Beat::new(1.7).opacity(0.0).scale(1.0).easing(rune::Easing::EASE_IN_OUT),
+];
+
+/// The link icon makes way for the check and comes back after it.
+static COPIED_LINK: [rune::Beat; 4] = [
+    rune::Beat::new(0.0).opacity(1.0),
+    rune::Beat::new(0.15).opacity(0.0).easing(rune::Easing::EASE_OUT),
+    rune::Beat::new(1.45).opacity(0.0),
+    rune::Beat::new(1.75).opacity(1.0).easing(rune::Easing::EASE_IN_OUT),
+];
+
+/// The "Copy link" glyph: the link icon, cross-fading to a check for a moment after a copy.
+fn copy_link_glyph(pal: &'static Pal) -> El {
+    let copies = LINK_COPIES.with(|c| c.get());
+    let layer = |key: &str| {
+        row().key(format!("{key}-{copies}")).absolute(0.0, 0.0).size(HEADER_ICON, HEADER_ICON).center()
+    };
+    let mut link = layer("copy-link-icon").child(icons::ic(&icons::LINK, HEADER_ICON, pal.text_muted));
+    let mut check = layer("copy-link-check").child(icons::ic(&icons::CHECK, HEADER_ICON, pal.text_muted));
+    if copies == 0 {
+        check = check.opacity(0.0);
+    } else {
+        link = link.sequence(rune::Sequence::new(&COPIED_LINK));
+        check = check.sequence(rune::Sequence::new(&COPIED_CHECK));
+    }
+    row().key("copy-link-glyph").size(HEADER_ICON, HEADER_ICON).inert().child(link).child(check)
+}
 /// The single sync indicator in the page header: saving, the 5 s page poll and every other
 /// state share this one icon button; a click opens the details.
 fn sync_button(s: &AppState, pal: &'static Pal) -> El {
