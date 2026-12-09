@@ -508,13 +508,13 @@ fn middle_click_closes_a_tab_and_opens_pages_in_the_background() {
         s.tabs.tabs.iter().map(|tab| tab.current().unwrap().location.page_id().to_owned()).collect()
     };
 
-    // The close button is as far from the tab's right edge as from its top and bottom.
+    // OpenCode's close slot: centred top to bottom, 4 pt in from the tab's right edge.
     let (tab_rect, _) = rt.presented(&format!("tab-{}", rt.state.tabs.tabs[1].id)).unwrap();
     let (close_rect, _) = rt.presented(&format!("tab-close-{}", rt.state.tabs.tabs[1].id)).unwrap();
     let top = close_rect[1] - tab_rect[1];
     let bottom = tab_rect[1] + tab_rect[3] - close_rect[1] - close_rect[3];
     let right = tab_rect[0] + tab_rect[2] - close_rect[0] - close_rect[2];
-    assert!((top - bottom).abs() < 0.5 && (top - right).abs() < 0.5, "top {top} bottom {bottom} right {right}");
+    assert!((top - bottom).abs() < 0.5 && (right - 4.0).abs() < 0.5, "top {top} bottom {bottom} right {right}");
 
     // A middle click on the sidebar's Notes row adds a tab but keeps the current page.
     let (x, y) = rt.find("sb-Private-page-page-notes").expect("Notes row in the sidebar");

@@ -5,7 +5,7 @@ use crate::state::AppState;
 use crate::tabs::Location;
 use notion_ui::style::HOVER_FADE;
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
-use rune::{Beat, Color, Cursor, Cx, Easing, El, Sequence, row, text};
+use rune::{Anim, Beat, Color, Cursor, Cx, Easing, El, Sequence, row, text};
 
 pub const TITLEBAR_H: f32 = 36.0;
 /// The traffic lights' distance from the window's top edge.
@@ -16,7 +16,11 @@ pub const CHROME_INSET: f32 = 14.0;
 pub const LIGHTS_X: f32 = 18.0;
 const TAB_H: f32 = 30.0;
 /// The tab close button's distance to the tab's top, bottom and right edge.
-const CLOSE_INSET: f32 = (TAB_H - 18.0) / 2.0;
+const CLOSE_INSET: f32 = 4.0;
+/// OpenCode's tab close slot (`tab-close`): a 20 pt square, 4 pt in from the tab's end.
+const CLOSE_SLOT: f32 = 20.0;
+/// OpenCode's tab pill corners (`rounded-[6px]`).
+const TAB_RADIUS: f32 = 6.0;
 const TAB_MIN_W: f32 = 120.0;
 const TAB_W: f32 = 200.0;
 const TAB_GAP: f32 = 6.0;
@@ -453,15 +457,18 @@ fn tab(
     // Keyed by the tab, not its place: after a reorder each element keeps its own tab, so no
     // fill or close button fades over from the tab that held the slot before.
     let id = s.tabs.tabs[index].id;
-    let mut close = row()
+    // As OpenCode's: a ghost button that shows only under the pointer, active tab too, at once
+    // as the web's `:hover` does; hover and press wash it like any ghost button.
+    let close = row()
         .key(format!("tab-close-{id}"))
-        .size(18.0, 18.0)
+        .size(CLOSE_SLOT, CLOSE_SLOT)
+        .pin(None, Some((TAB_H - CLOSE_SLOT) / 2.0), Some(CLOSE_INSET), None)
         .center()
         .radius(4.0)
-        .hover_fill(pal.active)
-        .hover_motion(HOVER_FADE, HOVER_FADE)
-        .group_opacity(if active { 1.0 } else { 0.0 }, 1.0)
-        .opacity_motion(HOVER_FADE)
+        .hover_fill(pal.hover)
+        .press_fill(pal.active)
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .group_opacity(0.0, 1.0)
         .role("button")
         .label("Close tab")
         .help("Close tab (⌘W)")
@@ -471,12 +478,7 @@ fn tab(
         .cursor(Cursor::Pointer)
         .no_window_drag()
         .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| close_tab(s, index, tx))
-        .child(icons::ic(&icons::X, 12.0, pal.text_faint));
-    if !active {
-        close = close
-            .pin(None, Some(CLOSE_INSET), Some(CLOSE_INSET), None)
-            .fill(pal.hover);
-    }
+        .child(icons::ic(&icons::X, 14.0, pal.text_faint));
 
     let mut tab = row()
         .key(tab_key(id))
@@ -489,18 +491,13 @@ fn tab(
         .pr(if pinned { 0.0 } else { CLOSE_INSET })
         .gap(6.0)
         .center_y()
-        .radius(8.0)
+        .radius(TAB_RADIUS)
         .hover_group()
-        .fill(if active {
-            pal.active
-        } else {
-            Color::TRANSPARENT
-        })
+        // OpenCode's pill: the pressed overlay when active, the hover wash under the pointer
+        // (instant, as the web's `:hover`), no border.
+        .fill(if active { pal.active } else { Color::TRANSPARENT })
         .hover_fill(if active { pal.active } else { pal.hover })
-        // The active tab carries the page panel's hairline border; inactive tabs keep a
-        // transparent one so nothing shifts when switching.
-        .border(1.0, if active { pal.border } else { Color::TRANSPARENT })
-        .hover_motion(HOVER_FADE, HOVER_FADE)
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .focusable(true)
         .press_on_return()
         .focus_selected(active)
@@ -750,13 +747,11 @@ fn ghost_tab(s: &AppState, location: &Location, width: f32, pal: &'static Pal) -
         .pr(CLOSE_INSET)
         .gap(6.0)
         .center_y()
-        .radius(8.0)
+        .radius(TAB_RADIUS)
         .fill(pal.active)
-        .border(1.0, pal.border)
         .shadow(2.0, 10.0, Color::BLACK.alpha(if pal.dark { 0.4 } else { 0.12 }))
         .children(icon.map(|icon| row().size(16.0, 16.0).center().child(icon)))
         .child(tab_title_label(&location_title(s, location), true, pal))
-        .child(row().size(18.0, 18.0).center().child(icons::ic(&icons::X, 12.0, pal.text_faint)))
 }
 
 /// A tab's context menu: pin or unpin, close.
@@ -809,16 +804,19 @@ pub fn tab_menu(s: &AppState, index: usize, pal: &'static Pal) -> El {
 }
 
 fn tab_title_label(title: &str, active: bool, pal: &'static Pal) -> El {
-    let font = if active { T::CHROME_MEDIUM } else { T::CHROME };
-    let color = if active { pal.text } else { pal.text_muted };
+    // OpenCode's `text-[13px] font-medium` in every state: base ink when active, faint otherwise.
+    let font = T::CHROME_MEDIUM;
+    let color = if active { pal.text } else { pal.text_faint };
     if active {
-        return text(title)
-            .font(font)
-            .color(color)
-            .truncate()
+        // Clear of the close slot, which the pointer may show over it, fading at its end.
+        return row()
+            .key("title")
             .grow(1.0)
             .shrink()
-            .min_w(0.0);
+            .min_w(0.0)
+            .mr(CLOSE_SLOT)
+            .clip_fade_linear(0.0, 0.0, 16.0, 0.0)
+            .child(text(title).font(font).color(color).truncate_fade_width(0.0));
     }
     let label = text(title)
         .font(font)
@@ -829,7 +827,7 @@ fn tab_title_label(title: &str, active: bool, pal: &'static Pal) -> El {
     let rest = label.clone().truncate().group_opacity(1.0, 0.0);
     let hovered = row()
         .key("hovered-title")
-        .pin(Some(0.0), Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(CLOSE_SLOT), Some(0.0))
         .clip_fade_linear(0.0, 0.0, 16.0, 0.0)
         .group_opacity(0.0, 1.0)
         .child(label.truncate_fade_width(0.0));
