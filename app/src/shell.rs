@@ -117,15 +117,15 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
 }
 
 fn page_panel(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
-    col()
+    let panel = col()
         .key("page-panel")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .h_full()
         .fill(pal.bg)
-        .radius(notion_ui::style::PANEL_RADIUS)
-        .border(1.0, pal.border)
+        .radius(notion_ui::style::PANEL_RADIUS);
+    notion_ui::style::raised(panel, pal.dark)
         .clip_soft(0.0)
         .motion(rune::Spring::new(0.24, 0.0))
         .child(panel_header(s, pal))

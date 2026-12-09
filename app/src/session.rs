@@ -1055,13 +1055,10 @@ pub fn launching_view(_s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = notion_ui::Pal::from_cx(cx);
     let gutter = notion_ui::style::SHELL_GUTTER;
     let sidebar = col().w(crate::sidebar::SIDEBAR_W).h_full();
-    let panel = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .fill(p.bg)
-        .radius(notion_ui::style::PANEL_RADIUS)
-        .border(1.0, p.border);
+    let panel = notion_ui::style::raised(
+        col().grow(1.0).min_w(0.0).h_full().fill(p.bg).radius(notion_ui::style::PANEL_RADIUS),
+        p.dark,
+    );
     col()
         .key("launching")
         .w_full()

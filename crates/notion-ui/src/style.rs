@@ -1,14 +1,38 @@
-use rune::{Anim, Curve, Easing, TextStyle, tok::Family};
+use rune::{Anim, Color, Curve, Easing, El, Shadow, TextStyle, tok::Family};
 
 /// Desktop chrome's 150 ms ease for hover fills and revealed actions.
 pub const HOVER_FADE: Anim = Anim::new(Curve::tween(0.15, Easing::EASE));
 /// The shared shell rhythm, matching OpenCode's floating panels and 28 pt controls.
-pub const PANEL_RADIUS: f32 = 12.0;
+pub const PANEL_RADIUS: f32 = 10.0;
 pub const POPOVER_RADIUS: f32 = 12.0;
 pub const CONTROL_H: f32 = 28.0;
 pub const SIDEBAR_ROW_H: f32 = 28.0;
 pub const SHELL_GUTTER: f32 = 6.0;
 
+/// OpenCode's main frame edge (`--v2-elevation-raised`): no border, a 0.5 pt ring outside the
+/// box over two soft drops, and in dark a copy of the box 0.5 pt up that lights its top edge.
+/// Layers in the order OpenCode's `elevate` pushes them (the ring and the lit edge first).
+pub fn raised(el: El, dark: bool) -> El {
+    let drop = |y: f32, blur: f32, spread: f32, color: Color| Shadow { y, blur, spread, color, ..Shadow::default() };
+    let white = |a: f32| Color::WHITE.alpha(a);
+    let black = |a: f32| Color::BLACK.alpha(a);
+    let layers = if dark {
+        [
+            drop(2.0, 4.0, 0.0, black(0.30)),
+            drop(1.0, 2.0, 0.0, black(0.30)),
+            drop(0.0, 0.0, 0.5, white(0.16)),
+            drop(-0.5, 0.0, 0.0, white(0.06)),
+        ]
+    } else {
+        [
+            drop(2.0, 4.0, 0.0, black(0.04)),
+            drop(1.0, 2.0, -1.0, black(0.08)),
+            drop(0.0, 0.0, 0.5, black(0.12)),
+            Shadow::default(),
+        ]
+    };
+    layers.into_iter().rev().fold(el, El::box_shadow)
+}
 /// Register in `AppSpec::fonts` for the same variable Inter weights as the chrome reference.
 pub const CHROME_FONTS: &[&[u8]] = &[include_bytes!(
     "../../../vendor/rune/themes/opencode/assets/fonts/InterVariable.ttf"
