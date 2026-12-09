@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://rotion.wanner.work">
-    <img src="docs/assets/readme.png" alt="Rotion: your Notion workspace, without the jumping around." width="100%">
+    <img src="docs/assets/readme.png" alt="Rotion: Notion, without the jumping around." width="100%">
   </a>
 </p>
 

@@ -32,8 +32,11 @@ with the same button again, then a one-line footer of small grey links.
 **What we take:** black, system type set tight and heavy, centred hero with
 one filled button, the real app as the hero image, hairline section breaks,
 bordered near-black cards, mono for technical detail, check-mark lists.
-**What we change:** our accent is the orange of the Rune icon, the faint
-grid echoes the construction grid drawn on that icon, and the main visual
+**What we change:** no saturated colour at all. Like Notion itself, the
+brand is black and white: the accent is plain white (white button, black
+text), comparisons are white against mid grey, and the faint grid echoes the
+grey construction lines drawn on the app icon (a white tile with the black
+logo). The main visual
 story is a side-by-side of a page loading with and without layout shifts.
 No floating third-party logos, no testimonials.
 
@@ -51,9 +54,9 @@ No floating third-party logos, no testimonials.
 | `fg`           | `#F5F5F5` | primary text                                                       |
 | `fg-2`         | `#A3A3A3` | secondary text                                                     |
 | `fg-3`         | `#6B6B6B` | captions, labels                                                   |
-| `accent`       | `#F35C02` | Rune orange (from the app icon): primary button, Rune bars, checks |
-| `accent-hover` | `#FF7424` | primary button hover                                               |
-| `on-accent`    | `#0A0A0A` | text on the orange button (6:1)                                    |
+| `accent`       | `#FFFFFF` | white, like the app icon tile: primary button, Rotion bars, checks |
+| `accent-hover` | `#E5E5E5` | primary button hover                                               |
+| `on-accent`    | `#0A0A0A` | text on the white button (19:1)                                    |
 
 ### Type
 
@@ -80,8 +83,8 @@ version badge). Nothing else.
 ### Shadow
 
 None, with one exception: the hero screenshot frame gets
-`0 0 0 1px line, 0 40px 120px -40px rgb(243 92 2 / 0.28)`, a low orange glow
-under the app. Library shadows are removed.
+`0 0 0 1px line, 0 40px 120px -40px rgb(255 255 255 / 0.08)`, a faint white
+glow under the app. Library shadows are removed.
 
 ### Spacing
 
@@ -100,7 +103,7 @@ Layout Shift stays 0. `prefers-reduced-motion` stops all of it.
 
 | Part   | Source              | Restyle                                                                                                 |
 | ------ | ------------------- | ------------------------------------------------------------------------------------------------------- |
-| Button | beUI `button-base`  | primary: orange fill, dark text, md radius; secondary: surface-2, 1 px line; link: grey text with arrow |
+| Button | beUI `button-base`  | primary: white fill, black text, md radius; secondary: surface-2, 1 px line; link: grey text with arrow |
 | Input  | beUI `input`        | read-only command field: bg, 1 px line, md radius, mono                                                 |
 | Card   | shadcn `card`       | surface, 1 px line, lg radius, 24 px padding, no shadow                                                 |
 | Nav    | Rare UI `gooey-nav` | surface-2 capsule, active segment fg with dark label                                                    |
@@ -117,10 +120,10 @@ Layout Shift stays 0. `prefers-reduced-motion` stops all of it.
    A pill badge "v0.1.2 · Native on Apple Silicon". The headline over three
    lines: "Notion, without / the jumping / around." Subline in fg-2: a native
    Mac app for Notion, in Rust, no Electron, no layout shifts, no AI in your
-   way. The orange button "Download for macOS" with an Apple glyph, and a
+   way. The white button "Download for macOS" with an Apple glyph, and a
    secondary "View on GitHub". Under them a mono caption: "20 MB · macOS 13+
    · Apple Silicon". Then the real app screenshot (rendered from Rune's own
-   scene renderer with demo data) in a window frame with the orange glow.
+   scene renderer with demo data) in a window frame with the faint white glow.
 
 3. **Layout shifts** (the main grievance). Left column: kicker, h2 "The
    official app arrives in pieces.", a paragraph, and a check list of what
@@ -136,7 +139,7 @@ Layout Shift stays 0. `prefers-reduced-motion` stops all of it.
 
 5. **Numbers.** h2 "Measured, not estimated." and a sentence. A card holding
    the table: metric, Notion (version), Rotion (version), comparison.
-   Each value has a thin bar (grey for Notion, orange for Rune) on a
+   Each value has a thin bar (mid grey for Notion, white for Rotion) on a
    surface-2 track. Under it the machine line in mono and "How this was
    measured" which opens the Dialog (method list, the read-only Input with
    the command and a copy button, a link to the script).

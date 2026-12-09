@@ -117,11 +117,11 @@ export default function ShiftDemo() {
 
           <div className="absolute top-0 left-[120px]">
             <span
-              className="ld absolute top-[208px] left-[40px] size-9 rounded-pill border-2 border-[#ff5f57]"
+              className="ld absolute top-[208px] left-[40px] size-9 rounded-pill border-2 border-fg-2"
               style={anim('ld-miss-1')}
             />
             <span
-              className="ld absolute top-[244px] left-[68px] size-9 rounded-pill border-2 border-[#ff5f57]"
+              className="ld absolute top-[244px] left-[68px] size-9 rounded-pill border-2 border-fg-2"
               style={anim('ld-miss-2')}
             />
             <svg

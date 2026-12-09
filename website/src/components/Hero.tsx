@@ -17,9 +17,9 @@ export default function Hero({ version, downloadMB }: Props) {
       />
       <div className="relative mx-auto flex max-w-[860px] flex-col items-center text-center">
         <h1 className="text-hero">
-          Your Notion workspace,
+          Notion, without
           <br />
-          without the jumping around.
+          the jumping around.
         </h1>
         <p className="mt-6 max-w-[620px] text-lead text-fg-2">
           An unofficial, native Mac app for your Notion workspace, written in

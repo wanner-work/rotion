@@ -1,5 +1,5 @@
 // Fetched from beUI (beui.dev/components/motion/button/base) and restyled to
-// DESIGN.md: an orange primary, a bordered secondary and a quiet text link.
+// DESIGN.md: a white primary, a bordered secondary and a quiet text link.
 // The press sound, ripple and press scale are removed; hover changes colour.
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from 'react'
 import { cn } from '@/lib/utils'
