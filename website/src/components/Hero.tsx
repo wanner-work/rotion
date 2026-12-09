@@ -11,12 +11,12 @@ export default function Hero() {
         className="hero-grid absolute inset-x-0 top-0 h-[720px]"
       />
       <div className="relative mx-auto flex max-w-[860px] flex-col items-center text-center">
-        <h1 className="text-hero">
-          Notion,
-          <br className="sm:hidden" /> without
-          <br className="max-sm:hidden" /> the jumping around.
+        <h1 className="text-hero max-sm:text-[clamp(28px,9.6vw,52px)]">
+          <span className="whitespace-nowrap">Notion, without</span>
+          <br />
+          <span className="whitespace-nowrap">the jumping around.</span>
         </h1>
-        <p className="mt-6 max-w-[620px] text-lead text-fg-2">
+        <p className="mt-6 max-w-[620px] text-lead text-balance text-fg-2">
           An unofficial native Mac app for Notion. No Electron, no layout
           shifts, no AI.
         </p>
