@@ -14,3 +14,9 @@ Follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html):
 and PATCH for bug fixes. Commit types map to the bump: `feat` → MINOR,
 `fix` → PATCH, `!` → MAJOR. While the version is `0.x`, breaking changes
 bump MINOR instead.
+
+## Releases
+
+Start releases, but never monitor, poll, watch or wait for the GitHub Actions
+release workflow. Once the release script has pushed the version commit and
+tag, report that the release was triggered and provide the Actions URL.

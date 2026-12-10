@@ -46,7 +46,7 @@ echo "==> vendor/rune patches"
 scripts/rune-vendor export
 
 git add Cargo.toml Cargo.lock vendor/rune-patches
-git commit --quiet -m "Release $TAG"
+git commit --quiet -m "chore(release): release $TAG"
 git tag -a "$TAG" -m "Rotion $VERSION"
 
 echo "==> push"
