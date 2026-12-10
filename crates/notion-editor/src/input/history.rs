@@ -68,6 +68,8 @@ pub(super) fn run(
 ) -> bool {
     match action {
         Ok(a) => apply(state, a, structural, now),
+        // Like Notion, keys such as ⇧Tab on a top-level block silently do nothing.
+        Err(notion_model::ModelError::NoOp(_)) => false,
         Err(e) => {
             state
                 .editor

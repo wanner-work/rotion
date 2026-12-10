@@ -25,6 +25,10 @@ pub enum ModelError {
     InvalidOperation(String),
     #[error("action is unavailable here: {0}")]
     Unavailable(&'static str),
+    /// The action has nothing to do here (e.g. outdenting a top-level block).
+    /// Callers should treat it as a silent no-op rather than an error.
+    #[error("nothing to do here: {0}")]
+    NoOp(&'static str),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }

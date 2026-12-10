@@ -122,7 +122,7 @@ fn relocate(map: &RecordMap, context: &EditContext, ids: &[&str], action: Placem
             touched.push(destination);
         }
     }
-    if ops.is_empty() { return Err(ModelError::Unavailable("no move destination")); }
+    if ops.is_empty() { return Err(ModelError::NoOp("no move destination")); }
     let name = match action {
         Placement::Indent => "Text.handleTab",
         Placement::Outdent => "Text.handleUntab",

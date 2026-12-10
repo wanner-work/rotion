@@ -290,6 +290,8 @@ fn multi_block_indent_outdent_and_duplicate() {
         map.block("root").unwrap().content_ids().collect::<Vec<_>>(),
         ["a", "b", "c", "d"]
     );
+    // Outdenting a top-level block is a silent no-op, not an error (issue #2).
+    assert!(matches!(actions::outdent(&map, &ctx, &["b"]), Err(crate::ModelError::NoOp(_))));
     map.apply_operations(&outdent.inverse).unwrap();
     assert_eq!(
         map.block("a").unwrap().content_ids().collect::<Vec<_>>(),
