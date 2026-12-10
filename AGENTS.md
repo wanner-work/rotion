@@ -20,3 +20,9 @@ bump MINOR instead.
 Start releases, but never monitor, poll, watch or wait for the GitHub Actions
 release workflow. Once the release script has pushed the version commit and
 tag, report that the release was triggered and provide the Actions URL.
+
+## Website deployment
+
+Pushing to `main` automatically triggers the website's production deployment.
+Do not run an additional manual deployment (for example, `vercel deploy`) and
+do not monitor, poll, watch or wait for the deployment.
