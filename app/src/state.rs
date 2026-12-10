@@ -137,6 +137,8 @@ pub struct AppState {
     pub tab_drag: Option<crate::titlebar::TabDrag>,
     /// The sync indicator's details popover.
     pub sync_info: bool,
+    /// Window-local, delayed server refresh animation.
+    pub sync_progress: crate::sync_progress::SyncProgress,
     /// A running cache rebuild of a page and its subpages.
     pub rebuild: Option<Rebuild>,
     /// When the last write was acknowledged or the last poll landed.

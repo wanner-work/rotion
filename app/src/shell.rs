@@ -130,6 +130,7 @@ fn page_panel(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
         .motion(rune::Spring::new(0.24, 0.0))
         .child(panel_header(s, pal))
         .child(crate::page_host::page_view(s, cx, pal).grow(1.0).min_h(0.0))
+        .child(crate::sync_progress::view(s, pal))
         // Find on page floats over the page's top right corner, below the header.
         .children(crate::page_find::bar(s, pal).map(|bar| bar.pin(None, Some(52.0), Some(14.0), None)))
 }

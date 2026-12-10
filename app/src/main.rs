@@ -42,6 +42,7 @@ mod windows;
 mod writes;
 
 mod sync;
+mod sync_progress;
 #[cfg(test)]
 mod shell_tests;
 
@@ -248,6 +249,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.refresh_flattened();
     changed |= s.advance_timers(now, tx);
     changed |= shell::poll_sync_spinner(s, now, tx);
+    changed |= sync_progress::poll(s, now, tx);
     changed |= sidebar_dnd::poll(s, now, tx);
     changed |= updater::poll(s, now, tx);
     changed

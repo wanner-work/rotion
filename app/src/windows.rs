@@ -1008,6 +1008,7 @@ fn poll_second(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= s.drain_editor_effects(tx);
     changed |= s.drain_quick_find(tx);
     changed |= s.refresh_flattened();
+    changed |= crate::sync_progress::poll(s, now, tx);
     if let Some(due) = s.toasts.advance(now) {
         changed = true;
         tx.wake_at(due);

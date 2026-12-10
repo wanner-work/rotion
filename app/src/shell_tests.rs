@@ -10,6 +10,43 @@ fn runtime() -> Runtime<AppState> {
 }
 
 #[test]
+fn server_refresh_bar_is_delayed_and_does_not_move_the_page() {
+    let mut rt = runtime();
+    let before = rt.find("page-header").unwrap();
+    rt.update(|s, tx| {
+        s.sync.jobs.insert(900, crate::sync::JobKind::SyncRecords(vec!["page-home".into()]));
+        crate::sync_progress::poll(s, 0.0, tx);
+    });
+    rt.frame(0.0);
+    assert!(rt.find("sync-progress-sweep").is_none());
+    rt.update(|s, tx| { crate::sync_progress::poll(s, 0.5, tx); });
+    rt.frame(0.5);
+    assert!(rt.find("sync-progress-sweep").is_some());
+    assert_eq!(rt.find("page-header").unwrap(), before);
+    rt.update(|s, tx| {
+        s.sync.jobs.clear();
+        crate::sync_progress::poll(s, 1.0, tx);
+    });
+    rt.frame(1.0);
+    assert!(rt.find("sync-progress-sweep").is_some(), "kept during fade-out");
+    rt.update(|s, tx| { crate::sync_progress::poll(s, 1.3, tx); });
+    rt.frame(1.3);
+    assert!(rt.find("sync-progress-sweep").is_none());
+}
+
+#[test]
+fn pending_writes_alone_do_not_show_the_server_refresh_bar() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.wq.pending = 2;
+        crate::sync_progress::poll(s, 0.0, tx);
+        crate::sync_progress::poll(s, 1.0, tx);
+    });
+    rt.frame(1.0);
+    assert!(rt.find("sync-progress-sweep").is_none());
+}
+
+#[test]
 fn quick_find_focuses_input_and_lists_recent_pages() {
     let mut rt = runtime();
     rt.update(menu_quick_find);
