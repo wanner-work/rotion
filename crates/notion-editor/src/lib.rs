@@ -37,6 +37,11 @@ impl EditorMut<'_> {
         if self.env.read_only {
             return;
         }
+        if self.editor.focused && !content.files().is_empty() {
+            let anchor = self.editor.selection.as_ref().and_then(|s| match s { input::Selection::Text { block, .. } => Some(block.clone()), input::Selection::Cross { focus_block, .. } => Some(focus_block.clone()), input::Selection::Blocks(ids) => ids.last().cloned() });
+            self.on_drop_files(content.files(), anchor.as_deref(), tx);
+            return;
+        }
         if self.editor.table_cell.is_some() {
             let handled = table::paste(EditorMut {editor:self.editor, records:self.records, env:self.env.clone()}, content.text(), tx.clock());
             if !handled {
@@ -48,6 +53,29 @@ impl EditorMut<'_> {
         }
         if !self.editor.focused { return; }
         input::paste(self, content, tx.clock());
+        tx.instant();
+    }
+    /// Insert local files after a block, or at the end of this page.
+    pub fn on_drop_files(mut self, files: &[PathBuf], after: Option<&str>, tx: &mut rune::Tx) {
+        if self.env.read_only { return; }
+        let page = self.editor.page_id.clone();
+        let mut anchor = after.map(str::to_owned).or_else(|| self.records.block(&page).and_then(|p| p.content_ids().last().map(str::to_owned)));
+        for path in files {
+            if !path.is_file() {
+                self.editor.effects.push(EditorEffect::Toast("Only files can be uploaded, not folders".into()));
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            match notion_model::actions::create_attachment(self.records, &self.env.ctx, &page, anchor.as_deref(), &name) {
+                Ok((action, id)) => {
+                    if input::apply(&mut self, action, true, tx.clock()) {
+                        self.editor.effects.push(EditorEffect::UploadImage { block_id: id.clone(), path: path.clone() });
+                        anchor = Some(id);
+                    }
+                }
+                Err(e) => self.editor.effects.push(EditorEffect::Toast(e.to_string())),
+            }
+        }
         tx.instant();
     }
     /// Forward Rune's application-level IME events for the active page.

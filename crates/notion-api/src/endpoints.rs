@@ -567,6 +567,7 @@ impl Client {
         file_name: &str,
         data: Vec<u8>,
     ) -> Result<(), Error> {
+        if self.is_read_only() { return Err(Error::ReadOnly); }
         let url = signed_upload
             .get("signedUploadPostUrl")
             .and_then(|u| u.as_str())

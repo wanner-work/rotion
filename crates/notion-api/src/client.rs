@@ -30,6 +30,7 @@ pub(crate) const WRITE_ENDPOINTS: &[&str] = &[
     "saveTransactionsFanout",
     "saveTransactionsMain",
     "setBookmarkMetadata",
+    "getUploadSpaceFileUrl",
 ];
 
 const MAX_429_RETRIES: u32 = 3;

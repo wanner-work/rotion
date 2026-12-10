@@ -85,6 +85,16 @@ drawings load from notion.so through the icon cache and are not in the repo. Sce
 Image icons come from the app's icon cache through `EditorHooks::icon` (decoded at 24 or 80 pt).
 Scene `page-icon-image` shows an image icon offline; tests: `cargo test -p notion-editor icon`.
 
+Local images, PDFs and other files can be dropped onto a block (insert after it) or
+the page background (append); multiple files keep their order. Files copied in Finder
+can also be pasted into the focused editor. The editor creates undoable pending embeds;
+`app/src/uploads.rs` uploads on worker threads through `getUploadSpaceFileUrl` and the
+presigned S3 POST, then finalises each block with its attachment URL and file id.
+Failed uploads show a message in the block; drop the file again to retry.
+Folders and files over 512 MB are rejected; Notion's plan limits still apply.
+Upload completion ignores deleted blocks and results from a previous session/workspace.
+Tests: `cargo test -p notion-editor uploads`.
+
 Image blocks (`app/src/image_blocks.rs`, drawn by `crates/notion-editor/src/render/image_view.rs`
 through `EditorHooks::image`) show at Notion's size (`block_width`, `block_aspect_ratio`,
 full width, alignment) with their caption. The disk cache is keyed `img-<block>@<hash>` of what

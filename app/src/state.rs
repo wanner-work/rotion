@@ -19,6 +19,12 @@ use crate::toasts::Toasts;
 
 /// Messages workers send back to the UI thread (drained in `poll`).
 pub enum AppEvent {
+    UploadDone {
+        client: std::sync::Arc<notion_api::Client>,
+        space: String,
+        block: String,
+        result: Result<(String, String, u64), String>,
+    },
     /// The login window completed (or was canceled).
     LoginDone(Result<Session, notion_api::LoginError>),
     /// Launch found a session in the keychain; the same worker goes on loading the store.

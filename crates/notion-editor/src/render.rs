@@ -81,6 +81,7 @@ struct Row {
     url: Option<String>,
     /// A bookmark's description.
     description: Option<String>,
+    upload_status: Option<String>,
     has_children: bool,
     table: Option<table_view::Table>,
     block_color: String,
@@ -300,6 +301,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         source_lengths,
         url,
         description: block.properties()["description"][0][0].as_str().map(str::to_owned),
+        upload_status: block.format()["rotion_upload_status"].as_str().map(str::to_owned),
         has_children: block.content_ids().next().is_some(),
         table,
         block_color: block.format()["block_color"]
@@ -947,6 +949,9 @@ pub(crate) fn view<S: 'static>(
                 tx.instant();
             }
             handled
+        })
+        .on_drop_files(move |s: &mut S, files, tx| {
+            lens(s).on_drop_files(files, None, tx);
         })
         .on_paste_content(move |s: &mut S, content, tx| {
             lens(s).on_paste(content, tx);

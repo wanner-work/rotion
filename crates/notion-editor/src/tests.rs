@@ -926,3 +926,5 @@ fn toggle_headings_from_markdown_and_slash_for_all_levels() {
         assert_eq!(block.format()["toggleable"].as_bool(), Some(true), "{query}");
     }
 }
+
+mod uploads;

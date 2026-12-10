@@ -4,6 +4,8 @@
 //! The scene fixture is one deep json! literal.
 #![recursion_limit = "256"]
 
+mod uploads;
+
 mod activity;
 mod blocks_scene;
 mod db;

@@ -376,6 +376,8 @@ fn save_transactions_blocked_by_kill_switch() {
     assert!(matches!(err, Error::ReadOnly));
     let err = c.set_bookmark_metadata("b-1", "space-1", "https://x.ch/").unwrap_err();
     assert!(matches!(err, Error::ReadOnly));
+    assert!(matches!(c.get_upload_space_file_url("a.png", "image/png", 1, "block", "b", "space-1"), Err(Error::ReadOnly)));
+    assert!(matches!(c.upload_file(&json!({}), "a.png", vec![]), Err(Error::ReadOnly)));
     assert!(t.seen().is_empty());
 }
 

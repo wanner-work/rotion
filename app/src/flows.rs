@@ -25,6 +25,27 @@ impl AppState {
         while let Ok(event) = events.try_recv() {
             changed = true;
             match event {
+                AppEvent::UploadDone { client, space, block, result } => {
+                    if !self.sync.client.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &client))
+                        || self.edit_context().space_id != space || self.read_only() { continue; }
+                    if !self.records.block(&block).is_some_and(|b| b.alive()) { continue; }
+                    match result {
+                        Ok((source, kind, size)) => {
+                            let action = notion_model::actions::finish_attachment(&self.records, &self.edit_context(), &block, &source, &kind, size);
+                            match action {
+                                Ok(action) => {
+                                    if let Err(e) = self.apply_action(&action, tx) { self.error("Upload", e.to_string(), tx); }
+                                    self.blocks_changed(&[block.clone()]);
+                                }
+                                Err(e) => self.error("Upload", e.to_string(), tx),
+                            }
+                        }
+                        Err(e) => {
+                            self.attachment_failed(&block, tx);
+                            self.error("Upload", e, tx);
+                        }
+                    }
+                }
                 AppEvent::LoginDone(Ok(session)) => {
                     self.begin_with_session(session, tx);
                 }
@@ -248,9 +269,7 @@ impl AppState {
                     crate::activity::log(format!("Opened file {}", crate::activity::short(&block_id)));
                     self.open_file(&block_id, tx);
                 }
-                UploadImage { .. } => {
-                    self.toast("Image upload arrives with P3", tx);
-                }
+                UploadImage { block_id, path } => self.upload_attachment(block_id, path, tx),
                 Toast(message) => {
                     // Editor toasts report a command that could not run: keep a record.
                     let page = self.current_page().map(str::to_owned);
