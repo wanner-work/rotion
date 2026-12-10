@@ -780,3 +780,33 @@ fn page_icon_set_change_remove_and_undo() {
     map.apply_with_inverse(&remove.inverse, &ClientId::new()).unwrap();
     assert_eq!(map.block("page").unwrap().icon(), Some("https://example.com/a.png"), "undo restores the icon");
 }
+
+#[test]
+fn later_annotation_from_another_session_overrides_old_removal() {
+    let first = ClientId::from("first-session");
+    let second = ClientId::from("second-session");
+    let third = ClientId::from("third-session");
+    let mut text = CrdtText::with_identity("text", "");
+    text.insert_text(&first, 0, "A promised child is safe").unwrap();
+    let whole = 0..text.len();
+    text.add_annotation(&first, whole.clone(), &Mark::Bold).unwrap();
+    text.remove_annotation(&second, whole.clone(), &Mark::Bold).unwrap();
+    text.add_annotation(&second, whole.clone(), &Mark::Color("yellow_background".into())).unwrap();
+    assert!(!text.range_has_mark(&whole, &Mark::Bold).unwrap());
+
+    // Reload as a new app session, then reapply formatting over a partial selection.
+    let mut text = CrdtText::from_data(&text.to_data()).unwrap();
+    text.add_annotation(&third, 2..10, &Mark::Bold).unwrap();
+    assert!(text.range_has_mark(&(2..10), &Mark::Bold).unwrap());
+    assert!(!text.range_has_mark(&whole, &Mark::Bold).unwrap());
+    text.add_annotation(&third, whole.clone(), &Mark::Bold).unwrap();
+    assert!(text.range_has_mark(&whole, &Mark::Bold).unwrap());
+    assert!(text.range_has_mark(&whole, &Mark::Color("yellow_background".into())).unwrap());
+
+    // A later removal from any session still wins; a later add can enable it again.
+    text.remove_annotation(&first, 2..10, &Mark::Bold).unwrap();
+    assert!(!text.range_has_mark(&(2..10), &Mark::Bold).unwrap());
+    text.add_annotation(&second, 2..10, &Mark::Bold).unwrap();
+    let reloaded = CrdtText::from_data(&text.to_data()).unwrap();
+    assert!(reloaded.range_has_mark(&whole, &Mark::Bold).unwrap());
+}

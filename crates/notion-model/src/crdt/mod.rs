@@ -567,8 +567,10 @@ impl CrdtText {
 
     /// Effective annotation runs. A mark is active on a character only if an
     /// add covers it that no later remove of a matching key covers (J1, J4).
-    /// "Later" is the marker counter within one client; removes win across
-    /// clients, so an undo can suppress the forward add of the session client.
+    /// "Later" follows the Lamport counter across all clients. A new session
+    /// observes existing counters before allocating its own markers; an old
+    /// removal must not suppress every future add from a different session.
+    /// Client id breaks ties deterministically for concurrent markers.
     pub fn spans(&self) -> Vec<Span> {
         let mut seen = FxHashSet::default();
         let mut adds: Vec<(&Annotation, Range<usize>)> = Vec::new();
@@ -594,7 +596,7 @@ impl CrdtText {
                         .k
                         .as_deref()
                         .is_some_and(|key| key_matches(key, &add.a))
-                        && (remove.i.0 != add.i.0 || remove.i.1 > add.i.1)
+                        && (remove.i.1, &remove.i.0) > (add.i.1, &add.i.0)
                 })
                 .map(|(_, range)| range)
                 .collect();

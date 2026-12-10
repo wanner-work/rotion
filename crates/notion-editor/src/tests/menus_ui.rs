@@ -160,3 +160,99 @@ fn slash_catalog_has_bounded_height_and_keyboard_reveals_last_result() {
         .unwrap();
     assert!(first.visible[3] >= 27.0);
 }
+
+#[test]
+fn bold_toggle_works_after_another_session_removed_formatting() {
+    let mut rt = setup();
+    rt.update(|s, _| {
+        let mut text = CrdtText::with_identity("imported-text", "");
+        let old = ClientId::from("old-session");
+        text.insert_text(&old, 0, "abc").unwrap();
+        text.add_annotation(&old, 0..3, &Mark::Bold).unwrap();
+        text.remove_annotation(&old, 0..3, &Mark::Bold).unwrap();
+        let mut record = editable("block", "text", "abc", &[]);
+        record.value["crdt_data"] = text.to_data();
+        s.records.insert(Pointer::block("block", "space"), record);
+        s.editor.records_changed(&["block".into()]);
+        s.editor.selection = Some(input::Selection::Text {
+            block: "block".into(),
+            anchor: 0,
+            focus: 3,
+        });
+    });
+    rt.frame(0.0);
+    send(
+        &mut rt,
+        Key::Command('b'),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        rt.state
+            .records
+            .block("block")
+            .unwrap()
+            .crdt()
+            .unwrap()
+            .range_has_mark(&(0..3), &Mark::Bold)
+            .unwrap()
+    );
+    send(
+        &mut rt,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        !rt.state
+            .records
+            .block("block")
+            .unwrap()
+            .crdt()
+            .unwrap()
+            .range_has_mark(&(0..3), &Mark::Bold)
+            .unwrap()
+    );
+    send(
+        &mut rt,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        rt.state
+            .records
+            .block("block")
+            .unwrap()
+            .crdt()
+            .unwrap()
+            .range_has_mark(&(0..3), &Mark::Bold)
+            .unwrap()
+    );
+    send(
+        &mut rt,
+        Key::Command('b'),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        !rt.state
+            .records
+            .block("block")
+            .unwrap()
+            .crdt()
+            .unwrap()
+            .range_has_mark(&(0..3), &Mark::Bold)
+            .unwrap()
+    );
+    assert_eq!(value(&rt.state, "block"), "abc");
+}
