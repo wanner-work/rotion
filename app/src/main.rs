@@ -10,6 +10,7 @@ mod db;
 mod diagnostics;
 mod file_blocks;
 mod flows;
+mod fonts;
 mod fuzzy;
 mod icon_view;
 mod image_blocks;

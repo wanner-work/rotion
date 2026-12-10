@@ -66,6 +66,7 @@ impl AppState {
         std::thread::Builder::new()
             .name("notion-startup".into())
             .spawn(move || {
+                crate::fonts::prepare_editor_fonts();
                 match keychain::load_session() {
                     // Straight on to the store in this thread: no round trip through the UI
                     // thread, and no keychain write for a session that is already stored.
@@ -498,6 +499,7 @@ fn spawn_startup(
 
 /// Everything blocking for a session (store, records, kv), off the UI thread, as one event.
 fn load_startup(session: Session) -> AppEvent {
+    crate::fonts::prepare_editor_fonts();
     let store = notion_store::user_dir(&session.user_id)
         .as_deref()
         .and_then(|dir| Store::open(dir).ok());
