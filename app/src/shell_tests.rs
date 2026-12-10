@@ -602,3 +602,37 @@ fn database_row_breadcrumb_skips_owned_inline_database_and_layout() {
     assert_eq!(chain[0], ("page-home".into(), "Home".into()));
     assert_eq!(chain.len(), 2);
 }
+
+#[test]
+fn database_row_breadcrumb_keeps_embedding_context_on_nested_pages() {
+    use crate::tabs::Location;
+    for mode in 0..3 {
+        let mut rt = runtime();
+        rt.state.records.apply_operations(&[
+            notion_model::Operation::update(notion_model::Pointer::new("block", "b-child", None), serde_json::json!({"parent_id":"row-1","parent_table":"block"})),
+        ]).unwrap();
+        crate::flows::set_tab_location(&mut rt.state, Location::Page("page-home".into()));
+        rt.update(|s, tx| s.open_location(Location::Page("row-1".into()), false, tx));
+        rt.update(move |s, tx| {
+            if mode == 2 {
+                s.open_location_background(Location::Page("b-child".into()), tx);
+            } else {
+                s.open_location(Location::Page("b-child".into()), mode == 1, tx);
+            }
+        });
+        if mode == 2 { rt.state.tabs.active = rt.state.tabs.tabs.len() - 1; }
+        let entry = rt.state.tabs.active_tab().unwrap().current().unwrap();
+        assert_eq!(entry.database_origin.as_deref(), Some("page-home"));
+        let chain = shell::breadcrumb_chain(&rt.state, "b-child");
+        assert_eq!(chain.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["page-home", "row-1", "b-child"]);
+        assert_eq!(chain[0].1, "Home");
+        let (x, y) = {
+            rt.frame(0.1);
+            rt.find("crumb-page-home").expect("embedding page crumb")
+        };
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        assert_eq!(rt.state.active_location(), Some(Location::Page("page-home".into())), "tab mode {mode}");
+    }
+}

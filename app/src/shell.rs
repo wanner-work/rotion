@@ -223,6 +223,12 @@ pub(crate) fn containing_page(s: &AppState, id: &str) -> Option<String> {
     None
 }
 
+/// Match a context page to the collection at any level of a nested breadcrumb.
+pub(crate) fn page_embeds_collection(s: &AppState, page: &str, collection: &str) -> bool {
+    crate::sidebar_tree::inline_dbs(&s.records, page).iter()
+        .any(|id| crate::db::collection_id(&s.records, id).as_deref() == Some(collection))
+}
+
 /// Follow database rows through their collection back to the owning database block.
 pub(crate) fn breadcrumb_chain(s: &AppState, id: &str) -> Vec<(String, String)> {
     let origin = s.tabs.active_tab().and_then(|tab| tab.current())
@@ -248,7 +254,7 @@ fn breadcrumb_chain_with_origin(s: &AppState, id: &str, origin: Option<&str>) ->
         chain.push((block_id.clone(), if title.is_empty() { "New page".into() } else { title }));
         let parent = record.value["parent_id"].as_str();
         current = if record.value["parent_table"] == "collection" {
-            origin.filter(|_| block_id == id).map(str::to_owned).or_else(|| parent.and_then(|id| {
+            origin.filter(|page| parent.is_some_and(|collection| page_embeds_collection(s, page, collection))).map(str::to_owned).or_else(|| parent.and_then(|id| {
                 s.records.get("collection", id)
                     .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned))
                     // Older caches can omit collection parent metadata. Use a known DB

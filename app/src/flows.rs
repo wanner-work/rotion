@@ -652,20 +652,27 @@ impl AppState {
         tx.instant();
     }
 
-    /// Only use the current page as context when it actually embeds this collection.
+    /// Preserve the embedding context when navigating into a row's child pages.
     fn database_origin_for(&self, location: &Location) -> Option<String> {
-        let row = self.records.get("block", location.page_id())?;
-        if row.value["parent_table"] != "collection" { return None; }
-        let collection = row.value["parent_id"].as_str()?;
         let current = self.tabs.active_tab()?.current()?;
         if current.location == *location { return current.database_origin.clone(); }
         let source = current.location.page_id();
+        let mut ancestor = location.page_id().to_owned();
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(ancestor.clone()) && visited.len() <= 20 {
+            if ancestor == source { return current.database_origin.clone(); }
+            let Some(record) = self.records.get("block", &ancestor) else { break };
+            if record.value["parent_table"].as_str().is_some_and(|t| t != "block") { break; }
+            let Some(parent) = record.value["parent_id"].as_str() else { break };
+            ancestor = parent.to_owned();
+        }
+        let row = self.records.get("block", location.page_id())?;
+        if row.value["parent_table"] != "collection" { return None; }
+        let collection = row.value["parent_id"].as_str()?;
         let page = if current.location.is_db() {
             crate::shell::containing_page(self, source)?
         } else { source.to_owned() };
-        let matches = crate::sidebar_tree::inline_dbs(&self.records, &page).iter()
-            .any(|id| crate::db::collection_id(&self.records, id).as_deref() == Some(collection));
-        matches.then_some(page)
+        crate::shell::page_embeds_collection(self, &page, collection).then_some(page)
     }
 
     /// A page that is actually a database opens the database view.
