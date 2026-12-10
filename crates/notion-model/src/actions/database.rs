@@ -391,3 +391,32 @@ mod value_tests {
         assert!(edit_database_property(&map,&ctx,PAGE,"d~yZ","set",json!([]),None).is_err());
     }
 }
+
+/// Update one view-specific column width without disturbing order or hidden properties.
+pub fn resize_database_column(
+    map: &RecordMap,
+    ctx: &EditContext,
+    view: &str,
+    property: &str,
+    width: f32,
+) -> Result<Action> {
+    let pointer = Pointer::new("collection_view", view, Some(ctx.space_id.clone()));
+    let record = map.get("collection_view", view)
+        .ok_or_else(|| ModelError::MissingRecord(pointer.clone()))?;
+    if record.space_id().is_some_and(|space| space != ctx.space_id) {
+        return Err(ModelError::Unavailable("cross-workspace edit"));
+    }
+    if !width.is_finite() || property.is_empty() {
+        return Err(ModelError::Unavailable("invalid database column width"));
+    }
+    let mut properties = record.value["format"]["table_properties"].as_array().cloned().unwrap_or_default();
+    let width = width.clamp(60.0, 2000.0);
+    if let Some(entry) = properties.iter_mut().find(|entry| entry["property"] == property) {
+        entry["width"] = json!(width);
+    } else {
+        properties.push(json!({"property":property, "visible":true, "width":width}));
+    }
+    build(map, ctx, "CollectionView.resizeColumn", vec![
+        Operation::new(pointer, &["format"], "update", json!({"table_properties":properties})),
+    ], &[], CaretHint::Keep)
+}

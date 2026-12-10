@@ -180,3 +180,35 @@ fn table_dates_and_system_times_share_page_property_formatting() {
         assert_eq!(cell(&records,"row-2",&column),Cell::Date(String::new()));
     }
 }
+
+#[test]
+fn column_resize_preserves_view_settings_and_round_trips_undo() {
+    use notion_model::{ClientId, actions::{EditContext, resize_database_column}};
+    let mut records = db_records();
+    let ctx = EditContext::new("space-1", "user-1", ClientId::new(), 1);
+    let before = records.get("collection_view", "view-1").unwrap().value.clone();
+    let action = resize_database_column(&records, &ctx, "view-1", "title", 420.0).unwrap();
+    assert_eq!(action.transaction.operations.len(), 1);
+    action.apply(&mut records).unwrap();
+    assert_eq!(columns(&records, "db-1", "view-1")[0].width, 420.0);
+    let properties = records.get("collection_view", "view-1").unwrap().value["format"]["table_properties"].as_array().unwrap();
+    let old_properties = before["format"]["table_properties"].as_array().unwrap();
+    assert_eq!(&properties[..old_properties.len()], old_properties);
+    assert_eq!(properties.last().unwrap()["property"], "title");
+    records.apply_operations(&action.inverse).unwrap();
+    assert_eq!(records.get("collection_view", "view-1").unwrap().value, before);
+
+    let action = resize_database_column(&records, &ctx, "view-1", "S:t", 220.0).unwrap();
+    action.apply(&mut records).unwrap();
+    assert_eq!(columns(&records, "db-1", "view-1")[1].width, 220.0);
+    let saved = records.get("collection_view", "view-1").unwrap().value["format"]["table_properties"].as_array().unwrap();
+    assert_eq!(saved.len(), old_properties.len());
+    assert_eq!(saved[1], old_properties[1]);
+    assert_eq!(saved.last(), old_properties.last());
+    for width in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(resize_database_column(&records, &ctx, "view-1", "title", width).is_err());
+    }
+    let action = resize_database_column(&records, &ctx, "view-1", "S:t", -10.0).unwrap();
+    action.apply(&mut records).unwrap();
+    assert_eq!(columns(&records, "db-1", "view-1")[1].width, 60.0);
+}

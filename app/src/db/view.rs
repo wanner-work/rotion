@@ -30,7 +30,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
     let state = s.db.get(block_id).cloned().unwrap_or_default();
     let views = super::view_ids(&s.records, block_id);
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
-    let columns = super::columns(&s.records, block_id, &view_id);
+    let columns = super::resize::columns(s, block_id, &view_id);
     let non_table = s
         .records
         .get("collection_view", &view_id)
@@ -140,7 +140,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .iter()
         .map(|column| {
             let label = column.name.clone();
-            row()
+            let mut cell = row()
                 .key(format!("{kp}db-col-{}", column.id))
                 .w(column.width)
                 .h_full()
@@ -152,13 +152,30 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                         .font(T::CHROME_SMALL)
                         .color(pal.text_muted)
                         .truncate(),
-                )
-
+                );
+            if !s.read_only() {
+                let block = block_id.to_owned();
+                let view = view_id.clone();
+                let property = column.id.clone();
+                cell = cell.child(
+                    row().key(format!("{kp}db-resize-{}", column.id))
+                        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                        .w(8.0).justify_center()
+                        .hover_group().hover_group_pointer()
+                        .cursor(rune::Cursor::ResizeColumn).drag_threshold(0.0)
+                        .child(row().w(2.0).h_full().fill(pal.accent).group_opacity(0.0, 1.0))
+                        .on_drag(move |s: &mut AppState, event, tx| {
+                            super::resize::drag(s, &block, &view, &property, event, tx);
+                        }),
+                );
+            }
+            cell
         })
         .collect();
 
     // Columns keep their widths. Inside the sideways scroller a full-width table is at least
     // as wide as the view (max-content, min-width 100%) and scrolls when the columns need more.
+    let table_width = columns.iter().map(|column| column.width).sum::<f32>() + 2.0 * CARD_INSET + 2.0;
     let table_base = col()
         .key(format!("{kp}db-table"))
         .w_full();
@@ -175,7 +192,7 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 // sit in a rounded card inside it, split by hairlines.
                 col()
                 .key(format!("{kp}db-frame"))
-                .w_full()
+                .w_full().min_w(table_width)
                 .radius(10.0)
                 .border(1.0, pal.table_frame_border)
                 .fill(pal.table_frame_bg)
@@ -293,7 +310,7 @@ fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let views = super::view_ids(&s.records, block_id);
     let Some(state) = s.db.get(block_id) else { return row().w_full().h(ROW_H) };
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
-    let columns = super::columns(&s.records, block_id, &view_id);
+    let columns = super::resize::columns(s, block_id, &view_id);
     let owned = row_id.to_owned(); let menu_block = block_id.to_owned();
     let active = s.db_menu.as_ref().is_some_and(|m| m.page == row_id);
     // Rows split by hairlines; the whole row lights up faintly on hover, the clickable cell

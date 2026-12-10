@@ -6,6 +6,7 @@ pub mod interactions;
 pub mod menu;
 pub mod properties;
 pub mod properties_scene;
+pub mod resize;
 
 use notion_model::RecordMap;
 
@@ -67,6 +68,7 @@ impl Cell {
 #[derive(Clone, Default)]
 pub struct DbState {
     pub view_index: usize,
+    pub resize: Option<resize::Resize>,
     /// Row block ids in query order.
     pub rows: Vec<String>,
     /// Only optimistic edits need client ordering; settled queries keep server order.
@@ -156,7 +158,8 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
                 id: id.clone(),
                 name: spec["name"].as_str().unwrap_or("Name").to_owned(),
                 kind: ColumnKind::Title,
-                width: 280.0,
+                width: properties.iter().find(|p| p["property"] == id.as_str())
+                    .and_then(|p| p["width"].as_f64()).unwrap_or(280.0).clamp(60.0, 2000.0) as f32,
                 options: Vec::new(),
             });
             seen.push(id.clone());
@@ -201,7 +204,7 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
             id: id.to_owned(),
             name: spec["name"].as_str().unwrap_or_default().to_owned(),
             kind,
-            width: property["width"].as_f64().unwrap_or(180.0) as f32,
+            width: property["width"].as_f64().unwrap_or(180.0).clamp(60.0, 2000.0) as f32,
             options,
         });
         seen.push(id.to_owned());

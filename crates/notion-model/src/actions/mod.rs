@@ -1,7 +1,7 @@
 //! Transaction builders. The input RecordMap is never modified.
 
 mod database;
-pub use database::{create_database_page, edit_database_property};
+pub use database::{create_database_page, edit_database_property, resize_database_column};
 mod favorites;
 mod sidebar;
 pub use sidebar::{SIDEBAR_DROP_ACTION, SidebarParent, SidebarPosition, move_sidebar_page, reorder_favorite, sidebar_parent};
