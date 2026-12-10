@@ -167,8 +167,8 @@ pub(super) fn view<S: 'static>(
     row().w_full().child(card)
 }
 
-/// A turning arc while the file downloads.
-fn spinner(size: f32, color: rune::Color) -> El {
+/// A turning arc while a file uploads or downloads.
+pub(super) fn spinner(size: f32, color: rune::Color) -> El {
     static ARC: rune::Icon = rune::Icon {
         name: "file-loading-arc",
         view: 16.0,

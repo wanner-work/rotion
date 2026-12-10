@@ -359,3 +359,53 @@ fn enter_after_media_continues_in_a_new_paragraph() {
         assert_eq!(value(&rt.state, ids[1]), "Continue");
     }
 }
+
+#[test]
+fn uploading_keeps_the_media_frame_and_disables_a_second_picker() {
+    for kind in ["image", "file"] {
+        let file = LocalFile::new("photo.png");
+        let mut rt = slash_media(kind);
+        let frame = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("attachment-upload-block"))
+                .unwrap()
+        };
+        let before = frame(&rt);
+        let at = rt.find("attachment-upload-block").unwrap();
+        rt.drop_files(vec![file.0.clone()], Some(at));
+        rt.frame(0.3);
+        let pending = frame(&rt);
+        assert_eq!(
+            pending.rect, before.rect,
+            "upload preserves position and dimensions"
+        );
+        assert_eq!(pending.radius, before.radius);
+        assert_eq!(pending.border_color, before.border_color);
+        assert_eq!(pending.role, "progressbar");
+        assert!(rt.find("attachment-upload-spinner-block").is_some());
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(0.4);
+        assert!(
+            rt.file_dialog().is_none(),
+            "pending upload must not open another picker"
+        );
+
+        rt.update(|s, _| {
+            notion_model::actions::fail_attachment(&s.records, &s.env.ctx, "block")
+                .unwrap()
+                .apply(&mut s.records)
+                .unwrap();
+            s.editor.records_changed(&["block".into()]);
+        });
+        rt.frame(0.6);
+        let failed = frame(&rt);
+        assert_eq!(
+            failed.rect, before.rect,
+            "failure also keeps the same frame"
+        );
+        assert!(rt.find("attachment-upload-spinner-block").is_none());
+        assert_eq!(failed.role, "button");
+    }
+}

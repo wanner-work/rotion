@@ -9,9 +9,29 @@ pub(super) fn placeholder<S: 'static>(
     read_only: bool,
 ) -> El {
     let image = r.kind == "image";
-    let label = if r.upload_status.as_deref() == Some("failed") {
-        "Upload failed — click to try again".to_owned()
-    } else if image { "Add an image".to_owned() } else { "Add a file".to_owned() };
+    let pending = r.upload_status.as_deref() == Some("pending");
+    let label = if pending {
+        let name = r
+            .segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<String>();
+        if name.is_empty() {
+            "Uploading…".to_owned()
+        } else {
+            format!("Uploading {name}…")
+        }
+    } else if r.upload_status.as_deref() == Some("failed") {
+        if r.kind == "embed" {
+            "Upload failed — drop the file again to retry".to_owned()
+        } else {
+            "Upload failed — click to try again".to_owned()
+        }
+    } else if image {
+        "Add an image".to_owned()
+    } else {
+        "Add a file".to_owned()
+    };
     let mut area = row()
         .key(format!("attachment-upload-{}", r.id))
         .w_full()
@@ -34,7 +54,14 @@ pub(super) fn placeholder<S: 'static>(
                 .min_w(0.0)
                 .truncate(),
         );
-    if !read_only {
+    if pending {
+        area = area.role("progressbar").label(label.clone()).child(
+            super::file_view::spinner(16.0, p.text_muted)
+                .key(format!("attachment-upload-spinner-{}", r.id))
+                .label("Uploading"),
+        );
+    }
+    if !read_only && !pending && r.kind != "embed" {
         let id = r.id.clone();
         area = area
             .role("button")
