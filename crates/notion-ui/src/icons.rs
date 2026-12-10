@@ -62,6 +62,7 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("HEADING_1", &HEADING_1),
     ("HEADING_2", &HEADING_2),
     ("HEADING_3", &HEADING_3),
+    ("HEADING_4", &HEADING_4),
     ("HOUSE", &HOUSE),
     ("IMAGE", &IMAGE),
     ("INFO", &INFO),
@@ -335,6 +336,12 @@ pub static HEADING_3: Icon = Icon {
     name: "lucide-heading-3",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h8" /> <path d="M4 18V6" /> <path d="M12 18V6" /> <path d="M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2" /> <path d="M17 17.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2" /></g>"#,
+};
+
+pub static HEADING_4: Icon = Icon {
+    name: "lucide-heading-4",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18V6" /> <path d="M17 10v3a1 1 0 0 0 1 1h3" /> <path d="M21 10v8" /> <path d="M4 12h8" /> <path d="M4 18V6" /></g>"#,
 };
 
 pub static HOUSE: Icon = Icon {

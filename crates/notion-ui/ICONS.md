@@ -71,7 +71,7 @@ All names are `notion_ui::icons::<NAME>`; `icons::ALL` lists them at runtime
 | Files & pages | `FILE` `FILE_TEXT` `FILE_PLUS` `FOLDER` `FOLDER_OPEN` `IMAGE` `BOOKMARK` `STAR` `LINK` `LINK_2` `EXTERNAL_LINK` `MESSAGE_SQUARE_PLUS` `LOCK` |
 | People & workspace | `USER` `USERS` `AT_SIGN` `SMILE` `CALENDAR` `TABLE` `DATABASE` `KEYBOARD` `COMMAND` `PALETTE` |
 | Status | `INFO` `CIRCLE_ALERT` `CIRCLE_CHECK` `WIFI_OFF` `CLOUD_OFF` |
-| Text & blocks | `TYPE` `HEADING_1` `HEADING_2` `HEADING_3` `BOLD` `ITALIC` `UNDERLINE` `STRIKETHROUGH` `CODE` `QUOTE` `LIST` `LIST_ORDERED` `LIST_TODO` `SQUARE` `SQUARE_CHECK` `LIGHTBULB` |
+| Text & blocks | `TYPE` `HEADING_1` `HEADING_2` `HEADING_3` `HEADING_4` `BOLD` `ITALIC` `UNDERLINE` `STRIKETHROUGH` `CODE` `QUOTE` `LIST` `LIST_ORDERED` `LIST_TODO` `SQUARE` `SQUARE_CHECK` `LIGHTBULB` |
 
 ## Glyph → icon mapping (editor)
 
@@ -99,7 +99,7 @@ Slash-menu item icons (15–16 pt, `pal.text_muted`):
 | Command | Icon |
 |---|---|
 | Text | `TYPE` |
-| Heading 1 / 2 / 3 | `HEADING_1` / `HEADING_2` / `HEADING_3` |
+| Heading 1 / 2 / 3 / 4 | `HEADING_1` / `HEADING_2` / `HEADING_3` / `HEADING_4` |
 | Bulleted list | `LIST` |
 | Numbered list | `LIST_ORDERED` |
 | To-do list | `SQUARE_CHECK` (or `LIST_TODO` for a list with checks) |

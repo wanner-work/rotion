@@ -946,6 +946,11 @@ pub(crate) fn view<S: 'static>(
                 tx.focus("editor-link-input", false);
             }
             if handled {
+                if let Some(menu) = &lens(s).editor.slash {
+                    if let Some(command) = crate::menus::matches(&menu.query).get(menu.selected) {
+                        tx.scroll_into_view_in(format!("slash-list-{}", menu.block), format!("slash-item-{}", command.kind));
+                    }
+                }
                 tx.instant();
             }
             handled

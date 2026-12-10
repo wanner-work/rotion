@@ -52,42 +52,84 @@ pub(super) fn wrap<S: 'static>(
         )
         .clamp(0.0, 280.0);
     let id = r.id.clone();
-    let mut toolbar = row()
+    let mut toolbar = notion_ui::widgets::floating(p, row().radius(8.0))
         .key("selection-toolbar")
-        .absolute(x, -41.0)
+        .absolute(x, -44.0)
         .h(36.0)
-        .padding(3.0)
-        .radius(6.0)
-        .fill(p.bg)
-        .border(1.0, p.border)
-        .shadow(3.0, 10.0, p.shadow)
+        .padding(4.0)
+        .gap(2.0)
+        .center_y()
         .raise();
     use notion_ui::icons;
     let turn_id = id.clone();
     toolbar = toolbar.child(
         button("toolbar-turn", p)
-            .child(text("Turn into").font(T::CHROME).color(p.text))
+            .gap(6.0)
+            .role("button")
+            .label(format!(
+                "{} — change block type",
+                crate::menus::block_title(&r.kind, r.toggleable)
+            ))
+            .help("Change block type")
+            .child(
+                text(crate::menus::block_title(&r.kind, r.toggleable))
+                    .font(T::CHROME_MEDIUM)
+                    .color(p.text),
+            )
             .child(icons::ic(&icons::CHEVRON_DOWN, 14.0, p.text_muted))
-            .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut S| {
                 lens(s).editor.block_menu = Some(crate::gutter::BlockMenu {
                     id: turn_id.clone(),
                     section: crate::gutter::MenuSection::TurnInto,
                 });
             }),
     );
-    for (icon, key, mark) in [
-        (&icons::BOLD, "toolbar-bold", Mark::Bold),
-        (&icons::ITALIC, "toolbar-italic", Mark::Italic),
-        (&icons::UNDERLINE, "toolbar-underline", Mark::Underline),
-        (&icons::STRIKETHROUGH, "toolbar-strike", Mark::Strikethrough),
-        (&icons::CODE, "toolbar-code", Mark::Code),
+    toolbar = toolbar.child(separator(p));
+    for (icon, key, label, mark) in [
+        (&icons::BOLD, "toolbar-bold", "Bold · ⌘B", Mark::Bold),
+        (
+            &icons::ITALIC,
+            "toolbar-italic",
+            "Italic · ⌘I",
+            Mark::Italic,
+        ),
+        (
+            &icons::UNDERLINE,
+            "toolbar-underline",
+            "Underline · ⌘U",
+            Mark::Underline,
+        ),
+        (
+            &icons::STRIKETHROUGH,
+            "toolbar-strike",
+            "Strikethrough · ⌘⇧S",
+            Mark::Strikethrough,
+        ),
+        (&icons::CODE, "toolbar-code", "Inline code · ⌘E", Mark::Code),
     ] {
         let id = id.clone();
         let range = range.clone();
+        let active = selection_marked(r, &range, &mark);
         toolbar = toolbar.child(
             button(key, p)
-                .child(icons::ic(icon, 16.0, p.text))
-                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+                .w(28.0)
+                .px(0.0)
+                .role("button")
+                .label(label)
+                .help(label)
+                .fill(if active {
+                    p.selection
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(icons::ic(
+                    icon,
+                    15.0,
+                    if active { p.accent } else { p.text_muted },
+                ))
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut S, tx| {
                     crate::input::annotate(
                         &mut lens(s),
                         &id,
@@ -99,12 +141,19 @@ pub(super) fn wrap<S: 'static>(
                 }),
         );
     }
+    toolbar = toolbar.child(separator(p));
     let link_id = id.clone();
     let link_range = range.clone();
     toolbar = toolbar.child(
         button("toolbar-link", p)
-            .child(icons::ic(&icons::LINK, 16.0, p.text))
-            .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
+            .w(28.0)
+            .px(0.0)
+            .role("button")
+            .label("Add link")
+            .help("Add link · ⌘K")
+            .child(icons::ic(&icons::LINK, 15.0, p.text_muted))
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |s: &mut S, tx| {
                 crate::input::open_link(&mut lens(s), &link_id, link_range.clone());
                 tx.focus("editor-link-input", false);
                 tx.instant();
@@ -112,8 +161,23 @@ pub(super) fn wrap<S: 'static>(
     );
     toolbar = toolbar.child(
         button("toolbar-color", p)
-            .child(icons::ic(&icons::PALETTE, 16.0, p.text))
-            .cursor(rune::Cursor::Pointer).on_press(move |s: &mut S| {
+            .w(28.0)
+            .px(0.0)
+            .role("button")
+            .label("Text and background colour")
+            .help("Text and background colour")
+            .fill(if colors_open {
+                p.selection
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(icons::ic(
+                &icons::PALETTE,
+                15.0,
+                if colors_open { p.accent } else { p.text_muted },
+            ))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut S| {
                 let e = lens(s).editor;
                 e.toolbar_color = !e.toolbar_color;
             }),
@@ -142,7 +206,13 @@ pub(super) fn wrap<S: 'static>(
                 .on_press_tx(move |s: &mut S, tx| {
                     let mut state = lens(s);
                     state.editor.toolbar_color = false;
-                    crate::input::annotate(&mut state, &id, range.clone(), mark.clone(), tx.clock());
+                    crate::input::annotate(
+                        &mut state,
+                        &id,
+                        range.clone(),
+                        mark.clone(),
+                        tx.clock(),
+                    );
                     tx.instant();
                 })
         };
@@ -166,11 +236,19 @@ pub(super) fn wrap<S: 'static>(
                 .on_press_tx(move |s: &mut S, tx| {
                     let mut state = lens(s);
                     state.editor.toolbar_color = false;
-                    crate::input::clear_background(&mut state, &clear_id, clear_range.clone(), tx.clock());
+                    crate::input::clear_background(
+                        &mut state,
+                        &clear_id,
+                        clear_range.clone(),
+                        tx.clock(),
+                    );
                     tx.instant();
                 }),
         );
-        for color in notion_ui::NOTION_COLORS.into_iter().filter(|c| *c != "default") {
+        for color in notion_ui::NOTION_COLORS
+            .into_iter()
+            .filter(|c| *c != "default")
+        {
             let value = format!("{color}_background");
             let fill = p.notion_color(&value);
             background_row = background_row.child(swatch(value, Some(fill), p.text));
@@ -243,4 +321,25 @@ fn button(key: &str, p: &Pal) -> El {
         .center()
         .radius(4.0)
         .hover_fill(p.hover)
+}
+
+fn separator(p: &Pal) -> El {
+    row().w(1.0).h(18.0).mx(3.0).fill(p.border)
+}
+
+/// Highlight a format only when it covers the whole model selection.
+fn selection_marked(r: &Row, range: &std::ops::Range<usize>, mark: &Mark) -> bool {
+    let mut offset = 0;
+    let mut found = false;
+    for (segment, len) in r.segments.iter().zip(&r.source_lengths) {
+        let end = offset + len;
+        if offset < range.end && end > range.start {
+            if !segment.marks.contains(mark) {
+                return false;
+            }
+            found = true;
+        }
+        offset = end;
+    }
+    found
 }

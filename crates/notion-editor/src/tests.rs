@@ -928,3 +928,5 @@ fn toggle_headings_from_markdown_and_slash_for_all_levels() {
 }
 
 mod uploads;
+
+mod menus_ui;

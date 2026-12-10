@@ -314,26 +314,25 @@ pub(super) fn block_view<S: 'static>(
     } else { result };
     if let Some(menu) = slash.as_ref().filter(|menu| menu.block == r.id) {
         let options = crate::menus::matches(&menu.query);
-        // Compact menu like Notion's: one line per block type, muted icon + title, a
-        // rounded highlight on the selected row, no section header or descriptions.
+        // One compact row per command. Details live in help, not a second line.
+        let height = options.len().clamp(1, 7) as f32 * 28.0;
         let mut list = col().w_full();
-        let visible = 12;
-        let start = menu.selected.saturating_sub(visible - 1);
-        for (index, item) in options.iter().enumerate().skip(start).take(visible) {
+        for (index, item) in options.iter().enumerate() {
             let selected = index == menu.selected;
-            let (icon, _) = item.presentation();
+            let (icon, description) = item.presentation();
             list = list.child(
                 row()
                     .key(format!("slash-item-{}", item.kind))
+                    .role("button").label(format!("{}: {description}", item.title)).help(description)
                     .w_full()
-                    .h(30.0)
-                    .px(10.0)
-                    .gap(10.0)
+                    .h(28.0)
+                    .px(8.0)
+                    .gap(8.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(4.0)
                     .fill(if selected { p.hover } else { rune::Color::TRANSPARENT })
-                    .child(row().size(18.0, 18.0).center().child(notion_ui::icons::ic(icon, 16.0, p.text_muted)))
-                    .child(text(item.title).font(T::CHROME_LARGE).color(p.text).truncate())
+                    .child(row().size(16.0, 16.0).center().child(notion_ui::icons::ic(icon, 15.0, p.text_muted)))
+                    .child(text(item.title).font(T::CHROME).color(p.text).truncate())
                     .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut S, tx| {
                         crate::input::accept_slash(lens(s), index, tx.clock());
                         if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
@@ -344,12 +343,13 @@ pub(super) fn block_view<S: 'static>(
         if options.is_empty() {
             list = list.child(text("No results").font(T::CHROME).color(p.text_muted).px(10.0).py(6.0));
         }
-        let panel = notion_ui::widgets::floating(p, col().padding(5.0).radius(10.0))
+        let panel = notion_ui::widgets::floating(p, col().padding(4.0).radius(7.0))
             .key("slash-menu")
             .absolute(0.0, 29.0)
-            .w(230.0)
+            .w(220.0)
             .raise()
-            .child(list);
+            .child(col().key(format!("slash-list-{}", r.id)).w_full().h(height)
+                .scroll(rune::ScrollSpec::default()).scroll_edge_fade(8.0).child(list));
         col().w_full().child(result).child(panel)
     } else {
         result
