@@ -533,7 +533,7 @@ impl Client {
         )
     }
 
-    /// POST getUploadSpaceFileUrl: S3 presigned POST data for an upload.
+    /// POST getUploadSpaceFileUrl: presigned POST/PUT data for an upload.
     /// 'record_table'/'record_id' point at the block the file belongs to.
     pub fn get_upload_space_file_url(
         &self,
@@ -555,41 +555,54 @@ impl Client {
         self.post_json("getUploadSpaceFileUrl", &body, &[])
     }
 
-    /// Uploads the file bytes to S3 with the presigned POST data returned by
-    /// get_upload_space_file_url (capture D-upload.json: multipart/form-data,
-    /// all 'fields' first, the file part last, response 204).
-    ///
-    /// Sends only the multipart content-type header to S3 -- no session
-    /// cookies.
+    /// Upload bytes using the method returned by Notion: multipart POST or raw PUT.
+    /// Only upload-specific headers go to storage, never the Notion session cookies.
     pub fn upload_file(
         &self,
         signed_upload: &Value,
         file_name: &str,
+        content_type: &str,
         data: Vec<u8>,
     ) -> Result<(), Error> {
-        if self.is_read_only() { return Err(Error::ReadOnly); }
-        let url = signed_upload
-            .get("signedUploadPostUrl")
-            .and_then(|u| u.as_str())
-            .ok_or_else(|| {
-                Error::BadResponse("upload response missing signedUploadPostUrl".into())
-            })?;
-        let fields = signed_upload
-            .get("fields")
-            .and_then(|f| f.as_object())
-            .ok_or_else(|| Error::BadResponse("upload response missing fields".into()))?;
-        let form_fields: Vec<(String, String)> = fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
-            .collect();
-
-        let boundary = format!("----rotion-{}", uuid::Uuid::new_v4().simple());
-        let body = encode_multipart_form_data(&form_fields, "file", file_name, &data, &boundary);
-        let headers = vec![(
-            "content-type".to_string(),
-            format!("multipart/form-data; boundary={boundary}"),
-        )];
-        let response = self.raw_request(url, Method::Post, headers, Some(body))?;
+        if self.is_read_only() {
+            return Err(Error::ReadOnly);
+        }
+        let kind = signed_upload["type"].as_str();
+        let post_url = signed_upload["signedUploadPostUrl"]
+            .as_str()
+            .filter(|s| !s.is_empty());
+        let put_url = signed_upload["signedPutUrl"]
+            .as_str()
+            .or_else(|| signed_upload["signedUploadPutUrl"].as_str())
+            .filter(|s| !s.is_empty());
+        let (url, method, headers, body) = match (kind, post_url, put_url) {
+            (Some("POST") | None, Some(url), _) => {
+                post_upload(signed_upload, url, file_name, &data)?
+            }
+            (Some("PUT") | None, _, Some(url)) => {
+                put_upload(signed_upload, url, content_type, data)?
+            }
+            _ => {
+                // Useful diagnostics without exposing signed URLs, policy values or credentials.
+                let keys: Vec<_> = signed_upload
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|o| o.keys())
+                    .map(String::as_str)
+                    .collect();
+                let kind = match kind {
+                    Some("POST") => "POST",
+                    Some("PUT") => "PUT",
+                    Some(_) => "unknown",
+                    None => "missing",
+                };
+                return Err(Error::BadResponse(format!(
+                    "unsupported upload response (type: {kind}, fields: {})",
+                    keys.join(", ")
+                )));
+            }
+        };
+        let response = self.raw_request(url, method, headers, Some(body))?;
         match response.status {
             200..=299 => Ok(()),
             status => Err(Error::Http {
@@ -657,4 +670,80 @@ impl Client {
     pub fn save_transactions_main(&self, body: Value) -> Result<Value, Error> {
         self.post_transactions("saveTransactionsMain", &body)
     }
+}
+
+/// Storage headers may be a JSON object, pairs, or named header entries.
+fn upload_headers(value: &Value) -> Result<Vec<(String, String)>, Error> {
+    let bad = || Error::BadResponse("invalid upload headers".into());
+    match value {
+        Value::Null => Ok(Vec::new()),
+        Value::Object(headers) => headers
+            .iter()
+            .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or_else(bad)?.to_owned())))
+            .collect(),
+        Value::Array(headers) => headers
+            .iter()
+            .map(|header| {
+                let pair = if header.is_array() {
+                    (header[0].as_str(), header[1].as_str())
+                } else {
+                    (
+                        header["name"].as_str().or_else(|| header["key"].as_str()),
+                        header["value"].as_str(),
+                    )
+                };
+                Ok((
+                    pair.0.ok_or_else(bad)?.to_owned(),
+                    pair.1.ok_or_else(bad)?.to_owned(),
+                ))
+            })
+            .collect(),
+        _ => Err(bad()),
+    }
+}
+
+type UploadRequest<'a> = (&'a str, Method, Vec<(String, String)>, Vec<u8>);
+
+fn post_upload<'a>(
+    signed: &Value,
+    url: &'a str,
+    file_name: &str,
+    data: &[u8],
+) -> Result<UploadRequest<'a>, Error> {
+    let fields = signed["fields"]
+        .as_object()
+        .ok_or_else(|| Error::BadResponse("upload response missing fields".into()))?;
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|(k, v)| {
+            v.as_str()
+                .map(|v| (k.clone(), v.to_owned()))
+                .ok_or_else(|| Error::BadResponse("invalid upload form field".into()))
+        })
+        .collect::<Result<_, _>>()?;
+    let boundary = format!("----rotion-{}", uuid::Uuid::new_v4().simple());
+    let body = encode_multipart_form_data(&fields, "file", file_name, data, &boundary);
+    let mut headers = upload_headers(&signed["postHeaders"])?;
+    headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+    headers.push((
+        "content-type".into(),
+        format!("multipart/form-data; boundary={boundary}"),
+    ));
+    Ok((url, Method::Post, headers, body))
+}
+
+fn put_upload<'a>(
+    signed: &Value,
+    url: &'a str,
+    content_type: &str,
+    data: Vec<u8>,
+) -> Result<UploadRequest<'a>, Error> {
+    let mut headers = upload_headers(&signed["putHeaders"])?;
+    if !headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+    {
+        headers.push(("content-type".into(), content_type.to_owned()));
+    }
+    Ok((url, Method::Put, headers, data))
 }

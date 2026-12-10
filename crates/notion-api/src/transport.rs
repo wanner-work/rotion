@@ -14,7 +14,7 @@ pub struct HttpRequest {
     pub url: String,
     pub method: Method,
     pub headers: Vec<(String, String)>,
-    /// None for GET, Some(bytes) for POST.
+    /// None for GET, Some(bytes) for POST/PUT.
     pub body: Option<Vec<u8>>,
 }
 
@@ -22,6 +22,7 @@ pub struct HttpRequest {
 pub enum Method {
     Get,
     Post,
+    Put,
 }
 
 impl Method {
@@ -29,6 +30,7 @@ impl Method {
         match self {
             Method::Get => "GET",
             Method::Post => "POST",
+            Method::Put => "PUT",
         }
     }
 }
@@ -111,7 +113,7 @@ impl Default for UreqTransport {
 
 impl Transport for UreqTransport {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
-        // GET and POST builders are different types; branch per method.
+        // GET, POST and PUT builders are different types; branch per method.
         let response = match request.method {
             Method::Get => {
                 let mut builder = self.agent.get(&request.url);
@@ -122,6 +124,13 @@ impl Transport for UreqTransport {
             }
             Method::Post => {
                 let mut builder = self.agent.post(&request.url);
+                for (name, value) in &request.headers {
+                    builder = builder.header(name, value);
+                }
+                builder.send(request.body.as_deref().unwrap_or_default())
+            }
+            Method::Put => {
+                let mut builder = self.agent.put(&request.url);
                 for (name, value) in &request.headers {
                     builder = builder.header(name, value);
                 }

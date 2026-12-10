@@ -93,7 +93,7 @@ impl AppState {
                     return Err("Uploads are disabled in read-only mode".into());
                 }
                 client
-                    .upload_file(&signed, &name, data)
+                    .upload_file(&signed, &name, mime, data)
                     .map_err(|e| e.to_string())?;
                 Ok((
                     source,

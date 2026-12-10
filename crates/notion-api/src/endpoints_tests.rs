@@ -358,7 +358,7 @@ fn upload_posts_multipart_with_fields_then_file() {
             "Content-Type": "image/png"
         }
     });
-    c.upload_file(&signed, "pic.png", b"PNGDATA".to_vec()).unwrap();
+    c.upload_file(&signed, "pic.png", "image/png", b"PNGDATA".to_vec()).unwrap();
     assert_eq!(t.seen().len(), 1);
 }
 
@@ -377,7 +377,7 @@ fn save_transactions_blocked_by_kill_switch() {
     let err = c.set_bookmark_metadata("b-1", "space-1", "https://x.ch/").unwrap_err();
     assert!(matches!(err, Error::ReadOnly));
     assert!(matches!(c.get_upload_space_file_url("a.png", "image/png", 1, "block", "b", "space-1"), Err(Error::ReadOnly)));
-    assert!(matches!(c.upload_file(&json!({}), "a.png", vec![]), Err(Error::ReadOnly)));
+    assert!(matches!(c.upload_file(&json!({}), "a.png", "image/png", vec![]), Err(Error::ReadOnly)));
     assert!(t.seen().is_empty());
 }
 
@@ -452,4 +452,155 @@ fn per_space_calls_override_active_space_without_mutating_it() {
     c.get_signed_file_urls_for_space("space-3", &[]).unwrap();
     assert_eq!(fake::header_of(&t.seen_at(2), "x-notion-space-id").as_deref(), Some("space-3"));
     assert_eq!(c.space_id().as_deref(), Some("space-1"));
+}
+
+#[test]
+fn upload_puts_raw_bytes_and_preserves_storage_headers_without_session() {
+    for key in ["signedPutUrl", "signedUploadPutUrl"] {
+        for headers in [
+            json!({"x-amz-server-side-encryption": "AES256"}),
+            json!([["x-amz-server-side-encryption", "AES256"]]),
+            json!([{"name": "x-amz-server-side-encryption", "value": "AES256"}]),
+        ] {
+            let (c, t) = client();
+            t.push_fn(|req| {
+                assert_eq!(req.method, Method::Put);
+                assert_eq!(req.url, "https://storage.example.com/file?signature=secret");
+                assert_eq!(req.body.as_deref(), Some(b"raw image bytes".as_slice()));
+                assert_eq!(
+                    fake::header_of(req, "content-type").as_deref(),
+                    Some("image/jpeg")
+                );
+                assert_eq!(
+                    fake::header_of(req, "x-amz-server-side-encryption").as_deref(),
+                    Some("AES256")
+                );
+                assert!(fake::header_of(req, "cookie").is_none());
+                assert!(fake::header_of(req, "authorization").is_none());
+                HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: vec![],
+                }
+            });
+            let signed = json!({"type":"PUT", (key): "https://storage.example.com/file?signature=secret", "putHeaders":headers});
+            c.upload_file(
+                &signed,
+                "photo.jpg",
+                "image/jpeg",
+                b"raw image bytes".to_vec(),
+            )
+            .unwrap();
+            assert_eq!(t.seen().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn upload_preserves_signed_content_type_and_post_headers() {
+    let (c, t) = client();
+    t.push_fn(|req| {
+        assert_eq!(req.method, Method::Put);
+        assert_eq!(
+            fake::header_of(req, "Content-Type").as_deref(),
+            Some("application/octet-stream")
+        );
+        assert_eq!(req.headers.len(), 1);
+        HttpResponse {
+            status: 204,
+            headers: vec![],
+            body: vec![],
+        }
+    });
+    c.upload_file(&json!({"type":"PUT","signedPutUrl":"https://storage.example.com/file","putHeaders":{"Content-Type":"application/octet-stream"}}), "f", "image/png", vec![1]).unwrap();
+
+    t.push_fn(|req| {
+        assert_eq!(req.method, Method::Post);
+        assert_eq!(
+            fake::header_of(req, "x-amz-test").as_deref(),
+            Some("required")
+        );
+        assert!(
+            fake::header_of(req, "content-type")
+                .unwrap()
+                .starts_with("multipart/form-data; boundary=")
+        );
+        HttpResponse {
+            status: 204,
+            headers: vec![],
+            body: vec![],
+        }
+    });
+    c.upload_file(&json!({"type":"POST","signedUploadPostUrl":"https://storage.example.com/","fields":{},"postHeaders":[["x-amz-test","required"]]}), "f", "image/png", vec![1]).unwrap();
+}
+
+#[test]
+fn malformed_upload_response_never_falls_back_to_get_or_leaks_signed_values() {
+    for response in [
+        json!({"type":"PUT", "signedGetUrl":"secret-download-url", "signedToken":"secret-token"}),
+        json!({"type":"POST", "signedPutUrl":"secret-put-url"}),
+        json!({"type":"UNKNOWN", "signedUploadPostUrl":"secret-post-url"}),
+        json!({"type":"PUT", "signedPutUrl":"https://storage.example.com", "putHeaders":[["bad"]]}),
+        json!({"type":"POST", "signedUploadPostUrl":"https://storage.example.com", "fields":{"bad":42}}),
+    ] {
+        let (c, t) = client();
+        let err = c
+            .upload_file(&response, "f", "image/png", vec![1])
+            .unwrap_err();
+        assert!(!err.to_string().contains("secret-"));
+        assert!(t.seen().is_empty());
+    }
+}
+
+#[test]
+fn upload_put_uses_the_real_http_transport() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut first_line = String::new();
+        reader.read_line(&mut first_line).unwrap();
+        assert!(first_line.starts_with("PUT /upload?signature=test HTTP/1.1"));
+        let mut headers = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            assert!(!line.is_empty());
+            headers.push(line.to_ascii_lowercase());
+        }
+        assert!(
+            headers
+                .iter()
+                .any(|h| h.trim() == "content-type: image/png")
+        );
+        assert!(
+            !headers
+                .iter()
+                .any(|h| h.starts_with("cookie:") || h.starts_with("authorization:"))
+        );
+        let mut bytes = [0u8; 5];
+        reader.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"\0\x89PNG");
+        reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let c = Client::new(Session::new("must-not-be-sent", "user"), "version");
+    let response =
+        json!({"type":"PUT","signedPutUrl":format!("http://{address}/upload?signature=test")});
+    c.upload_file(&response, "test.png", "image/png", b"\0\x89PNG".to_vec())
+        .unwrap();
+    server.join().unwrap();
 }

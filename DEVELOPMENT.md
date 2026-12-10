@@ -94,7 +94,8 @@ Local images, PDFs and other files can be dropped onto a block (insert after it)
 the page background (append); multiple files keep their order. Files copied in Finder
 can also be pasted into the focused editor. The editor creates undoable pending embeds;
 `app/src/uploads.rs` uploads on worker threads through `getUploadSpaceFileUrl` and the
-presigned S3 POST, then finalises each block with its attachment URL and file id.
+presigned POST or PUT (including upload-specific headers), then finalises each block
+with its attachment URL and file id.
 Failed uploads show a message in the block; drop the file again to retry.
 Folders and files over 512 MB are rejected; Notion's plan limits still apply.
 Upload completion ignores deleted blocks and results from a previous session/workspace.
