@@ -611,11 +611,17 @@ impl AppState {
     /// location needs (page chunks or the db query) and persists tabs.
     pub fn open_location(&mut self, location: Location, new_tab: bool, tx: &mut Tx) {
         let location = self.resolved_location(location);
+        let database_origin = self.database_origin_for(&location);
         crate::activity::log(format!("Opened {}{}", describe(&location), if new_tab { " in a new tab" } else { "" }));
         if new_tab {
             self.tabs.open_new(location);
         } else {
             self.tabs.open(location);
+        }
+        if let Some(tab) = self.tabs.active_tab_mut()
+            && let Some(entry) = tab.entries.get_mut(tab.cursor)
+        {
+            entry.database_origin = database_origin;
         }
         self.workspace_menu = false;
         self.row_menu = None;
@@ -628,9 +634,15 @@ impl AppState {
     /// selected. The page loads when its tab is selected.
     pub fn open_location_background(&mut self, location: Location, tx: &mut Tx) {
         let location = self.resolved_location(location);
+        let database_origin = self.database_origin_for(&location);
         crate::activity::log(format!("Opened {} in a background tab", describe(&location)));
         let was_empty = self.tabs.active_tab().is_none_or(|tab| tab.current().is_none());
         self.tabs.open_background(location);
+        if let Some(tab) = self.tabs.tabs.last_mut()
+            && let Some(entry) = tab.entries.get_mut(tab.cursor)
+        {
+            entry.database_origin = database_origin;
+        }
         self.workspace_menu = false;
         self.row_menu = None;
         if was_empty {
@@ -638,6 +650,22 @@ impl AppState {
         }
         self.persist_tabs();
         tx.instant();
+    }
+
+    /// Only use the current page as context when it actually embeds this collection.
+    fn database_origin_for(&self, location: &Location) -> Option<String> {
+        let row = self.records.get("block", location.page_id())?;
+        if row.value["parent_table"] != "collection" { return None; }
+        let collection = row.value["parent_id"].as_str()?;
+        let current = self.tabs.active_tab()?.current()?;
+        if current.location == *location { return current.database_origin.clone(); }
+        let source = current.location.page_id();
+        let page = if current.location.is_db() {
+            crate::shell::containing_page(self, source)?
+        } else { source.to_owned() };
+        let matches = crate::sidebar_tree::inline_dbs(&self.records, &page).iter()
+            .any(|id| crate::db::collection_id(&self.records, id).as_deref() == Some(collection));
+        matches.then_some(page)
     }
 
     /// A page that is actually a database opens the database view.
@@ -1341,6 +1369,7 @@ pub fn set_tab_location(s: &mut AppState, location: Location) {
     s.tabs.open(location.clone());
     if let Some(tab) = s.tabs.active_tab_mut() {
         tab.entries = vec![Entry {
+            database_origin: None,
             location,
             scroll_y: 0.0,
         }];

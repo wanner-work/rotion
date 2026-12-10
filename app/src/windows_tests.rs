@@ -4,7 +4,7 @@ use notion_model::{Pointer, Record};
 use serde_json::json;
 
 fn moved(id: &str) -> MovedTab {
-    MovedTab { entries: vec![Entry { location: Location::Page(id.into()), scroll_y: 12.0 }], cursor: 0, pinned: false }
+    MovedTab { entries: vec![Entry { database_origin: None, location: Location::Page(id.into()), scroll_y: 12.0 }], cursor: 0, pinned: false }
 }
 
 fn reset() {

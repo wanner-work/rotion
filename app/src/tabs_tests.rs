@@ -297,7 +297,7 @@ fn a_moved_tab_lands_at_the_slot_within_its_group() {
     tabs.open(page("a"));
     tabs.open_new(page("b"));
     tabs.set_pinned(0, true);
-    let moved = |id: &str| MovedTab { entries: vec![Entry { location: page(id), scroll_y: 0.0 }], cursor: 0, pinned: false };
+    let moved = |id: &str| MovedTab { entries: vec![Entry { database_origin: None, location: page(id), scroll_y: 0.0 }], cursor: 0, pinned: false };
     tabs.insert_moved(moved("x"), Some(1), true);
     let ids: Vec<_> = tabs.tabs.iter().map(|t| t.current().unwrap().location.page_id().to_owned()).collect();
     assert_eq!(ids, ["a", "x", "b"]);

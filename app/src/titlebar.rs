@@ -896,7 +896,7 @@ pub fn tab_title(s: &AppState, index: usize) -> String {
 
 /// The title a tab showing `location` carries.
 pub fn location_title(s: &AppState, location: &Location) -> String {
-    let entry = crate::tabs::Entry { location: location.clone(), scroll_y: 0.0 };
+    let entry = crate::tabs::Entry { database_origin: None, location: location.clone(), scroll_y: 0.0 };
     let title = s
         .records
         .get("block", entry.location.page_id())

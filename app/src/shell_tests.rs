@@ -532,3 +532,73 @@ fn middle_click_closes_a_tab_and_opens_pages_in_the_background() {
     assert_eq!(ids(&rt.state), ["page-db", "page-notes"]);
     assert_eq!(rt.state.tabs.active, 0);
 }
+
+#[test]
+fn database_row_breadcrumb_uses_embedding_page_in_all_tab_modes() {
+    use crate::tabs::Location;
+    for mode in 0..3 {
+        let mut rt = runtime();
+        crate::flows::set_tab_location(&mut rt.state, Location::Page("page-home".into()));
+        rt.update(move |s, tx| {
+            if mode == 2 {
+                s.open_location_background(Location::Page("row-1".into()), tx);
+            } else {
+                s.open_location(Location::Page("row-1".into()), mode == 1, tx);
+            }
+        });
+        if mode == 2 { rt.state.tabs.active = rt.state.tabs.tabs.len() - 1; }
+        let entry = rt.state.tabs.active_tab().unwrap().current().unwrap();
+        assert_eq!(entry.database_origin.as_deref(), Some("page-home"));
+        let chain = shell::breadcrumb_chain(&rt.state, "row-1");
+        assert_eq!(chain[0], ("page-home".into(), "Home".into()));
+        assert_eq!(chain.len(), 2);
+        assert_eq!(crate::titlebar::page_icon(&rt.state, &Location::Page(chain[0].0.clone())).as_deref(), Some("🏠"));
+
+        // The origin survives persistence and back/forward navigation.
+        let json = serde_json::to_string(entry).unwrap();
+        let restored: crate::tabs::Entry = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.database_origin.as_deref(), Some("page-home"));
+        let tab = rt.state.tabs.active_tab_mut().unwrap();
+        tab.navigate(Location::Page("page-notes".into()));
+        tab.go(false);
+        assert_eq!(shell::breadcrumb_chain(&rt.state, "row-1"), chain);
+    }
+}
+
+#[test]
+fn database_row_breadcrumb_uses_actual_linked_view_origin() {
+    use crate::tabs::Location;
+    let mut rt = runtime();
+    rt.state.records.apply_operations(&[
+        notion_model::Operation::update(notion_model::Pointer::new("block", "page-projects", None), serde_json::json!({"content":["b-inline-db"]})),
+    ]).unwrap();
+    crate::flows::set_tab_location(&mut rt.state, Location::Page("page-projects".into()));
+    rt.update(|s, tx| s.open_location(Location::Page("row-1".into()), false, tx));
+    assert_eq!(shell::breadcrumb_chain(&rt.state, "row-1")[0], ("page-projects".into(), "Projects".into()));
+}
+
+#[test]
+fn database_row_breadcrumb_does_not_use_unrelated_current_page() {
+    use crate::tabs::Location;
+    let mut rt = runtime();
+    crate::flows::set_tab_location(&mut rt.state, Location::Page("page-notes".into()));
+    rt.update(|s, tx| s.open_location(Location::Page("row-1".into()), false, tx));
+    assert!(rt.state.tabs.active_tab().unwrap().current().unwrap().database_origin.is_none());
+    assert_eq!(shell::breadcrumb_chain(&rt.state, "row-1")[0], ("page-db".into(), "Tasks".into()));
+    let legacy: crate::tabs::Entry = serde_json::from_value(serde_json::json!({"location":{"Page":"row-1"},"scroll_y":0})).unwrap();
+    assert!(legacy.database_origin.is_none());
+}
+
+#[test]
+fn database_row_breadcrumb_skips_owned_inline_database_and_layout() {
+    let mut s = AppState::new();
+    scene::install_world(&mut s);
+    s.records.apply_operations(&[
+        notion_model::Operation::update(notion_model::Pointer::new("collection", "col-1", None), serde_json::json!({"parent_id":"b-inline-db","parent_table":"block"})),
+        notion_model::Operation::update(notion_model::Pointer::new("block", "b-inline-db", None), serde_json::json!({"parent_id":"b-toggle","parent_table":"block"})),
+        notion_model::Operation::update(notion_model::Pointer::new("block", "b-toggle", None), serde_json::json!({"parent_id":"page-home","parent_table":"block"})),
+    ]).unwrap();
+    let chain = shell::breadcrumb_chain(&s, "row-1");
+    assert_eq!(chain[0], ("page-home".into(), "Home".into()));
+    assert_eq!(chain.len(), 2);
+}

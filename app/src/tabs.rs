@@ -29,6 +29,9 @@ impl Location {
 /// One history entry: where the tab was, and how far it was scrolled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
+    /// Page containing the database view from which this row was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_origin: Option<String>,
     pub location: Location,
     #[serde(default)]
     pub scroll_y: f32,
@@ -49,11 +52,11 @@ impl Tab {
     pub fn new(id: u64, location: Option<Location>) -> Tab {
         let (entries, editor) = match &location {
             Some(Location::Page(page_id)) => {
-                (vec![Entry { location: location.clone().unwrap(), scroll_y: 0.0 }],
+                (vec![Entry { database_origin: None, location: location.clone().unwrap(), scroll_y: 0.0 }],
                     Editor::new(page_id.as_str()))
             }
             Some(Location::Db(block_id)) => {
-                (vec![Entry { location: location.clone().unwrap(), scroll_y: 0.0 }],
+                (vec![Entry { database_origin: None, location: location.clone().unwrap(), scroll_y: 0.0 }],
                     Editor::new(block_id.as_str()))
             }
             None => (Vec::new(), Editor::new("")),
@@ -75,7 +78,7 @@ impl Tab {
         }
         self.save_scroll();
         self.entries.truncate(self.cursor + 1);
-        self.entries.push(Entry { location, scroll_y: 0.0 });
+        self.entries.push(Entry { database_origin: None, location, scroll_y: 0.0 });
         self.cursor = self.entries.len() - 1;
         self.rebind_editor();
     }

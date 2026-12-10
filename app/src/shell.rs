@@ -210,19 +210,45 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
     header
 }
 
+/// Find the page containing an inline view, walking through layout containers.
+pub(crate) fn containing_page(s: &AppState, id: &str) -> Option<String> {
+    let mut current = id.to_owned();
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(current.clone()) && visited.len() <= 20 {
+        let record = s.records.get("block", &current)?;
+        if record.value["parent_table"].as_str().is_some_and(|t| t != "block") { return None; }
+        current = record.value["parent_id"].as_str()?.to_owned();
+        if s.records.get("block", &current)?.value["type"] == "page" { return Some(current); }
+    }
+    None
+}
+
 /// Follow database rows through their collection back to the owning database block.
 pub(crate) fn breadcrumb_chain(s: &AppState, id: &str) -> Vec<(String, String)> {
+    let origin = s.tabs.active_tab().and_then(|tab| tab.current())
+        .filter(|entry| entry.location.page_id() == id)
+        .and_then(|entry| entry.database_origin.as_deref());
+    breadcrumb_chain_with_origin(s, id, origin)
+}
+
+fn breadcrumb_chain_with_origin(s: &AppState, id: &str, origin: Option<&str>) -> Vec<(String, String)> {
     let mut chain = Vec::new();
     let mut current = Some(id.to_owned());
     let mut visited = std::collections::HashSet::new();
     while let Some(block_id) = current {
         if !visited.insert(block_id.clone()) || visited.len() > 20 { break; }
         let Some(record) = s.records.get("block", &block_id) else { break };
+        if record.value["type"] == "collection_view"
+            && let Some(page) = containing_page(s, &block_id)
+        {
+            current = Some(page);
+            continue;
+        }
         let title = s.records.display_title(&block_id);
-        chain.push((block_id, if title.is_empty() { "New page".into() } else { title }));
+        chain.push((block_id.clone(), if title.is_empty() { "New page".into() } else { title }));
         let parent = record.value["parent_id"].as_str();
         current = if record.value["parent_table"] == "collection" {
-            parent.and_then(|id| {
+            origin.filter(|_| block_id == id).map(str::to_owned).or_else(|| parent.and_then(|id| {
                 s.records.get("collection", id)
                     .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned))
                     // Older caches can omit collection parent metadata. Use a known DB
@@ -230,7 +256,7 @@ pub(crate) fn breadcrumb_chain(s: &AppState, id: &str) -> Vec<(String, String)> 
                     .or_else(|| s.records.iter().find_map(|(table, block, _)| {
                         (table == "block" && crate::db::collection_id(&s.records, block).as_deref() == Some(id)).then(|| block.to_owned())
                     }))
-            })
+            }))
         } else if record.value["parent_table"].as_str().is_none_or(|t| t == "block") {
             parent.map(str::to_owned)
         } else { None };
@@ -289,12 +315,9 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
             .shrink()
             .min_w(0.0)
             .no_window_drag();
-        if active {
-            // Only the current page carries its icon, like the reference.
-            // Only a chosen icon; pages without one show no default glyph.
-            if let Some(icon) = titlebar::page_icon(s, &location) {
-                item = item.child(crate::icon_view::page(s, Some(&icon), location.page_id(), pal, 18.0));
-            }
+        let crumb_location = if active { location.clone() } else { Location::Page(block_id.clone()) };
+        if let Some(icon) = titlebar::page_icon(s, &crumb_location) {
+            item = item.child(crate::icon_view::page(s, Some(&icon), &block_id, pal, 18.0));
         }
         let target = block_id.clone();
         crumbs = crumbs.child(
