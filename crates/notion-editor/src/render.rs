@@ -1,5 +1,6 @@
 //! Flatten the visible document and render its mounted rows.
 mod blocks;
+mod attachment_view;
 mod code_view;
 mod containers;
 mod equation;

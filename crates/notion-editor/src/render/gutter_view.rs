@@ -410,7 +410,7 @@ fn block_menu<S: 'static>(
         }
         MenuSection::TurnInto => {
             for command in crate::menus::COMMANDS {
-                if command.kind == "table" { continue; }
+                if matches!(command.kind, "table" | "image" | "file") { continue; }
                 let id = menu.id.clone();
                 let kind = command.kind;
                 let (icon, _) = command.presentation();

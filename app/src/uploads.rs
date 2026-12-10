@@ -51,6 +51,11 @@ impl AppState {
             self.error("Upload", "Sign in to upload files", tx);
             return;
         };
+        let requested_kind = self
+            .records
+            .block(&block)
+            .map(|b| b.block_type().to_owned())
+            .filter(|kind| matches!(kind.as_str(), "image" | "file" | "pdf"));
         let space = self.edit_context().space_id;
         self.toast("Uploading file…", tx);
         std::thread::spawn(move || {
@@ -90,7 +95,11 @@ impl AppState {
                 client
                     .upload_file(&signed, &name, data)
                     .map_err(|e| e.to_string())?;
-                Ok((source, kind.to_owned(), size))
+                Ok((
+                    source,
+                    requested_kind.unwrap_or_else(|| kind.to_owned()),
+                    size,
+                ))
             })();
             let _ = events.send(AppEvent::UploadDone {
                 client,

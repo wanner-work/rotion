@@ -204,6 +204,11 @@ pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
     state.editor.slash = None;
     let place = caret_place(&state);
     state.editor.note_activity(format!("Chose \"{}\" in the slash menu{place}", command.kind));
+    if matches!(command.kind, "image" | "file") {
+        let action = actions::create_media_block(state.records, &state.env.ctx, &menu.block, menu.start..menu.end, command.kind);
+        run(&mut state, action, true, now);
+        return;
+    }
     if command.kind == "table" { table_slash::create(state, &menu, &body, now); return; }
     if menu.start == 0 && menu.end == body.len() {
         let action = actions::slash_replace(
@@ -573,6 +578,11 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
             Key::Enter if ids.len() == 1 && state.records.block(&ids[0]).is_some_and(|b| b.block_type() == "table") => {
                 let table = ids[0].clone();
                 crate::table::enter_table(state.reborrow(), &table);
+            }
+            Key::Enter if !state.env.read_only && ids.len() == 1
+                && state.records.block(&ids[0]).is_some_and(|b| matches!(b.block_type(), "image" | "file" | "pdf" | "embed")) => {
+                let action = crate::gutter::insert_after_action(state.records, &state.env.ctx, &ids[0]).map(|(action, _)| action);
+                run(&mut state, action, true, now);
             }
             Key::Enter if !ids.is_empty() => {
                 state.editor.selection = Some(Selection::caret(ids[0].clone(), 0))

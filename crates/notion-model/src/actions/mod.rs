@@ -1,7 +1,7 @@
 //! Transaction builders. The input RecordMap is never modified.
 
 mod attachment;
-pub use attachment::{create_attachment, fail_attachment, finish_attachment};
+pub use attachment::{create_attachment, create_media_block, fail_attachment, finish_attachment, prepare_attachment};
 
 mod database;
 pub use database::{create_database_page, edit_database_property, resize_database_column};

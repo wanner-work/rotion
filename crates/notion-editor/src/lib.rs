@@ -78,6 +78,59 @@ impl EditorMut<'_> {
         }
         tx.instant();
     }
+    /// Fill an empty media block; additional files become following blocks.
+    pub fn attach_files(mut self, block: &str, files: &[PathBuf], tx: &mut rune::Tx) {
+        if self.env.read_only {
+            return;
+        }
+        let Some(path) = files.first() else {
+            return;
+        };
+        if !path.is_file() {
+            self.editor.effects.push(EditorEffect::Toast(
+                "Choose a regular file, not a folder".into(),
+            ));
+            return;
+        }
+        let image_only = self
+            .records
+            .block(block)
+            .is_some_and(|b| b.block_type() == "image");
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if image_only
+            && !matches!(
+                extension.as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp" | "tif" | "tiff"
+            )
+        {
+            self.editor.effects.push(EditorEffect::Toast(
+                "Choose an image for an image block".into(),
+            ));
+            return;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let action =
+            notion_model::actions::prepare_attachment(self.records, &self.env.ctx, block, &name);
+        match action {
+            Ok(action) => {
+                if input::apply(&mut self, action, true, tx.clock()) {
+                    self.editor.effects.push(EditorEffect::UploadImage {
+                        block_id: block.to_owned(),
+                        path: path.clone(),
+                    });
+                    if files.len() > 1 {
+                        self.on_drop_files(&files[1..], Some(block), tx);
+                    }
+                }
+            }
+            Err(e) => self.editor.effects.push(EditorEffect::Toast(e.to_string())),
+        }
+        tx.instant();
+    }
     /// Forward Rune's application-level IME events for the active page.
     pub fn on_ime(self, event: &rune::Ime, tx: &mut rune::Tx) -> bool {
         if self.editor.selection.is_none() || !self.editor.focused || self.env.read_only {

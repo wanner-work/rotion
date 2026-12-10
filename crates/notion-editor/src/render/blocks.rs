@@ -178,11 +178,14 @@ pub(super) fn block_view<S: 'static>(
             let icon = super::icon_view::callout_icon(r, p, lens, read_only, image, document_key, picker);
             line.child(super::containers::callout(r, content, p, icon))
         }
-        "embed" if r.upload_status.is_some() => line.child(
+        "embed" | "image" | "file" | "pdf" if r.upload_status.as_deref() == Some("pending") || (r.kind == "embed" && r.upload_status.is_some()) => line.child(
             row().gap(8.0).center_y()
                 .child(notion_ui::icons::ic(&notion_ui::icons::FILE, 16.0, p.text_muted))
                 .child(text(if r.upload_status.as_deref() == Some("failed") { format!("Upload failed: {}. Drop the file again to retry.", r.segments.iter().map(|s| s.text.as_str()).collect::<String>()) } else { format!("Uploading {}…", r.segments.iter().map(|s| s.text.as_str()).collect::<String>()) }).font(T::BODY).color(p.text_muted)),
         ),
+        "image" | "file" | "pdf" if r.image.is_none() && r.file.is_none() => {
+            line.child(super::attachment_view::placeholder(r, p, lens, read_only))
+        }
         "bookmark" => line.child(bookmark(r, p, lens)),
         "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0), &r.find)),
         "image" if r.image.is_some() && picture.is_some() => {

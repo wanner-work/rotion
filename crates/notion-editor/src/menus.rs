@@ -36,6 +36,8 @@ impl Command {
             "callout" => (&i::LIGHTBULB, "Make writing stand out."),
             "divider" => (&i::MINUS, "Visually divide blocks."),
             "page" => (&i::FILE_TEXT, "Create a sub-page."),
+            "image" => (&i::IMAGE, "Upload an image."),
+            "file" => (&i::FILE, "Upload a file."),
             "equation" => (&i::SIGMA, "Display a standalone math equation."),
             "table" => (&i::TABLE, "Create a simple table."),
             _ => (&i::TYPE, ""),
@@ -143,6 +145,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         kind: "page",
         aliases: "page subpage",
     },
+    Command { title: "Image", kind: "image", aliases: "image picture photo bild" },
+    Command { title: "File", kind: "file", aliases: "file attachment upload datei" },
     Command {
         title: "Table",
         kind: "table",

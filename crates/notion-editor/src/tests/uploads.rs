@@ -129,6 +129,20 @@ fn upload_completion_preserves_title_and_deleted_block_stays_deleted() {
         123,
     )
     .unwrap();
+    assert!(
+        finish
+            .transaction
+            .operations
+            .iter()
+            .any(|op| op.command == "updateBlockPropertyValue" && op.path == ["properties"])
+    );
+    assert!(
+        !finish
+            .transaction
+            .operations
+            .iter()
+            .any(|op| op.command == "update" && op.args.get("properties").is_some())
+    );
     finish.apply(&mut s.records).unwrap();
     let block = s.records.block(&id).unwrap();
     assert_eq!(block.block_type(), "image");
@@ -194,4 +208,154 @@ fn files_copied_from_finder_use_the_upload_path() {
             .iter()
             .any(|e| matches!(e, EditorEffect::UploadImage { path, .. } if path == &file.0))
     );
+}
+
+fn slash_media(kind: &str) -> Runtime<State> {
+    let mut rt = setup();
+    rt.update(|s, _| {
+        s.records.insert(
+            Pointer::block("block", "space"),
+            editable("block", "text", "", &[]),
+        );
+        s.editor.records_changed(&["block".into()]);
+        s.editor.selection = Some(input::Selection::caret("block".into(), 0));
+    });
+    rt.frame(0.0);
+    send(&mut rt, Key::Text("/".into()), Mods::default());
+    for c in kind.chars() {
+        send(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    assert!(rt.find(&format!("slash-item-{kind}")).is_some());
+    send(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.records.block("block").unwrap().block_type(), kind);
+    assert!(rt.find("attachment-upload-block").is_some());
+    rt
+}
+
+#[test]
+fn image_and_file_slash_commands_create_uploadable_blocks_with_undo() {
+    for kind in ["image", "file"] {
+        let mut rt = slash_media(kind);
+        let at = rt.find("attachment-upload-block").unwrap();
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(0.1);
+        let (_, options) = rt.file_dialog().expect("native file picker");
+        assert_eq!(options.filters.is_empty(), kind == "file");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.2);
+        assert!(
+            rt.find("attachment-upload-block").is_some(),
+            "cancel preserves the empty block"
+        );
+        send(
+            &mut rt,
+            Key::Command('z'),
+            Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        );
+        assert_eq!(
+            rt.state.records.block("block").unwrap().block_type(),
+            "text"
+        );
+        assert_eq!(value(&rt.state, "block"), format!("/{kind}"));
+    }
+}
+
+#[test]
+fn dropping_or_picking_file_fills_the_existing_media_block() {
+    for kind in ["image", "file"] {
+        for picker in [false, true] {
+            let file = LocalFile::new("photo.png");
+            let mut rt = slash_media(kind);
+            rt.state.editor.drain_effects();
+            let at = rt.find("attachment-upload-block").unwrap();
+            if picker {
+                rt.pointer_down(at.0, at.1);
+                rt.pointer_up(at.0, at.1);
+                rt.frame(0.1);
+                rt.resolve_file_dialog(Some(file.0.clone())).unwrap();
+            } else {
+                rt.drop_files(vec![file.0.clone()], Some(at));
+            }
+            rt.frame(0.2);
+            let children: Vec<_> = rt
+                .state
+                .records
+                .block("page")
+                .unwrap()
+                .content_ids()
+                .collect();
+            assert_eq!(children, ["block"], "fills in place, not a second block");
+            assert_eq!(rt.state.records.block("block").unwrap().block_type(), kind);
+            assert_eq!(
+                rt.state.records.block("block").unwrap().format()["rotion_upload_status"],
+                "pending"
+            );
+            assert!(rt.state.editor.drain_effects().iter().any(|e| matches!(e, EditorEffect::UploadImage { block_id, path } if block_id == "block" && path == &file.0)));
+        }
+    }
+}
+
+#[test]
+fn media_slash_with_surrounding_text_preserves_the_paragraph() {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("block", "space"),
+        editable("block", "text", "Before /image after", &[]),
+    );
+    let action =
+        notion_model::actions::create_media_block(&s.records, &s.env.ctx, "block", 7..13, "image")
+            .unwrap();
+    action.apply(&mut s.records).unwrap();
+    assert_eq!(value(&s, "block"), "Before  after");
+    let children: Vec<_> = s.records.block("page").unwrap().content_ids().collect();
+    assert_eq!(children.len(), 2);
+    assert_eq!(s.records.block(children[1]).unwrap().block_type(), "image");
+    s.records.apply_operations(&action.inverse).unwrap();
+    assert_eq!(value(&s, "block"), "Before /image after");
+}
+
+#[test]
+fn image_block_rejects_non_images_and_read_only_hides_picker() {
+    let file = LocalFile::new("notes.txt");
+    let mut rt = slash_media("image");
+    rt.state.editor.drain_effects();
+    let at = rt.find("attachment-upload-block").unwrap();
+    rt.drop_files(vec![file.0.clone()], Some(at));
+    rt.frame(0.1);
+    assert!(
+        !rt.state
+            .editor
+            .drain_effects()
+            .iter()
+            .any(|e| matches!(e, EditorEffect::UploadImage { .. }))
+    );
+    rt.state.env.read_only = true;
+    rt.frame(0.2);
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_up(at.0, at.1);
+    rt.frame(0.3);
+    assert!(rt.file_dialog().is_none());
+}
+
+#[test]
+fn enter_after_media_continues_in_a_new_paragraph() {
+    for kind in ["image", "file"] {
+        let mut rt = slash_media(kind);
+        send(&mut rt, Key::Enter, Mods::default());
+        send(&mut rt, Key::Text("Continue".into()), Mods::default());
+        let ids: Vec<_> = rt
+            .state
+            .records
+            .block("page")
+            .unwrap()
+            .content_ids()
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(rt.state.records.block(ids[0]).unwrap().block_type(), kind);
+        assert_eq!(value(&rt.state, ids[1]), "Continue");
+    }
 }

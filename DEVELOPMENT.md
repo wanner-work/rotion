@@ -85,6 +85,11 @@ drawings load from notion.so through the icon cache and are not in the repo. Sce
 Image icons come from the app's icon cache through `EditorHooks::icon` (decoded at 24 or 80 pt).
 Scene `page-icon-image` shows an image icon offline; tests: `cargo test -p notion-editor icon`.
 
+The slash menu offers `/image` and `/file`: each creates an empty media block with
+a clickable native file picker and an in-place drop target. Image blocks accept
+images only; file blocks keep their file type even when uploading an image or PDF.
+Rune's `native-file-dialog` feature must stay enabled in the workspace dependency:
+headless scripted file-picker tests also pass without the native dialog backend.
 Local images, PDFs and other files can be dropped onto a block (insert after it) or
 the page background (append); multiple files keep their order. Files copied in Finder
 can also be pasted into the focused editor. The editor creates undoable pending embeds;
