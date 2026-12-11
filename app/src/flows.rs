@@ -103,7 +103,8 @@ impl AppState {
                 crate::sync::PumpEvent::Acked { count, ids, affected, space_id } => {
                     self.last_synced_at = Some(std::time::SystemTime::now());
                     for id in ids { self.pending_writes.remove(&id); self.sidebar.dnd.pending.remove(&id); }
-                    self.awaiting_refresh.extend(affected.iter().cloned());
+                    let acked_at = std::time::Instant::now();
+                    self.awaiting_refresh.extend(affected.iter().map(|pointer| (pointer.clone(), acked_at)));
                     // Once durable writes settle, saved server sort and filters are authoritative.
                     let dirty_views: Vec<_> = self.db.iter().filter(|(_, d)| d.optimistic).filter_map(|(block, d)| {
                         let pending = self.pending_writes.values().any(|p| p.iter().any(|(table, id)| table == "block" && d.rows.contains(id)));
@@ -141,6 +142,8 @@ impl AppState {
                         );
                         for id in ids { self.pending_writes.remove(&id); }
                         for pointer in &affected { self.awaiting_refresh.remove(pointer); }
+                        // The local copies still hold the rejected change: take Notion's copy.
+                        self.force_refresh.extend(affected.iter().cloned());
                         self.resync_records(&affected, tx);
                         if self.wq.is_offline() { self.wq.state = crate::sync::WqState::Online; }
                         self.wq.pending = self.wq.pending.saturating_sub(count);

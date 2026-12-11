@@ -261,9 +261,12 @@ impl CrdtText {
     }
 
     pub(super) fn allocate(&self, client: &ClientId, units: u64) -> Result<ItemId> {
-        let next = self.next_counter(client);
-        next.checked_add(units)
+        // Never hand out a counter this session spent before in this text, even if the
+        // local copy lost that change (e.g. replaced by an older server copy).
+        let next = self.next_counter(client).max(client.spent(&self.text_instance_id));
+        let end = next.checked_add(units)
             .ok_or(ModelError::Crdt("counter overflow"))?;
+        client.spend(&self.text_instance_id, end);
         Ok(ItemId(client.0.clone(), next))
     }
 

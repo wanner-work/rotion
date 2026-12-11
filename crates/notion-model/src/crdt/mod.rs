@@ -5,16 +5,34 @@ mod edit;
 mod movement;
 
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{Mark, ModelError, Result, Segment, Span};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ClientId(String);
+/// A session's CRDT identity. Clones share the counters this session already spent, so a
+/// counter is never reused even when the local copy of a text falls back to an older
+/// server state (an id Notion already holds is rejected: "Text slice already contains ID").
+#[derive(Clone, Debug)]
+pub struct ClientId(String, Arc<Mutex<FxHashMap<String, u64>>>);
+
+impl PartialEq for ClientId {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for ClientId {}
+
+impl std::hash::Hash for ClientId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 
 impl Default for ClientId {
     fn default() -> Self {
@@ -27,23 +45,34 @@ impl ClientId {
         let uuid = Uuid::new_v4();
         // Twelve random base64url digits: avoid the fixed UUID version and variant bits.
         let bytes = uuid.as_bytes();
-        Self(base64url(bytes[..6].iter().chain(&bytes[9..12]).copied()))
+        Self::from(base64url(bytes[..6].iter().chain(&bytes[9..12]).copied()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The first counter after everything this session spent in text instance `x`.
+    fn spent(&self, x: &str) -> u64 {
+        self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(x).copied().unwrap_or(0)
+    }
+
+    fn spend(&self, x: &str, end: u64) {
+        let mut spent = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = spent.entry(x.to_owned()).or_insert(0);
+        *entry = (*entry).max(end);
+    }
 }
 
 impl From<&str> for ClientId {
     fn from(value: &str) -> Self {
-        Self(value.into())
+        Self::from(value.to_owned())
     }
 }
 
 impl From<String> for ClientId {
     fn from(value: String) -> Self {
-        Self(value)
+        Self(value, Arc::default())
     }
 }
 
@@ -448,6 +477,41 @@ impl CrdtText {
     /// Whether one of this block's slices belongs to text instance `x`.
     pub fn has_instance(&self, x: &str) -> bool {
         self.nodes.iter().any(|node| node.x == x)
+    }
+
+    /// Whether this text already holds everything `older` holds: every item and marker
+    /// of `older` exists here, and what `older` deleted is deleted here too. A server copy
+    /// that does not cover the local one predates changes Notion already acknowledged.
+    pub fn covers(&self, older: &Self) -> bool {
+        // (instance, client) -> runs as (first counter, units, deleted).
+        type Runs = Vec<(u64, u64, bool)>;
+        let mut units: FxHashMap<(&str, &str), Runs> = FxHashMap::default();
+        let mut ids: FxHashSet<(&str, &ItemId)> = FxHashSet::default();
+        for item in &self.items {
+            let x = self.nodes[item.node()].x.as_str();
+            match item {
+                Item::Text(run) => units.entry((x, run.i.0.as_str())).or_default().push((run.i.1, run.units(), run.l < 0)),
+                Item::Split { i, .. } => { ids.insert((x, i)); }
+                _ => (),
+            }
+        }
+        for (node, marker) in self.markers() {
+            ids.insert((self.nodes[node].x.as_str(), &marker.i));
+        }
+        let items_held = older.items.iter().all(|item| {
+            let x = older.nodes[item.node()].x.as_str();
+            match item {
+                Item::Text(run) => {
+                    let ranges = units.get(&(x, run.i.0.as_str())).map(Vec::as_slice).unwrap_or_default();
+                    (run.i.1..run.i.1 + run.units()).all(|unit| ranges.iter().any(|(start, len, deleted)| {
+                        unit >= *start && unit < start + len && (run.l > 0 || *deleted)
+                    }))
+                }
+                Item::Split { i, .. } => ids.contains(&(x, i)),
+                _ => true,
+            }
+        });
+        items_held && older.markers().all(|(node, marker)| ids.contains(&(older.nodes[node].x.as_str(), &marker.i)))
     }
 
     /// Every slice layout is editable: operations address the slice under the caret.

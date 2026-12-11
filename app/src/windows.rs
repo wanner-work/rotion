@@ -138,7 +138,7 @@ fn swap_shared(a: &mut AppState, b: &mut AppState) {
     swap!(
         phase, session, store, logout_job, records, client_id, toggles_open, expanded_page_properties,
         spaces, active_space, sidebar, rebuild, last_synced_at, icons, images, files, updater, wq,
-        pending_writes, awaiting_refresh, sync, db, db_rows_cache, prefetched, page_loaded_at, db_queried_at, sidebar_requested,
+        pending_writes, awaiting_refresh, force_refresh, sync, db, db_rows_cache, prefetched, page_loaded_at, db_queried_at, sidebar_requested,
         page_errors, toggles_version, onboarding, onboarding_note, events_tx, events,
     );
 }

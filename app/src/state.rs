@@ -160,8 +160,14 @@ pub struct AppState {
     pub wq: crate::sync::Wq,
     /// Records protected from stale responses until their local writes settle.
     pub pending_writes: FxHashMap<String, FxHashSet<(String, String)>>,
-    /// Acknowledged records remain protected until a matching server snapshot arrives.
-    pub awaiting_refresh: FxHashSet<(String, String)>,
+    /// Acknowledged records remain protected until a matching server snapshot arrives
+    /// (or `AWAITING_REFRESH_LIMIT` passed since the acknowledgement).
+    pub awaiting_refresh: FxHashMap<(String, String), std::time::Instant>,
+    /// Records whose local copy kept a change Notion rejected: the next server copy
+    /// replaces them whatever its version (an optimistic edit does not raise the local
+    /// version, so a plain merge would keep the rejected change and every later edit
+    /// building on it would fail too).
+    pub force_refresh: FxHashSet<(String, String)>,
     pub sync: crate::sync::SyncEngine,
     /// Database view state per collection_view block id.
     pub db: FxHashMap<String, DbState>,
@@ -221,6 +227,9 @@ pub fn now_secs() -> i64 {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
+
+/// How long an acknowledged record waits at most for a server copy that matches it.
+pub const AWAITING_REFRESH_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl AppState {
     pub fn new() -> AppState {
@@ -396,7 +405,7 @@ impl AppState {
     /// Returns the replaced block ids.
     pub fn replace_records(&mut self, response: &serde_json::Value) -> Vec<String> {
         let mut protected: FxHashSet<(String, String)> = self.pending_writes.values().flat_map(|p| p.iter().cloned()).collect();
-        protected.extend(self.awaiting_refresh.iter().cloned());
+        protected.extend(self.awaiting_refresh.keys().cloned());
         let inputs = crate::sync::apply::replace_protected(&mut self.records, response, &protected);
         let blocks = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
         if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
@@ -416,16 +425,27 @@ impl AppState {
     /// editor can drop their layouts (nested blocks included, not just the page's children).
     pub fn merge_records_changed(&mut self, response: &serde_json::Value) -> (usize, Vec<String>) {
         let pending: FxHashSet<_> = self.pending_writes.values().flat_map(|p| p.iter().cloned()).collect();
+        let (forced, forced_blocks) = self.replace_forced(response, &pending);
         let incoming = RecordMap::from_response(response);
-        self.awaiting_refresh.retain(|(table, id)| {
+        self.awaiting_refresh.retain(|(table, id), since| {
             if pending.contains(&(table.clone(), id.clone())) { return true; }
+            // Never hold a record back for good: a remote edit right after ours would
+            // otherwise keep it from ever matching.
+            if since.elapsed() > AWAITING_REFRESH_LIMIT { return false; }
             let (Some(local), Some(remote)) = (self.records.get(table, id), incoming.get(table, id)) else { return true };
             if remote.version < local.version { return true; }
             if table == "block" {
                 let local_block = self.records.block(id).expect("block exists");
                 let remote_block = incoming.block(id).expect("block exists");
-                let local_title = local_block.crdt().map(|t| t.visible_text()).unwrap_or_else(|_| local_block.title());
-                let remote_title = remote_block.crdt().map(|t| t.visible_text()).unwrap_or_else(|_| remote_block.title());
+                let local_text = local_block.crdt();
+                let remote_text = remote_block.crdt();
+                // An older copy can show the same characters but miss acknowledged
+                // formatting or deletions; merging it would drop them locally, and the
+                // next edit would reuse a counter Notion already holds (issue #5).
+                if let (Ok(local_text), Ok(remote_text)) = (&local_text, &remote_text)
+                    && !remote_text.covers(local_text) { return true; }
+                let local_title = local_text.map(|t| t.visible_text()).unwrap_or_else(|_| local_block.title());
+                let remote_title = remote_text.map(|t| t.visible_text()).unwrap_or_else(|_| remote_block.title());
                 if local_title != remote_title { return true; }
                 for key in ["type", "alive", "content"] {
                     if let Some(value) = local.value.get(key) {
@@ -440,15 +460,54 @@ impl AppState {
             false
         });
         let mut protected = pending;
-        protected.extend(self.awaiting_refresh.iter().cloned());
+        protected.extend(self.awaiting_refresh.keys().cloned());
         let inputs = crate::sync::apply::merge_changed_protected(&mut self.records, response, &protected);
-        let count = inputs.len();
+        let count = inputs.len() + forced;
         if count == 0 {
             return (0, Vec::new());
         }
-        let blocks = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
+        let mut blocks: Vec<String> = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
+        blocks.extend(forced_blocks);
         if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
             store.put_records(inputs);
+        }
+        (count, blocks)
+    }
+
+    /// Replace the records of `force_refresh` that `response` carries and that have no
+    /// unacknowledged writes left, whatever their version. Returns how many were replaced
+    /// and the replaced block ids.
+    fn replace_forced(&mut self, response: &serde_json::Value, pending: &FxHashSet<(String, String)>) -> (usize, Vec<String>) {
+        if self.force_refresh.is_empty() {
+            return (0, Vec::new());
+        }
+        let mut others = FxHashSet::default();
+        let mut forced = Vec::new();
+        for map in crate::sync::apply::record_maps(response) {
+            for (table, rows) in map.as_object().into_iter().flatten() {
+                for (id, entry) in rows.as_object().into_iter().flatten() {
+                    let key = (table.clone(), id.clone());
+                    let has_value = entry.get("value").is_some_and(|layer| layer.get("value").unwrap_or(layer).is_object());
+                    if has_value && self.force_refresh.contains(&key) && !pending.contains(&key) {
+                        forced.push(key);
+                    } else {
+                        others.insert(key);
+                    }
+                }
+            }
+        }
+        if forced.is_empty() {
+            return (0, Vec::new());
+        }
+        for key in &forced {
+            self.force_refresh.remove(key);
+            self.awaiting_refresh.remove(key);
+        }
+        let inputs = crate::sync::apply::replace_protected(&mut self.records, response, &others);
+        let blocks = inputs.iter().filter(|i| i.table_name == "block").map(|i| i.id.clone()).collect();
+        let count = inputs.len();
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.replace_records(inputs);
         }
         (count, blocks)
     }
@@ -500,12 +559,68 @@ mod pending_merge_tests {
         let mut synced = state.records.get("block", &id).unwrap().value.clone();
         synced["version"] = json!(21);
         state.pending_writes.clear();
-        state.awaiting_refresh.insert(("block".into(), id.clone()));
+        state.awaiting_refresh.insert(("block".into(), id.clone()), std::time::Instant::now());
         state.merge_records(&old);
         assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
         state.merge_records(&json!({"recordMap":{"block":{(&id):{"value":{"value":synced}}}}}));
         assert_eq!(state.records.block(&id).unwrap().title(), "Meeting notes");
         assert_eq!(state.records.block(&id).unwrap().crdt().unwrap().visible_text(), "Meeting notes");
+    }
+
+    fn block_response(id: &str, version: u64, text: &CrdtText) -> serde_json::Value {
+        json!({"recordMap":{"block":{(id):{"value":{"value":{
+            "id":id,"type":"text","version":version,"alive":true,"crdt_data":text.to_data()
+        }}}}}})
+    }
+
+    /// Issue #5: after the bold was acknowledged, an older server copy (same characters,
+    /// no bold) must not replace it; the next character would reuse the marker's counter.
+    #[test]
+    fn acknowledged_formatting_survives_an_older_copy_with_the_same_text() {
+        let mut state = AppState::new();
+        let client = ClientId::from("client");
+        let mut text = CrdtText::for_block_property("b", "title");
+        text.insert_text(&client, 0, "Jesus musste").unwrap();
+        state.records.insert(Pointer::block("b", "space"), Record::new(json!({
+            "id":"b","type":"text","version":33,"alive":true,"crdt_data":text.to_data()
+        }), None));
+        let typed = text.clone();
+        text.add_annotation(&client, 6..12, &notion_model::Mark::Bold).unwrap();
+        state.records.insert(Pointer::block("b", "space"), Record::new(json!({
+            "id":"b","type":"text","version":33,"alive":true,"crdt_data":text.to_data()
+        }), None));
+        state.awaiting_refresh.insert(("block".into(), "b".into()), std::time::Instant::now());
+        state.merge_records(&block_response("b", 34, &typed));
+        assert!(state.records.block("b").unwrap().crdt().unwrap().spans().iter().any(|span| span.mark == notion_model::Mark::Bold));
+        assert!(state.awaiting_refresh.contains_key(&("block".into(), "b".into())));
+        state.merge_records(&block_response("b", 35, &text));
+        assert!(state.awaiting_refresh.is_empty());
+    }
+
+    /// Issues #5/#6: a rejected change stays in the local copy, whose version did not move;
+    /// the server copy after the rejection replaces it even at the same version.
+    #[test]
+    fn a_rejected_change_is_replaced_by_the_server_copy_of_the_same_version() {
+        let mut state = AppState::new();
+        let client = ClientId::from("client");
+        let mut server = CrdtText::for_block_property("b", "title");
+        server.insert_text(&client, 0, "Jesus").unwrap();
+        let mut local = server.clone();
+        local.insert_text(&client, 5, " rejected").unwrap();
+        state.records.insert(Pointer::block("b", "space"), Record::new(json!({
+            "id":"b","type":"text","version":34,"alive":true,"crdt_data":local.to_data()
+        }), None));
+        state.merge_records(&block_response("b", 34, &server));
+        assert_eq!(state.records.block("b").unwrap().crdt().unwrap().visible_text(), "Jesus rejected");
+        state.force_refresh.insert(("block".into(), "b".into()));
+        state.pending_writes.insert("later".into(), [("block".to_owned(), "b".to_owned())].into_iter().collect());
+        state.merge_records(&block_response("b", 34, &server));
+        assert_eq!(state.records.block("b").unwrap().crdt().unwrap().visible_text(), "Jesus rejected", "waits for later writes");
+        state.pending_writes.clear();
+        let (count, blocks) = state.merge_records_changed(&block_response("b", 34, &server));
+        assert_eq!((count, blocks), (1, vec!["b".to_owned()]));
+        assert_eq!(state.records.block("b").unwrap().crdt().unwrap().visible_text(), "Jesus");
+        assert!(state.force_refresh.is_empty());
     }
 
     #[test]

@@ -810,3 +810,36 @@ fn later_annotation_from_another_session_overrides_old_removal() {
     let reloaded = CrdtText::from_data(&text.to_data()).unwrap();
     assert!(reloaded.range_has_mark(&whole, &Mark::Bold).unwrap());
 }
+
+
+/// Issue #5: a session never spends a counter twice in a text, even after its local copy
+/// fell back to an older server state that lost one of its markers.
+#[test]
+fn counters_are_never_reused_after_the_local_text_lost_a_change() {
+    let client = ClientId::from(CLIENT);
+    let mut text = CrdtText::for_block_property("block", "title");
+    text.insert_text(&client, 0, "Jesus musste").unwrap();
+    let stale = text.clone();
+    let bold = text.add_annotation(&client, 6..12, &Mark::Bold).unwrap().remove(0);
+    let mut reverted = stale.clone();
+    let typed = reverted.insert_text(&client.clone(), 12, " ").unwrap();
+    assert!(typed["id"][1].as_u64() > bold["id"][1].as_u64());
+    // A new session (or a fresh undo identity) still starts from the text's own clock.
+    let other = stale.clone().insert_text(&ClientId::from("otherclient1"), 12, " ").unwrap();
+    assert_eq!(other["id"][1], json!(13));
+}
+
+#[test]
+fn covers_requires_every_item_marker_and_deletion() {
+    let client = ClientId::from(CLIENT);
+    let mut old = CrdtText::for_block_property("block", "title");
+    old.insert_text(&client, 0, "Hello world").unwrap();
+    let mut new = old.clone();
+    new.add_annotation(&client, 0..5, &Mark::Bold).unwrap();
+    assert!(new.covers(&old));
+    assert!(!old.covers(&new), "a copy without the bold marker is older");
+    let mut deleted = new.clone();
+    deleted.delete_text(0..1).unwrap();
+    assert!(deleted.covers(&new));
+    assert!(!new.covers(&deleted), "a copy that still shows a deleted character is older");
+}
