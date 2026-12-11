@@ -812,6 +812,48 @@ fn later_annotation_from_another_session_overrides_old_removal() {
 }
 
 
+/// Issue #3: undoing a Backspace merge must not move the merged slice by its start split,
+/// which also remains as the trailing boundary of the restored block (Notion rejects that
+/// with "Source text slice tree node should not be the same as the target node").
+#[test]
+fn undo_and_redo_of_a_merge_copy_the_text_with_its_formatting() {
+    let client = ClientId::from(CLIENT);
+    let mut map = RecordMap::default();
+    let mut first = CrdtText::for_block_property("first", "title");
+    first.insert_text(&client, 0, "first").unwrap();
+    let mut heading = CrdtText::for_block_property("heading", "title");
+    heading.insert_text(&client, 0, "head").unwrap();
+    heading.add_annotation(&client, 1..3, &Mark::Bold).unwrap();
+    root(&mut map, "page", &["first", "heading"]);
+    add_block(&mut map, "first", "bulleted_list", "page", &[], &first);
+    add_block(&mut map, "heading", "header_4", "page", &[], &heading);
+
+    let merge = actions::backspace_at_start(&map, &context(), "heading", Some("first")).unwrap();
+    merge.apply(&mut map).unwrap();
+    assert_eq!(text_of(&map, "first"), "firsthead");
+
+    assert!(merge.inverse.iter().all(|op| op.command != "moveTextSliceIntoBlock"));
+    let delete = merge.inverse.iter().find(|op| op.command == "deleteText").unwrap();
+    assert_eq!(delete.pointer.id, "first");
+    let insert = merge.inverse.iter().find(|op| op.command == "insertText").unwrap();
+    assert_eq!((insert.pointer.id.as_str(), &insert.args["content"], &insert.args["originId"]), ("heading", &json!("head"), &json!("start")));
+    assert_eq!(insert.args["prevItems"], json!([{"type": "start"}]));
+    // Lamport: above the merge split and every item of the heading's text instance.
+    assert!(insert.args["id"][1].as_u64().unwrap() > merge.transaction.operations[0].args["id"][1].as_u64().unwrap());
+
+    let redo = map.apply_with_inverse(&merge.inverse, &ClientId::new()).unwrap();
+    assert_eq!(text_of(&map, "first"), "first");
+    assert_eq!(text_of(&map, "heading"), "head");
+    assert!(map.block("heading").unwrap().alive());
+    assert_eq!(map.block("heading").unwrap().crdt().unwrap().segments()[1], crate::Segment { text: "ea".into(), marks: vec![Mark::Bold] });
+
+    assert!(redo.iter().all(|op| !op.command.starts_with("moveTextSlice")));
+    map.apply_with_inverse(&redo, &ClientId::new()).unwrap();
+    assert_eq!(text_of(&map, "first"), "firsthead");
+    assert_eq!(text_of(&map, "heading"), "");
+    assert!(!map.block("heading").unwrap().alive());
+}
+
 /// Issue #5: a session never spends a counter twice in a text, even after its local copy
 /// fell back to an older server state that lost one of its markers.
 #[test]

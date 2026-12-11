@@ -384,6 +384,8 @@ impl<'a> Staged<'a> {
             load_text(self.edit(&target_pointer)?, &Value::Null)?
         };
         let before = source.len();
+        let source_before = source.clone();
+        let target_before = target.len();
         if merge {
             let target_x = op.args["targetTextInstanceId"].as_str().ok_or_else(|| invalid(op))?;
             let end: ItemRef = serde_json::from_value(op.args["targetTextSliceEndItemId"].clone())?;
@@ -397,8 +399,14 @@ impl<'a> Staged<'a> {
 
         if let Some(client) = self.client && moved_len > 0 {
             if merge {
-                // Undo of a merge moves the merged slice back (an existing slice
-                // boundary, so no split is needed).
+                // Undo of a merge copies the text back instead of moving the merged slice:
+                // its start split exists twice (also as the trailing boundary left in the
+                // restored block), so Notion resolves a move of it to the restored block
+                // itself and rejects it ("Source text slice tree node should not be the
+                // same as the target node").
+                if let Some(ops) = self.copy_back(client, &op.pointer, &target_pointer, &source_before, &source, &target, target_before) {
+                    return Ok(ops);
+                }
                 let args = json!({
                     "textInstanceId": x, "textSliceStartItemId": start,
                     "sourceSearchLabel": op.args["sourceSearchLabel"], "targetBlockId": op.pointer.id,
@@ -417,6 +425,36 @@ impl<'a> Staged<'a> {
 }
 
 impl<'a> Staged<'a> {
+    /// Inverse of a merge as plain text operations: delete the merged text where it
+    /// landed (its items have unique ids) and type it, with its formatting, into the
+    /// restored block's own start slice. `None` when the merged text is not exactly the
+    /// source's whole text at the end of the target.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_back(
+        &self, client: &ClientId, source_pointer: &Pointer, target_pointer: &Pointer,
+        source_before: &CrdtText, source_after: &CrdtText, target_after: &CrdtText, target_before: usize,
+    ) -> Option<Vec<Operation>> {
+        let moved = source_before.visible_text();
+        if !source_after.is_empty() || target_after.visible_text().get(target_before..) != Some(moved.as_str()) {
+            return None;
+        }
+        let mut landed = target_after.clone();
+        let mut ops = Operation::texts(target_pointer, "deleteText",
+            landed.delete_text(target_before..target_before + moved.len()).ok()?);
+        let mut restored = source_after.clone();
+        // Lamport: above every counter of the moved items, which now live in the target.
+        restored.raise_counter_floor(target_after.next_counter(client));
+        for (table, _, record) in self.base.iter() {
+            if table == "block" { restored.observe_property(&record.value["crdt_data"]["title"]); }
+        }
+        ops.push(Operation::text(source_pointer.clone(), "insertText", restored.insert_text(client, 0, &moved).ok()?));
+        for span in source_before.spans() {
+            ops.extend(Operation::texts(source_pointer, "addAnnotation",
+                restored.add_annotation(client, span.range, &span.mark).ok()?));
+        }
+        Some(ops)
+    }
+
     /// The last-edited touches closing an undo/redo transaction (J4): records
     /// with content operations are always touched; records that only carry
     /// metadata restores are touched when their time is stale.
