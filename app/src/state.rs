@@ -168,6 +168,8 @@ pub struct AppState {
     /// version, so a plain merge would keep the rejected change and every later edit
     /// building on it would fail too).
     pub force_refresh: FxHashSet<(String, String)>,
+    /// File uploads waiting until Notion saved the creation of their block.
+    pub waiting_uploads: Vec<(String, std::path::PathBuf)>,
     pub sync: crate::sync::SyncEngine,
     /// Database view state per collection_view block id.
     pub db: FxHashMap<String, DbState>,

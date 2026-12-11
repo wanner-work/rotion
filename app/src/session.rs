@@ -111,6 +111,7 @@ impl AppState {
         self.pending_writes.clear();
         self.awaiting_refresh.clear();
         self.force_refresh.clear();
+        self.waiting_uploads.clear();
         self.onboarding_note = None;
         self.onboarding.busy = false;
         self.tabs = crate::tabs::Tabs::default();

@@ -119,6 +119,7 @@ impl AppState {
                     }
                     let effects = self.wq.step(crate::sync::WqEvent::Acked { count });
                     changed |= apply_wq_effects(self, effects, now);
+                    self.resume_uploads(&[], tx);
                 }
                 crate::sync::PumpEvent::Failed {
                     count,
@@ -145,6 +146,7 @@ impl AppState {
                         // The local copies still hold the rejected change: take Notion's copy.
                         self.force_refresh.extend(affected.iter().cloned());
                         self.resync_records(&affected, tx);
+                        self.resume_uploads(&affected, tx);
                         if self.wq.is_offline() { self.wq.state = crate::sync::WqState::Online; }
                         self.wq.pending = self.wq.pending.saturating_sub(count);
                         self.error_at("Sync", message, now);

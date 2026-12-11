@@ -673,3 +673,27 @@ fn database_row_breadcrumb_keeps_embedding_context_on_nested_pages() {
         assert_eq!(rt.state.active_location(), Some(Location::Page("page-home".into())), "tab mode {mode}");
     }
 }
+
+/// Issue #4: a pasted file creates its block and uploads into it; Notion only signs the
+/// upload once it saved that block, so the upload waits for the acknowledgement.
+#[test]
+fn uploads_wait_until_their_new_block_is_saved() {
+    let mut rt = runtime();
+    let block = rt.state.records.iter().find(|(table, _, record)| *table == "block" && record.value["type"] == "text")
+        .map(|(_, id, _)| id.to_owned()).unwrap();
+    let path = std::path::PathBuf::from("/tmp/pasted.png");
+    rt.update(|s, tx| {
+        s.pending_writes.insert("create".into(), [("block".to_owned(), block.clone())].into_iter().collect());
+        s.upload_attachment(block.clone(), path.clone(), tx);
+        s.upload_attachment(block.clone(), path.clone(), tx);
+    });
+    assert_eq!(rt.state.waiting_uploads, vec![(block.clone(), path.clone())]);
+    rt.update(|s, tx| s.resume_uploads(&[], tx));
+    assert_eq!(rt.state.waiting_uploads.len(), 1, "still unsaved");
+    rt.update(|s, tx| {
+        s.pending_writes.clear();
+        s.resume_uploads(&[("block".into(), block.clone())], tx);
+    });
+    assert!(rt.state.waiting_uploads.is_empty());
+    assert_eq!(rt.state.records.block(&block).unwrap().format()["rotion_upload_status"], "failed");
+}
