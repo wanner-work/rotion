@@ -79,10 +79,11 @@ pub(super) fn wrap<S: 'static>(
             .child(icons::ic(&icons::CHEVRON_DOWN, 14.0, p.text_muted))
             .cursor(rune::Cursor::Pointer)
             .on_press(move |s: &mut S| {
-                lens(s).editor.block_menu = Some(crate::gutter::BlockMenu {
-                    id: turn_id.clone(),
-                    section: crate::gutter::MenuSection::TurnInto,
-                });
+                lens(s).editor.block_menu = Some(crate::gutter::BlockMenu::new(
+                    turn_id.clone(),
+                    crate::gutter::MenuSection::TurnInto,
+                    true,
+                ));
             }),
     );
     toolbar = toolbar.child(separator(p));

@@ -179,11 +179,6 @@ pub(super) fn editable_text<S: 'static>(
                 .ime_cursor(),
         );
     }
-    if let Some(Selection::Blocks(ids)) = selection {
-        if ids.contains(&r.id) {
-            wrapper = wrapper.fill(p.selection).radius(3.0);
-        }
-    }
     wrapper
 }
 
@@ -223,6 +218,13 @@ pub(super) fn text_drag<S: 'static>(
         if drag.cancelled() || drag.phase == rune::Phase::Up {
             lens(s).editor.drag_point = None;
             lens(s).editor.drag_anchor = None;
+            return;
+        }
+        if drag.phase == rune::Phase::Down && tx.mods().shift
+            && crate::input::select_click(lens(s), &id, tx.mods().cmd)
+        {
+            tx.focus(root.clone(), false);
+            tx.instant();
             return;
         }
         let point = drag.window_point();

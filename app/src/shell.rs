@@ -97,6 +97,12 @@ fn shell(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 }),
         );
     }
+    // The editor's ⋮⋮ block menu: at the root, it reaches over the sidebar like Notion's.
+    if let Some(tab) = s.tabs.active_tab().filter(|tab| matches!(tab.current().map(|entry| &entry.location), Some(Location::Page(_)))) {
+        if let Some(menu) = tab.editor.block_menu_overlay(&s.records, pal, AppState::editor_lens) {
+            root = root.child(menu);
+        }
+    }
     if let Some(menu) = &s.db_menu {
         root = root.child(crate::db::menu::menu(s, pal).anchored(format!("db-row-{}", menu.page), rune::Side::Bottom, rune::Align::Start, 0.0).modal_tx(true, |s: &mut AppState, tx| { s.db_menu = None; tx.instant(); }));
     }

@@ -22,7 +22,7 @@ use rune::{El, GrowthSpec, ScrollSpec, Span, col, el, rich, row, text};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use text_view::editable_text;
-pub(crate) use {gutter_view::pick_block, text_view::pick_drag};
+pub(crate) use {gutter_view::{pick_block, select_marquee}, text_view::pick_drag};
 
 #[derive(Clone)]
 pub(crate) struct CachedLayout {
@@ -466,23 +466,43 @@ pub(crate) fn visible_ids(
         .map(|r| r.id)
         .collect()
 }
+/// Structural selection also addresses the callout box, which has no text row in v2.
+pub(crate) fn block_ids(records: &RecordMap, page: &str, toggles: &FxHashSet<String>) -> Vec<String> {
+    flatten(records, page, toggles).into_iter()
+        .filter(|r| r.id != page && (r.container_end.is_none() || r.kind == "callout"))
+        .map(|r| r.id).collect()
+}
 /// `ids` plus the rows nested under them (deeper rows, and the content of
 /// callout/synced containers, which keeps its container's depth).
 fn with_descendants(rows: &[Rc<Row>], ids: Vec<String>) -> Vec<String> {
-    let mut out = ids.clone();
+    let ids: FxHashSet<_> = ids.into_iter().collect();
+    let mut out = Vec::new();
+    let mut covered = 0;
     for (i, r) in rows.iter().enumerate() {
-        if !ids.contains(&r.id) {
+        if i < covered || !ids.contains(&r.id) {
             continue;
         }
         let mut end = i + 1;
         while end < rows.len() && (rows[end].depth > r.depth || r.container_end.or(r.box_end).is_some_and(|e| end < e)) {
             end += 1;
         }
-        out.extend(rows[i + 1..end].iter().map(|r| r.id.clone()));
+        covered = end;
+        let mut j = i;
+        while j < end {
+            out.push(rows[j].id.clone());
+            // One highlight across the whole box, including padding and icon.
+            j = if rows[j].kind == "callout" {
+                containers::group_end(&rows[j]).unwrap_or(j + 1)
+            } else { j + 1 };
+        }
     }
     out
 }
 fn selection_for_row(sel: &Option<Selection>, rows: &[Rc<Row>], index: usize) -> Option<Selection> {
+    if let Some(Selection::Blocks(ids)) = sel {
+        let id = &rows[index].id;
+        return ids.contains(id).then(|| Selection::Blocks(vec![id.clone()]));
+    }
     let Some(Selection::Cross {
         anchor_block,
         anchor,
@@ -731,6 +751,18 @@ fn rich_text(parts: &[Segment], placeholder: &str, style: rune::TextStyle, p: &P
         .grow(1.0)
         .shrink()
 }
+pub(crate) fn block_menu_overlay<S: 'static>(
+    editor: &Editor,
+    records: &RecordMap,
+    pal: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+) -> Option<El> {
+    let menu = editor.block_menu.as_ref().filter(|m| !m.from_toolbar)?;
+    let block = gutter_view::MenuBlock::from_record(&records.block(&menu.id)?);
+    let root = format!("editor-scroll-{}", editor.page_id);
+    Some(gutter_view::block_menu(&Pal::new(pal.dark), lens, menu, &root, &block))
+}
+
 pub(crate) fn view<S: 'static>(
     editor: &Editor,
     records: &RecordMap,
@@ -740,7 +772,7 @@ pub(crate) fn view<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     hooks: EditorHooks<S>,
 ) -> El {
-    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook, file: file_hook } = hooks;
+    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook, file: file_hook, menus_at_root } = hooks;
     let mut data = document(editor, records, env.toggles_open);
     if let Some(found) = editor.find.borrow_mut().as_mut() {
         found.refresh(editor, records);
@@ -843,7 +875,10 @@ pub(crate) fn view<S: 'static>(
     } else {
         None
     };
-    let selection = if editor.focused || editor.link_prompt.is_some() {
+    // The block type menu opened from the selection toolbar takes the focus; the selection
+    // and its toolbar stay up underneath it.
+    let toolbar_menu = editor.block_menu.as_ref().is_some_and(|m| m.from_toolbar);
+    let selection = if editor.focused || editor.link_prompt.is_some() || toolbar_menu {
         painted_selection
     } else {
         match painted_selection {
@@ -877,6 +912,14 @@ pub(crate) fn view<S: 'static>(
     let document_key = format!("editor-scroll-{}", editor.page_id);
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
+    let marquee_root = document_key.clone();
+    let marquee = editor.marquee.map(|(a, b)| {
+        let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+        el().key("editor-marquee")
+            .absolute(x, y)
+            .size((a[0] - b[0]).abs(), (a[1] - b[1]).abs())
+            .fill(Pal::new(pal.dark).accent.alpha(0.14))
+    });
     let scroll_value = editor.scroll_y.clone();
     let pending_scroll = editor.pending_scroll.clone();
     let pending_for_watch = pending_scroll.clone();
@@ -934,6 +977,19 @@ pub(crate) fn view<S: 'static>(
             if event.is_command('c') || event.is_command('x') {
                 return crate::input::copy_selection(lens(s), tx, event.is_command('x'));
             }
+            // ⌘⌃L: copy the link to the selected block, as the block menu's "Copy link to block".
+            if event.mods.cmd && event.mods.ctrl && matches!(event.key, rune::Key::Command('l' | 'L')) {
+                let state = lens(s);
+                if let Some(Selection::Blocks(ids)) = state.editor.selection.clone() {
+                    if let Some(id) = ids.first() {
+                        if let Some(link) = crate::gutter::perform(state, id, &crate::gutter::MenuAct::CopyLink, tx.clock()) {
+                            tx.copy(link);
+                        }
+                        tx.instant();
+                        return true;
+                    }
+                }
+            }
             if event.is_command('v') {
                 lens(s).editor.paste_plain = event.mods.shift;
                 tx.read_clipboard(move |s: &mut S, content, tx| {
@@ -959,6 +1015,10 @@ pub(crate) fn view<S: 'static>(
         .on_drop_files(move |s: &mut S, files, tx| {
             lens(s).on_drop_files(files, None, tx);
         })
+        // Dragging from beside the blocks (the page's margins, below the last block) draws
+        // Notion's selection rectangle; every block it touches gets selected.
+        .drag_threshold(3.0)
+        .on_drag(gutter_view::marquee_drag(marquee_root, lens))
         .on_paste_content(move |s: &mut S, content, tx| {
             lens(s).on_paste(content, tx);
         })
@@ -1112,6 +1172,8 @@ pub(crate) fn view<S: 'static>(
                                     &root_key,
                                     &block_menu,
                                     &block_drag,
+                                    matches!(&row_selection, Some(Selection::Blocks(ids)) if ids.contains(&build[i].id)),
+                                    menus_at_root,
                                 )
                             },
                         );
@@ -1132,12 +1194,13 @@ pub(crate) fn view<S: 'static>(
                                 let picker = icon_picker.as_ref().filter(|picker| picker.block == r.id).map(|picker| (picker, icon_hook));
                                 icon_view::callout_icon(r, p, lens, read_only, &image, &root_key, picker)
                             };
-                            containers::render(&build, i, &render_one, p, lens, &selection, &callout_icon)
+                            containers::render(&build, i, &render_one, p, lens, &selection, &callout_icon, &block_drag)
                         } else { render_one(i) }
                     },
                 )
                 .virtual_rows_version(version),
         )
+        .children(marquee)
 }
 
 #[cfg(test)]

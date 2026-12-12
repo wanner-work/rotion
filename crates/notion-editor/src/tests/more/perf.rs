@@ -164,7 +164,7 @@ fn gutter_color_duplicate_and_delete_emit_transactions() {
         rt.state.records.block("block").unwrap().format()["block_color"],
         "red_background"
     );
-    rt.update(|s, tx| gutter::duplicate(lens(s), "block", tx.clock()));
+    rt.update(|s, tx| { gutter::perform(lens(s), "block", &gutter::MenuAct::Duplicate, tx.clock()); });
     rt.frame(0.0);
     let ids: Vec<_> = rt
         .state

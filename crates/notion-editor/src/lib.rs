@@ -241,10 +241,14 @@ pub struct EditorHooks<S> {
     /// PDF and file blocks (`pdf`, `file`): whether the host is opening the file; without it
     /// they draw as a card too.
     pub file: Option<FileHook<S>>,
+    /// The host mounts the ⋮⋮ block menu at its root through
+    /// [`Editor::block_menu_overlay`] (so a clipping page panel doesn't cut it); the editor
+    /// then leaves it out of its own view.
+    pub menus_at_root: bool,
 }
 impl<S> Default for EditorHooks<S> {
     fn default() -> Self {
-        Self { embed: None, properties: None, icon: None, image: None, file: None }
+        Self { embed: None, properties: None, icon: None, image: None, file: None, menus_at_root: false }
     }
 }
 impl<S> Clone for EditorHooks<S> {
@@ -277,6 +281,9 @@ pub struct Editor {
     pending_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     viewport: [f32; 4],
     drag_point: Option<[f32; 2]>,
+    /// The selection rectangle dragged out beside the blocks, from its start to the pointer,
+    /// in document coordinates (x from the editor's left, y from the top of the page).
+    marquee: Option<([f32; 2], [f32; 2])>,
     selection: Option<input::Selection>,
     undo: Vec<input::History>,
     redo: Vec<input::History>,
@@ -356,6 +363,7 @@ impl Editor {
             pending_scroll: std::rc::Rc::new(std::cell::Cell::new(None)),
             viewport: [0.0; 4],
             drag_point: None,
+            marquee: None,
             selection: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -518,6 +526,16 @@ impl Editor {
     ) -> rune::El {
         render::view(self, records, env, pal, cx, lens, hooks)
     }
+    /// The open ⋮⋮ block menu, for a host that mounts it at its root (see
+    /// [`EditorHooks::menus_at_root`]).
+    pub fn block_menu_overlay<S: 'static>(
+        &self,
+        records: &RecordMap,
+        pal: &notion_ui::Pal,
+        lens: fn(&mut S) -> EditorMut<'_>,
+    ) -> Option<rune::El> {
+        render::block_menu_overlay(self, records, pal, lens)
+    }
     pub fn drain_effects(&mut self) -> Vec<EditorEffect> {
         std::mem::take(&mut self.effects)
     }
@@ -538,6 +556,19 @@ impl Editor {
     /// Headless scenes: show the slash menu on `block` with nothing typed yet.
     pub fn open_slash_for_scene(&mut self, block: &str) {
         self.slash = Some(menus::Slash { block: block.into(), start: 0, end: 0, query: String::new(), selected: 0 });
+    }
+    /// Headless scenes: the ⋮⋮ menu of `block`, the block selected, with `submenu` ("turn"
+    /// or "color") open beside it.
+    pub fn open_block_menu_for_scene(&mut self, block: &str, submenu: Option<&str>) {
+        self.selection = Some(input::Selection::Blocks(vec![block.into()]));
+        let section = match submenu {
+            Some("turn") => gutter::MenuSection::TurnInto,
+            Some("color") => gutter::MenuSection::Color,
+            _ => gutter::MenuSection::Main,
+        };
+        let mut menu = gutter::BlockMenu::new(block, section, false);
+        menu.set_highlight(usize::from(section == gutter::MenuSection::Color));
+        self.block_menu = Some(menu);
     }
     pub fn focus_title(&mut self) {
         self.selection = Some(input::Selection::caret(self.page_id.clone(), 0));
@@ -593,7 +624,12 @@ impl Editor {
             x.clamp(left + 1.0, left + width - 1.0),
             y.clamp(top + 1.0, top + height - 1.0),
         ];
-        if let Some(drag) = &self.block_drag {
+        if let Some((start, _)) = self.marquee {
+            // The page scrolled under the pointer: the rectangle follows to the new content.
+            let end = [x - left, y - top + (self.scroll_y.get() + speed).max(0.0)];
+            self.marquee = Some((start, end));
+            render::select_marquee(tx, key, lens);
+        } else if let Some(drag) = &self.block_drag {
             render::pick_block(tx, key, point, drag.source.clone(), lens, self.viewport);
         } else {
             render::pick_drag(tx, key, point, lens);

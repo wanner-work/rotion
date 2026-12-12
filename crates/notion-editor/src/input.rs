@@ -280,17 +280,16 @@ pub(crate) fn boundary(text: &str, at: usize) -> usize {
 /// its children) and the following siblings; from a block into its own child selects
 /// just that block.
 pub(crate) fn block_range(state: &EditorMut<'_>, a: &str, b: &str) -> Option<Vec<String>> {
-    let ids = crate::render::visible_ids(
-        state.records,
-        state.editor.page_id(),
-        &state.env.toggles_open,
-    );
+    if a == state.editor.page_id() || b == state.editor.page_id() {
+        return None;
+    }
+    if let Some(range) = sibling_range(state, a, b) {
+        return Some(range);
+    }
+    let ids = crate::render::block_ids(state.records, state.editor.page_id(), &state.env.toggles_open);
     let start = ids.iter().position(|x| x == a)?;
     let end = ids.iter().position(|x| x == b)?;
-    Some(
-        sibling_range(state, a, b)
-            .unwrap_or_else(|| ids[start.min(end)..=start.max(end)].to_vec()),
-    )
+    Some(ids[start.min(end)..=start.max(end)].to_vec())
 }
 /// `id` and its parents up to the page (None if the chain does not reach the page,
 /// e.g. the shared content of a synced block living elsewhere).
@@ -352,9 +351,37 @@ pub(crate) fn extended(
         None => Selection::Cross { anchor_block, anchor, focus_block, focus },
     }
 }
+/// Shift selects a range; Cmd-Shift toggles a subtree in document order.
+pub(crate) fn select_click(state: EditorMut<'_>, id: &str, toggle: bool) -> bool {
+    if id == state.editor.page_id() { return false; }
+    let mut ids = match &state.editor.selection {
+        Some(Selection::Blocks(ids)) => ids.clone(),
+        Some(Selection::Text { block, .. }) if block != state.editor.page_id() => vec![block.clone()],
+        _ => Vec::new(),
+    };
+    if toggle {
+        if let Some(i) = ids.iter().position(|x| x == id) {
+            ids.remove(i);
+        } else {
+            ids.push(id.to_owned());
+            let order = crate::render::block_ids(state.records, state.editor.page_id(), &state.env.toggles_open);
+            let selected: rustc_hash::FxHashSet<_> = ids.iter().map(String::as_str).collect();
+            ids = order.into_iter().filter(|x| selected.contains(x.as_str()) &&
+                !ancestry(&state, x).is_some_and(|chain| chain.iter().skip(1).any(|p| selected.contains(p.as_str())))).collect();
+        }
+    } else {
+        if ids.len() == 1 && ids[0] == id && matches!(state.editor.selection, Some(Selection::Text { .. })) {
+            return false;
+        }
+        ids = ids.first().and_then(|a| block_range(&state, a, id)).unwrap_or_else(|| vec![id.to_owned()]);
+    }
+    state.editor.selection = (!ids.is_empty()).then_some(Selection::Blocks(ids));
+    state.editor.block_menu = None;
+    true
+}
 /// The first visible block below `id` that is not one of its descendants.
 fn after_subtree(state: &EditorMut<'_>, id: &str) -> Option<String> {
-    let ids = crate::render::visible_ids(
+    let ids = crate::render::block_ids(
         state.records,
         state.editor.page_id(),
         &state.env.toggles_open,
@@ -394,6 +421,10 @@ fn stage_action(
 }
 pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
     log_input(&mut state, ev);
+    if matches!(ev.key, Key::Escape) && state.editor.block_drag.take().is_some() {
+        state.editor.drag_point = None;
+        return true;
+    }
     if state.editor.code_menu.take().is_some() && matches!(ev.key, Key::Escape) {
         return true;
     }
@@ -545,6 +576,12 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
         return false;
     }
     if let Selection::Blocks(ids) = selection {
+        if ev.is_command('a') {
+            if let Some(page) = state.records.block(state.editor.page_id()) {
+                state.editor.selection = Some(Selection::Blocks(page.content_ids().map(str::to_owned).collect()));
+            }
+            return true;
+        }
         match &ev.key {
             Key::Command('d') if ev.mods.cmd && !state.env.read_only => {
                 let refs: Vec<_> = ids.iter().map(String::as_str).collect();
@@ -585,7 +622,13 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 run(&mut state, action, true, now);
             }
             Key::Enter if !ids.is_empty() => {
-                state.editor.selection = Some(Selection::caret(ids[0].clone(), 0))
+                let mut id = ids[0].clone();
+                for _ in 0..64 {
+                    let Some(b) = state.records.block(&id).filter(|b| b.block_type() == "callout" && b.format()["callout_version"] == 2) else { break };
+                    let Some(first) = b.content_ids().next() else { break };
+                    id = first.to_owned();
+                }
+                state.editor.selection = Some(Selection::caret(id, 0))
             }
             Key::Text(value) if !state.env.read_only && !ev.mods.cmd && !ev.mods.ctrl => {
                 replace_blocks(&mut state, ids, value, now)
@@ -595,7 +638,20 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 let down = matches!(ev.key, Key::Down);
                 let edge = if down { ids.last() } else { ids.first() }.unwrap();
                 // Down leaves the selected block's own (selected) children behind.
-                let next = if down { after_subtree(&state, edge) } else { adjacent(&state, edge, false) };
+                let next = if down {
+                    after_subtree(&state, edge)
+                } else {
+                    let order = crate::render::block_ids(state.records, state.editor.page_id(), &state.env.toggles_open);
+                    let previous = order.iter().position(|id| id == edge)
+                        .and_then(|i| i.checked_sub(1)).map(|i| order[i].clone());
+                    // Approaching from below lands on the box, not its last line.
+                    previous.map(|id| {
+                        ancestry(&state, &id).unwrap_or_default().into_iter().rev()
+                            .find(|p| state.records.block(p).is_some_and(|b| b.block_type() == "callout")
+                                && !ancestry(&state, edge).is_some_and(|chain| chain.contains(p)))
+                            .unwrap_or(id)
+                    })
+                };
                 if let Some(next) = next {
                     let result = if ev.mods.shift {
                         let from = if down { ids.first() } else { ids.last() }.unwrap();

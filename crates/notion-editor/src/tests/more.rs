@@ -1144,3 +1144,96 @@ fn emptied_callout_is_deleted_and_empty_callout_stays_deletable() {
     click_at(&mut rt, at);
     assert_eq!(content(&rt, "page"), ["block", "cal"]);
 }
+
+fn block_order(rt: &Runtime<State>, parent: &str) -> Vec<String> {
+    rt.state.records.block(parent).unwrap().content_ids().map(str::to_owned).collect()
+}
+
+fn start_handle_drag(rt: &mut Runtime<State>, id: &str) {
+    let (x, y) = rt.find(&format!("text-{id}")).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.15);
+    let (x, y) = rt.find(&format!("gutter-handle-{id}")).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.15);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+}
+
+#[test]
+fn marquee_and_drag_whole_callout_with_neighbor_then_undo() {
+    let mut rt = callout_page();
+    let (_, top) = rt.find("text-block").unwrap();
+    let (x, bottom) = rt.find("text-ck").unwrap();
+    rt.pointer_down(40.0, top);
+    rt.pointer_move(x, bottom);
+    rt.frame(0.03);
+    rt.pointer_up(x, bottom);
+    rt.frame(0.03);
+    assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec!["block".into(), "co".into()])));
+    start_handle_drag(&mut rt, "ck");
+    let (_, y) = rt.find("text-cal").unwrap();
+    rt.pointer_move(40.0, y + 8.0);
+    rt.frame(0.03);
+    assert!(rt.find("block-drop-line").is_some());
+    rt.pointer_up(40.0, y + 8.0);
+    rt.frame(0.05);
+    assert_eq!(block_order(&rt, "page"), ["cal", "block", "co"]);
+    assert_eq!(block_order(&rt, "co"), ["ck", "ck2"]);
+    send(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    assert_eq!(block_order(&rt, "page"), ["block", "co", "cal"]);
+}
+
+#[test]
+fn margin_targets_callout_boundary_and_return_to_source_cancels() {
+    let mut rt = callout_page();
+    start_handle_drag(&mut rt, "block");
+    let (_, y) = rt.find("text-ck2").unwrap();
+    rt.pointer_move(40.0, y);
+    rt.frame(0.03);
+    let drag = rt.state.editor.block_drag.as_ref().unwrap();
+    assert_eq!((&*drag.target, drag.side), ("co", gutter::DropSide::After));
+    assert!(rt.find("block-drop-line").is_some());
+    let (_, y) = rt.find("text-block").unwrap();
+    rt.pointer_move(40.0, y);
+    rt.frame(0.03);
+    assert!(rt.find("block-drop-line").is_none());
+    rt.pointer_up(40.0, y);
+    rt.frame(0.03);
+    assert_eq!(block_order(&rt, "page"), ["block", "co", "cal"]);
+    assert!(rt.state.editor.undo.is_empty());
+}
+
+#[test]
+fn multi_drop_into_callout_orders_roots_and_rejects_cycles() {
+    let mut rt = callout_page();
+    rt.update(|s, tx| {
+        let state = lens(s);
+        assert!(notion_model::actions::drop_blocks(state.records, &state.env.ctx, &["block", "co"], "ck2", gutter::DropSide::Child).is_err());
+        state.editor.selection = Some(input::Selection::Blocks(vec!["cal".into(), "block".into()]));
+        gutter::relocate(state, &gutter::BlockDrag {
+            source: "cal".into(), target: "co".into(), side: gutter::DropSide::Child,
+        }, tx.clock());
+    });
+    assert_eq!(block_order(&rt, "page"), ["co"]);
+    assert_eq!(block_order(&rt, "co"), ["block", "cal", "ck", "ck2"]);
+    assert_eq!(rt.state.editor.undo.len(), 1);
+    rt.update(|s, tx| input::history(&mut lens(s), false, tx.clock()));
+    assert_eq!(block_order(&rt, "page"), ["block", "co", "cal"]);
+    assert_eq!(block_order(&rt, "co"), ["ck", "ck2"]);
+}
+
+#[test]
+fn block_navigation_treats_callout_as_one_box_and_enter_edits_first_line() {
+    let mut rt = callout_page();
+    let at = rt.find("text-cal").unwrap();
+    click_at(&mut rt, at);
+    send(&mut rt, Key::Escape, Mods::default());
+    send(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec!["co".into()])));
+    send(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec!["co".into(), "cal".into()])));
+    rt.update(|s, _| assert!(input::select_click(lens(s), "cal", true)));
+    send(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.editor.selection, Some(input::Selection::caret("ck".into(), 0)));
+}

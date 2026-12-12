@@ -21,6 +21,9 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("page-icon-notion", page_icon_notion),
         ("sync-info", sync_info),
         ("slash", slash),
+        ("block-menu", block_menu),
+        ("block-menu-turn", block_menu_turn),
+        ("block-menu-color", block_menu_color),
         ("no-tabs", no_tabs),
         ("launching", launching),
         ("loading", loading),
@@ -218,6 +221,27 @@ fn slash(s: &mut AppState) {
     install_world(s);
     if let Some(tab) = s.tabs.active_tab_mut() {
         tab.editor.open_slash_for_scene("b-intro");
+    }
+}
+
+fn block_menu(s: &mut AppState) {
+    install_world(s);
+    if let Some(tab) = s.tabs.active_tab_mut() {
+        tab.editor.open_block_menu_for_scene("b-intro", None);
+    }
+}
+
+fn block_menu_turn(s: &mut AppState) {
+    install_world(s);
+    if let Some(tab) = s.tabs.active_tab_mut() {
+        tab.editor.open_block_menu_for_scene("b-intro", Some("turn"));
+    }
+}
+
+fn block_menu_color(s: &mut AppState) {
+    install_world(s);
+    if let Some(tab) = s.tabs.active_tab_mut() {
+        tab.editor.open_block_menu_for_scene("b-intro", Some("color"));
     }
 }
 

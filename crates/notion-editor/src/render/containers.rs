@@ -21,6 +21,7 @@ pub(super) fn render<S: 'static>(
     rows: &[Rc<Row>], index: usize, render_one: &impl Fn(usize) -> El,
     p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, selection: &Option<Selection>,
     icon: &dyn Fn(&Row) -> Option<El>,
+    drag: &Option<crate::gutter::BlockDrag>,
 ) -> El {
     let r = &rows[index];
     let end = group_end(r).unwrap_or(index + 1);
@@ -28,17 +29,30 @@ pub(super) fn render<S: 'static>(
     let mut child = index + 1;
     while child < end {
         children.push(if group_end(&rows[child]).is_some() {
-            render(rows, child, render_one, p, lens, selection, icon)
+            render(rows, child, render_one, p, lens, selection, icon, drag)
         } else { render_one(child) });
         child = group_end(&rows[child]).unwrap_or(child + 1);
     }
     // Rows indent relative to their enclosing box; a box carries its own indent.
     let indent = r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT;
+    let callout_box = |content| {
+        let mut panel = col().key(format!("callout-box-{}", r.id))
+            .w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0)
+            .child(callout(r, content, p, icon(r)));
+        if matches!(selection, Some(Selection::Blocks(ids)) if ids.contains(&r.id)) {
+            panel = panel.child(gutter_view::highlight(indent, M::CALLOUT_GUTTER / 2.0, M::CALLOUT_RADIUS, p));
+        }
+        if let Some(d) = drag.as_ref().filter(|d| d.target == r.id && d.source != r.id && d.side != crate::gutter::DropSide::Child) {
+            let before = d.side == crate::gutter::DropSide::Before;
+            panel = panel.child(el().key("block-drop-line").h(2.0).fill(p.accent)
+                .pin(Some(indent), before.then_some(0.0), Some(0.0), (!before).then_some(0.0)));
+        }
+        panel
+    };
     if r.box_end.is_some() {
         let head = render_one(index);
         if r.kind == "callout" {
-            return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0)
-                .child(callout(r, col().w_full().child(head).children(children), p, icon(r)));
+            return callout_box(col().w_full().child(head).children(children));
         }
         // A quote with children: one bar along the quote and everything nested in it.
         return col().w_full().pl(indent)
@@ -57,7 +71,7 @@ pub(super) fn render<S: 'static>(
     }
     let content = col().w_full().children(children);
     if r.kind == "callout" {
-        return col().w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0).child(callout(r, content, p, icon(r)));
+        return callout_box(content);
     }
     // The caret inside shows the toolbar (not the frame), like Notion.
     let active = rows[index + 1..end].iter().any(|r| match selection {
