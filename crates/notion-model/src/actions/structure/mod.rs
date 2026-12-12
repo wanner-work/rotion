@@ -4,7 +4,7 @@ mod paste;
 
 use super::*;
 
-pub use navigation::{Direction, indent, move_blocks, outdent};
+pub use navigation::{Direction, DropSide, drop_blocks, indent, move_blocks, outdent};
 pub use pages::{PageDestination, create_page, duplicate};
 pub use paste::{PasteBlock, PastePosition, fill_block, insert_blocks, pasteable_kind, replace_rich_text};
 

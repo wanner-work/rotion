@@ -21,7 +21,7 @@ use crate::{
 };
 
 pub use structure::{
-    Direction, PageDestination, backspace_at_start, create_page, delete_blocks, delete_forward,
+    Direction, DropSide, drop_blocks, PageDestination, backspace_at_start, create_page, delete_blocks, delete_forward,
     duplicate, enter, fill_block, indent, insert_blocks, move_blocks, outdent, pasteable_kind,
     replace_rich_text, unwrap_container, PasteBlock, PastePosition,
 };

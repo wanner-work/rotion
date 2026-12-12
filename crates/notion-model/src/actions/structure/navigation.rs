@@ -59,6 +59,41 @@ fn next_block<'a>(parent: Block<'a>, child: &str) -> Option<&'a str> {
     ids.next()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropSide { Before, After, Child }
+
+/// Move the outermost selected subtrees as one undoable edit. Anchor each
+/// subsequent insertion to its predecessor, even when changing parents.
+pub fn drop_blocks(map: &RecordMap, context: &EditContext, ids: &[&str], target: &str, side: DropSide) -> Result<Action> {
+    let selected = selected_roots(map, context, ids)?;
+    let target = block(map, context, target)?;
+    if selected.is_empty() || selected.iter().any(|b| b.id == target.id || is_ancestor(map, b.id, target.id)) {
+        return Err(ModelError::NoOp("invalid drop target"));
+    }
+    let destination = if side == DropSide::Child { target } else { parent(map, context, target)? };
+    let (mut command, mut anchor) = match side {
+        DropSide::Before => ("listBefore", Some(target.id)),
+        DropSide::After => ("listAfter", Some(target.id)),
+        DropSide::Child => ("listBefore", None),
+    };
+    let mut ops = Vec::new();
+    let mut touched = Vec::new();
+    let mut moved = Vec::new();
+    for child in selected {
+        let old = parent(map, context, child)?;
+        ops.extend(remove(context, child.id, old.id));
+        ops.push(set_parent(context, child.id, destination.id));
+        ops.push(list(context, destination.id, command, child.id, anchor));
+        command = "listAfter";
+        anchor = Some(child.id);
+        moved.push(child.id.to_owned());
+        touched.push(child.id);
+        if old.block_type() != "page" { touched.push(old.id); }
+    }
+    if destination.block_type() != "page" { touched.push(destination.id); }
+    build(map, context, "selectableBlockActions.moveBlocks", ops, &touched, CaretHint::Blocks(moved))
+}
+
 pub fn indent(map: &RecordMap, context: &EditContext, ids: &[&str]) -> Result<Action> {
     relocate(map, context, ids, Placement::Indent)
 }
