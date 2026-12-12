@@ -42,6 +42,24 @@ impl EditorMut<'_> {
             self.on_drop_files(content.files(), anchor.as_deref(), tx);
             return;
         }
+        // A screenshot or an image copied from a browser or Preview is only pixels on the
+        // clipboard, no file. Save it like Notion names it and upload it like a pasted file.
+        // Text beside the image (a copied table cell, a document) wins, as in Notion.
+        if self.editor.focused && self.editor.table_cell.is_none() && content.text().trim().is_empty()
+            && let Some(image) = content.image()
+        {
+            match save_pasted_image(image.png()) {
+                Ok(path) => {
+                    let anchor = self.editor.selection.as_ref().and_then(|s| match s { input::Selection::Text { block, .. } => Some(block.clone()), input::Selection::Cross { focus_block, .. } => Some(focus_block.clone()), input::Selection::Blocks(ids) => ids.last().cloned() });
+                    self.on_drop_files(&[path], anchor.as_deref(), tx);
+                }
+                Err(e) => {
+                    self.editor.effects.push(EditorEffect::Toast(format!("The pasted image couldn't be saved: {e}")));
+                    tx.instant();
+                }
+            }
+            return;
+        }
         if self.editor.table_cell.is_some() {
             let handled = table::paste(EditorMut {editor:self.editor, records:self.records, env:self.env.clone()}, content.text(), tx.clock());
             if !handled {
@@ -681,3 +699,13 @@ impl Editor {
 
 #[cfg(test)]
 mod tests;
+
+/// Writes a pasted image to its own temporary folder as `image.png`, the name Notion gives
+/// pasted images, and returns its path for the upload.
+fn save_pasted_image(png: &[u8]) -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join("rotion-pasted").join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("image.png");
+    std::fs::write(&path, png)?;
+    Ok(path)
+}

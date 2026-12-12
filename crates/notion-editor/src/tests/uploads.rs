@@ -210,6 +210,39 @@ fn files_copied_from_finder_use_the_upload_path() {
     );
 }
 
+#[test]
+fn image_pixels_on_the_clipboard_upload_as_an_image() {
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &[0, 0, 0, 2, 0, 0, 0, 3]].concat();
+    let image = rune::ClipboardImage::from_png(png.clone()).unwrap();
+    let mut rt = setup();
+    rt.state.editor.drain_effects();
+    rt.paste_content(rune::ClipboardContent::new("").with_image(image));
+    rt.frame(0.03);
+    let effects = rt.state.editor.drain_effects();
+    let (id, path) = effects
+        .iter()
+        .find_map(|e| match e {
+            EditorEffect::UploadImage { block_id, path } => Some((block_id.clone(), path.clone())),
+            _ => None,
+        })
+        .expect("the pasted image uploads");
+    assert_eq!(path.file_name().unwrap(), "image.png");
+    assert_eq!(std::fs::read(&path).unwrap(), png);
+    assert!(rt.state.records.block(&id).is_some());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn text_beside_a_clipboard_image_pastes_as_text() {
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &[0, 0, 0, 2, 0, 0, 0, 3]].concat();
+    let image = rune::ClipboardImage::from_png(png).unwrap();
+    let mut rt = setup();
+    rt.state.editor.drain_effects();
+    rt.paste_content(rune::ClipboardContent::new("cell").with_image(image));
+    rt.frame(0.03);
+    assert!(!rt.state.editor.drain_effects().iter().any(|e| matches!(e, EditorEffect::UploadImage { .. })));
+}
+
 fn slash_media(kind: &str) -> Runtime<State> {
     let mut rt = setup();
     rt.update(|s, _| {
