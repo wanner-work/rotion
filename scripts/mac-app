@@ -15,6 +15,16 @@ cd "$ROOT"
 
 # Installed beside the other apps in /Applications (Spotlight, Launchpad).
 export MAC_APP_DIR="${MAC_APP_DIR:-/Applications}"
+
+# Sign with the Developer ID when the keychain has it: an ad hoc signature is the
+# binary's hash, so every build looks like a new app to the Keychain, which then asks
+# for the password to read the stored session. MAC_APP_SIGN=- forces ad hoc signing.
+if [ -z "${MAC_APP_SIGN:-}" ]; then
+  MAC_APP_SIGN="$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"' || true)"
+  export MAC_APP_SIGN="${MAC_APP_SIGN:--}"
+fi
+echo "==> signing as ${MAC_APP_SIGN}"
 exec "$ROOT/vendor/rune/scripts/mac-app" \
   --name "$NAME" \
   --id "$ID" \
