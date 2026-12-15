@@ -38,6 +38,74 @@ fn cmd_alt() -> Mods { Mods { cmd: true, alt: true, ..Mods::default() } }
 fn cmd_shift() -> Mods { Mods { cmd: true, shift: true, ..Mods::default() } }
 
 #[test]
+fn outline_tracks_the_range_and_block_halo_stays_inside_the_grid() {
+    let mut rt = abc();
+    let rect = |rt: &mut Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+    };
+    press(&mut rt, "table-cell-r2-cb");
+    assert_eq!(rect(&mut rt, "table-cell-outline-r2"), rect(&mut rt, "table-cell-r2-cb"));
+    assert!(rt.find("table-block-halo-table").is_none());
+    send(&mut rt, Key::Up, shift());
+    send(&mut rt, Key::Left, shift());
+    let [x, y, _, _] = rect(&mut rt, "table-cell-r1-ca");
+    let [x2, _, w, _] = rect(&mut rt, "table-cell-r2-cb");
+    let first = rect(&mut rt, "table-cell-outline-r1");
+    let second = rect(&mut rt, "table-cell-outline-r2");
+    assert_eq!(first, [x, y, x2 + w - x, second[1] - y]);
+    assert_eq!((second[0], second[2]), (x, first[2]));
+    assert!(rt.find("table-cell-outline-r3").is_none());
+    send(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("table-cell-outline-r1").is_none());
+    assert!(rt.find("table-cell-outline-r2").is_some());
+    send(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("table-cell-outline-r2").is_none());
+    let [_, y3, _, h] = rect(&mut rt, "table-cell-r3-cb");
+    assert_eq!(rect(&mut rt, "table-block-halo-table"), [x + 2.0, y + 2.0, x2 + w - x - 4.0, y3 + h - y - 4.0]);
+}
+
+#[test]
+fn editing_and_navigating_cells_does_not_select_the_block() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r1-ca");
+    assert!(rt.state.editor.selection.is_none());
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(cell(&rt, "r1", "ca"), json!([["A1x"]]));
+    assert!(rt.state.editor.selection.is_none());
+    send(&mut rt, Key::Tab, Mods::default());
+    send(&mut rt, Key::Text("y".into()), Mods::default());
+    assert_eq!(cell(&rt, "r1", "cb"), json!([["B1y"]]));
+    assert!(rt.state.editor.selection.is_none());
+    assert!(rt.state.editor.table_range.is_none());
+}
+
+#[test]
+fn returning_to_anchor_clears_the_range_and_restores_text_selection() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r1-ca");
+    send(&mut rt, Key::Down, shift());
+    assert!(rt.state.editor.table_range.is_some());
+    assert!(rt.state.editor.selection.is_none());
+    send(&mut rt, Key::Up, shift());
+    assert!(rt.state.editor.table_range.is_none());
+    send(&mut rt, Key::Left, shift());
+    send(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(cell(&rt, "r1", "ca"), json!([["Ax"]]));
+}
+
+#[test]
+fn clicking_the_anchor_exits_range_selection() {
+    let mut rt = abc();
+    press(&mut rt, "table-cell-r1-ca");
+    send(&mut rt, Key::Down, shift());
+    press(&mut rt, "table-input-r1-ca");
+    assert!(rt.state.editor.table_range.is_none());
+    send(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(cell(&rt, "r1", "ca"), json!([["A"]]));
+    assert_eq!(cell(&rt, "r2", "ca"), json!([["A2"]]));
+}
+
+#[test]
 fn insertion_dot_adds_row_between_and_focuses_it() {
     let mut rt = abc();
     press(&mut rt, "table-insert-row-1");
@@ -57,6 +125,9 @@ fn insertion_dot_adds_column_between() {
     assert_eq!(rt.state.editor.table_cell.as_ref().unwrap().col, c[1]);
     send(&mut rt, Key::Command('z'), cmd());
     assert_eq!(cols(&rt), ["ca", "cb"]);
+    assert!(rt.state.editor.table_cell.is_none());
+    send(&mut rt, Key::Command('z'), cmd_shift());
+    assert_eq!(cols(&rt), c);
 }
 #[test]
 fn column_rail_selects_column_and_offers_sort() {
@@ -143,6 +214,7 @@ fn enter_on_last_row_adds_a_row_and_escape_enter_round_trips() {
     assert!(rt.state.editor.table_cell.is_none());
     assert!(matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["table".to_owned()]));
     send(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.editor.selection.is_none());
     let cur = rt.state.editor.table_cell.clone().expect("back in the table");
     assert_eq!((cur.row.as_str(), cur.col.as_str()), ("r1", "ca"));
 }

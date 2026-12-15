@@ -272,8 +272,7 @@ pub(crate) fn boundary(text: &str, at: usize) -> usize {
     }
     at
 }
-/// The visible blocks from `a` to `b` (either order), inclusive: a selection that
-/// leaves its block selects whole blocks, like Notion.
+/// Structural block range from `a` to `b` (either order), inclusive.
 ///
 /// Across nesting levels the range is lifted to the closest common parent, like
 /// Notion: from a toggle's child to a block after the toggle selects the toggle (with
@@ -334,32 +333,35 @@ fn sibling_range(state: &EditorMut<'_>, a: &str, b: &str) -> Option<Vec<String>>
     let j = siblings.iter().position(|id| id == child_b)?;
     Some(siblings[i.min(j)..=i.max(j)].to_vec())
 }
-/// A selection from text in `anchor_block` reaching into `focus_block`: whole blocks
-/// once it leaves the anchor block, a cross-block text range only as a fallback.
-pub(crate) fn extended(
-    state: &EditorMut<'_>,
-    anchor_block: String,
-    anchor: usize,
-    focus_block: String,
-    focus: usize,
-) -> Selection {
+/// Text gestures keep their precise endpoints. Escape promotes the span
+/// to a structural range, including any enclosing blocks at its edges.
+fn extended(anchor_block: String, anchor: usize, focus_block: String, focus: usize) -> Selection {
     if anchor_block == focus_block {
-        return Selection::Text { block: focus_block, anchor, focus };
-    }
-    match block_range(state, &anchor_block, &focus_block) {
-        Some(ids) => Selection::Blocks(ids),
-        None => Selection::Cross { anchor_block, anchor, focus_block, focus },
+        Selection::Text { block: focus_block, anchor, focus }
+    } else {
+        Selection::Cross { anchor_block, anchor, focus_block, focus }
     }
 }
+
+pub(crate) fn select_range(state: &mut EditorMut<'_>, from: &str, to: &str) {
+    let ids = block_range(state, from, to).unwrap_or_else(|| vec![to.to_owned()]);
+    let chain = ancestry(state, from).unwrap_or_default();
+    state.editor.block_anchor = ids.iter().find(|id| **id == from || chain.contains(id)).cloned();
+    state.editor.selection = Some(Selection::Blocks(ids));
+}
+
 /// Shift selects a range; Cmd-Shift toggles a subtree in document order.
-pub(crate) fn select_click(state: EditorMut<'_>, id: &str, toggle: bool) -> bool {
+pub(crate) fn select_click(mut state: EditorMut<'_>, id: &str, toggle: bool) -> bool {
     if id == state.editor.page_id() { return false; }
     let mut ids = match &state.editor.selection {
         Some(Selection::Blocks(ids)) => ids.clone(),
         Some(Selection::Text { block, .. }) if block != state.editor.page_id() => vec![block.clone()],
         _ => Vec::new(),
     };
+    state.editor.table_cell = None;
+    state.editor.table_range = None;
     if toggle {
+        state.editor.block_anchor = None;
         if let Some(i) = ids.iter().position(|x| x == id) {
             ids.remove(i);
         } else {
@@ -373,7 +375,11 @@ pub(crate) fn select_click(state: EditorMut<'_>, id: &str, toggle: bool) -> bool
         if ids.len() == 1 && ids[0] == id && matches!(state.editor.selection, Some(Selection::Text { .. })) {
             return false;
         }
-        ids = ids.first().and_then(|a| block_range(&state, a, id)).unwrap_or_else(|| vec![id.to_owned()]);
+        let anchor = state.editor.block_anchor.as_ref().filter(|a| ids.contains(a))
+            .or(ids.first()).cloned().unwrap_or_else(|| id.to_owned());
+        select_range(&mut state, &anchor, id);
+        state.editor.block_menu = None;
+        return true;
     }
     state.editor.selection = (!ids.is_empty()).then_some(Selection::Blocks(ids));
     state.editor.block_menu = None;
@@ -391,6 +397,12 @@ fn after_subtree(state: &EditorMut<'_>, id: &str) -> Option<String> {
         .iter()
         .find(|next| !ancestry(state, next).is_some_and(|chain| chain[1..].iter().any(|p| p == id)))
         .cloned()
+}
+/// Plain arrows walk visible blocks, including the lines inside a callout.
+fn block_neighbor(state: &EditorMut<'_>, id: &str, down: bool) -> Option<String> {
+    let ids = crate::render::block_ids(state.records, state.editor.page_id(), &state.env.toggles_open);
+    let i = ids.iter().position(|x| x == id)?;
+    ids.get(if down { i + 1 } else { i.checked_sub(1)? }).cloned()
 }
 fn adjacent(state: &EditorMut<'_>, id: &str, down: bool) -> Option<String> {
     let ids = crate::render::visible_ids(
@@ -563,14 +575,14 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                     block, focus: at, ..
                 }) = state.editor.selection.clone()
                 {
-                    let next = extended(&state, anchor_block.clone(), *anchor, block, at);
+                    let next = extended(anchor_block.clone(), *anchor, block, at);
                     state.editor.selection = Some(next);
                 }
             }
             return handled;
         }
         if matches!(ev.key, Key::Escape) {
-            state.editor.selection = Some(Selection::Blocks(vec![focus_block.clone()]));
+            select_range(&mut state, anchor_block, focus_block);
             return true;
         }
         return false;
@@ -636,30 +648,45 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
             Key::Escape => state.editor.selection = None,
             Key::Up | Key::Down if !ids.is_empty() => {
                 let down = matches!(ev.key, Key::Down);
-                let edge = if down { ids.last() } else { ids.first() }.unwrap();
-                // Down leaves the selected block's own (selected) children behind.
-                let next = if down {
-                    after_subtree(&state, edge)
-                } else {
-                    let order = crate::render::block_ids(state.records, state.editor.page_id(), &state.env.toggles_open);
-                    let previous = order.iter().position(|id| id == edge)
-                        .and_then(|i| i.checked_sub(1)).map(|i| order[i].clone());
-                    // Approaching from below lands on the box, not its last line.
-                    previous.map(|id| {
-                        ancestry(&state, &id).unwrap_or_default().into_iter().rev()
-                            .find(|p| state.records.block(p).is_some_and(|b| b.block_type() == "callout")
-                                && !ancestry(&state, edge).is_some_and(|chain| chain.contains(p)))
-                            .unwrap_or(id)
-                    })
-                };
-                if let Some(next) = next {
-                    let result = if ev.mods.shift {
-                        let from = if down { ids.first() } else { ids.last() }.unwrap();
-                        block_range(&state, from, &next).unwrap_or(ids)
+                let first = ids.first().unwrap();
+                let last = ids.last().unwrap();
+                let edge = if down { last } else { first };
+                if ev.mods.shift {
+                    let anchor = state.editor.block_anchor.as_ref()
+                        .filter(|a| *a == first || *a == last).unwrap_or(first).clone();
+                    // Reverse direction by retracting the moving edge, even
+                    // when the range already touches the top/bottom of the page.
+                    let backwards = ids.len() > 1 && anchor == *last;
+                    if ids.len() > 1 && down == backwards {
+                        let mut shorter = ids;
+                        if down { shorter.remove(0); } else { shorter.pop(); }
+                        state.editor.selection = Some(Selection::Blocks(shorter));
+                        return true;
+                    }
+                    let next = if down {
+                        after_subtree(&state, edge)
                     } else {
-                        vec![next]
+                        block_neighbor(&state, edge, false)
                     };
-                    state.editor.selection = Some(Selection::Blocks(result));
+                    if let Some(next) = next {
+                        // Extend one edge at a time. Leaving a callout from a selected
+                        // line must not silently include its unselected siblings.
+                        let range = block_range(&state, edge, &next);
+                        let add = range.as_ref().and_then(|range| {
+                            if down { range.last() } else { range.first() }
+                        }).cloned().unwrap_or(next);
+                        if ancestry(&state, edge).is_some_and(|chain| chain.contains(&add)) {
+                            select_range(&mut state, &anchor, &add);
+                        } else {
+                            let mut expanded = ids;
+                            if down { expanded.push(add); } else { expanded.insert(0, add); }
+                            state.editor.block_anchor = Some(anchor);
+                            state.editor.selection = Some(Selection::Blocks(expanded));
+                        }
+                    }
+                } else if let Some(next) = block_neighbor(&state, edge, down) {
+                    state.editor.block_anchor = None;
+                    state.editor.selection = Some(Selection::Blocks(vec![next]));
                 }
             }
             _ => return false,
@@ -701,6 +728,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
         return true;
     }
     if matches!(ev.key, Key::Escape) {
+        state.editor.block_anchor = None;
         state.editor.selection = Some(Selection::Blocks(vec![id]));
         return true;
     }
@@ -923,7 +951,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                         let len = text(&state, &next).len();
                         let offset = offset.min(len);
                         state.editor.selection = Some(if ev.mods.shift {
-                            extended(&state, id, a, next, offset)
+                            extended(id, a, next, offset)
                         } else {
                             Selection::caret(next, offset)
                         });
@@ -940,7 +968,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 if let Some(next) = adjacent(&state, &id, down) {
                     let end = if down { 0 } else { text(&state, &next).len() };
                     state.editor.selection = Some(if ev.mods.shift {
-                        extended(&state, id, a, next, end)
+                        extended(id, a, next, end)
                     } else {
                         Selection::caret(next, end)
                     });

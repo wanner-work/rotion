@@ -303,6 +303,8 @@ pub struct Editor {
     /// in document coordinates (x from the editor's left, y from the top of the page).
     marquee: Option<([f32; 2], [f32; 2])>,
     selection: Option<input::Selection>,
+    /// Fixed edge of a Shift range; block ids themselves stay in document order.
+    block_anchor: Option<String>,
     undo: Vec<input::History>,
     redo: Vec<input::History>,
     goal_x: Option<f32>,
@@ -382,6 +384,7 @@ impl Editor {
             viewport: [0.0; 4],
             drag_point: None,
             marquee: None,
+            block_anchor: None,
             selection: None,
             undo: Vec::new(),
             redo: Vec::new(),

@@ -43,8 +43,6 @@ pub(super) fn block_view<S: 'static>(
     content_width: f32,
     code_menu: &Option<String>,
     image: &dyn Fn(&str, f32) -> Option<El>,
-    // The icon picker, when it is open on this row (a callout's icon).
-    picker: Option<(&crate::icon::IconPicker, Option<crate::IconHook<S>>)>,
     // An image block's picture from the host (`EditorHooks::image`).
     picture: Option<(&crate::HostImage, Option<f32>, Option<&rune::TextEdit>)>,
     // A PDF or file block's download state from the host (`EditorHooks::file`).
@@ -171,13 +169,6 @@ pub(super) fn block_view<S: 'static>(
             code_menu.as_deref() == Some(r.id.as_str()),
         )),
         "equation" => line.child(equation(r, content, p, lens, editing, document_key)),
-        // The text of a callout with children sits in the group's box (containers::render).
-        "callout" if r.box_end.is_some() => line.child(content),
-        // Legacy callouts keep their text on the callout itself; same look as callout v2.
-        "callout" => {
-            let icon = super::icon_view::callout_icon(r, p, lens, read_only, image, document_key, picker);
-            line.child(super::containers::callout(r, content, p, icon))
-        }
         "embed" | "image" | "file" | "pdf" if r.upload_status.as_deref() == Some("pending") || (r.kind == "embed" && r.upload_status.is_some()) => {
             line.child(super::attachment_view::placeholder(r, p, lens, read_only))
         }
@@ -185,7 +176,10 @@ pub(super) fn block_view<S: 'static>(
             line.child(super::attachment_view::placeholder(r, p, lens, read_only))
         }
         "bookmark" => line.child(bookmark(r, p, lens)),
-        "table" => line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, (content_width - indent).max(0.0), &r.find)),
+        "table" => {
+            let selected = matches!(selection, Some(Selection::Blocks(ids)) if ids.contains(&r.id));
+            line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, selected, (content_width - indent).max(0.0), &r.find))
+        }
         "image" if r.image.is_some() && picture.is_some() => {
             let (picture, resizing, caption) = picture.unwrap_or((&crate::HostImage::Loading, None, None));
             line.child(super::image_view::view(r, picture, resizing, caption, p, lens, read_only, (content_width - indent).max(0.0)))
@@ -287,7 +281,7 @@ pub(super) fn block_view<S: 'static>(
             )
         }
         "text" | "header" | "sub_header" | "sub_sub_header" | "header_4" | "bulleted_list" | "numbered_list"
-        | "to_do" | "toggle" => line.child(content),
+        | "to_do" | "toggle" | "callout" => line.child(content),
         _ => {
             let url = format!("https://app.notion.com/p/{}", r.id.replace('-', ""));
             line.child(

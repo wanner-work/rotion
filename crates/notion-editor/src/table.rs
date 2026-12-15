@@ -24,7 +24,9 @@ pub(crate) fn open(state: EditorMut<'_>, table: &str, row: &str, col: &str) -> b
             else { extra.push((start,text.len(),mark.clone())); }
         }
     }
-    state.editor.selection = Some(input::Selection::Blocks(vec![table.to_owned()]));
+    // Cell editing owns the caret. Only Escape selects the surrounding block.
+    state.editor.selection = None;
+    state.editor.block_anchor = None;
     state.editor.table_range = None;
     state.editor.table_cell = Some(Cell { table:table.into(), row:row.into(), col:col.into(), edit:TextEdit::from_parts(text.clone(), marks, vec![]), extra, original:text });
     state.editor.invalidate_structure();
@@ -82,13 +84,6 @@ pub(crate) fn navigate(mut state: EditorMut<'_>, dr: isize, dc: isize, grow: boo
 }
 #[derive(Clone, Debug)]
 pub(crate) struct RangeSel {pub table:String, pub from_row:String, pub from_col:String, pub to_row:String, pub to_col:String}
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn select_range(state: EditorMut<'_>, table:&str, row:&str, col:&str) -> Option<String> {
-    let cell=state.editor.table_cell.as_ref().filter(|c|c.table==table)?;
-    let key=format!("table-input-{}-{}",cell.row,cell.col);
-    state.editor.table_range=Some(RangeSel {table:table.into(),from_row:cell.row.clone(),from_col:cell.col.clone(),to_row:row.into(),to_col:col.into()});
-    Some(key)
-}
 pub(crate) fn contains(range:&RangeSel, rows:&[String], cols:&[String], row:&str,col:&str)->bool {
     let (Some(a),Some(b),Some(r),Some(c),Some(d),Some(e))=(rows.iter().position(|x|x==&range.from_row),rows.iter().position(|x|x==&range.to_row),rows.iter().position(|x|x==row),cols.iter().position(|x|x==&range.from_col),cols.iter().position(|x|x==&range.to_col),cols.iter().position(|x|x==col)) else{return false};
     (a.min(b)..=a.max(b)).contains(&r) && (c.min(d)..=c.max(d)).contains(&e)
@@ -226,7 +221,10 @@ pub(crate) fn select_all(state: EditorMut<'_>, table: &str) -> Option<String> {
 /// Set the moving end of the range (a mouse drag or shift-click), keeping the anchor cell.
 pub(crate) fn drag_to(state: EditorMut<'_>, table: &str, row: &str, col: &str) {
     let Some(cell) = state.editor.table_cell.as_ref().filter(|c| c.table == table) else { return };
-    if cell.row == row && cell.col == col && state.editor.table_range.is_none() { return; }
+    if cell.row == row && cell.col == col {
+        state.editor.table_range = None;
+        return;
+    }
     let range = RangeSel { table: table.into(), from_row: cell.row.clone(), from_col: cell.col.clone(), to_row: row.into(), to_col: col.into() };
     state.editor.table_range = Some(range);
 }
@@ -239,7 +237,7 @@ pub(crate) fn extend(state: EditorMut<'_>, dr: isize, dc: isize) -> bool {
     let (Some(r), Some(c)) = (rows.iter().position(|x| *x == to_row), cols.iter().position(|x| *x == to_col)) else { return false };
     let r = (r as isize + dr).clamp(0, rows.len() as isize - 1) as usize;
     let c = (c as isize + dc).clamp(0, cols.len() as isize - 1) as usize;
-    state.editor.table_range = Some(RangeSel { table: cell.table.clone(), from_row: cell.row.clone(), from_col: cell.col.clone(), to_row: rows[r].clone(), to_col: cols[c].clone() });
+    drag_to(state, &cell.table, &rows[r], &cols[c]);
     true
 }
 /// More than the anchor cell is selected.
@@ -403,7 +401,7 @@ pub(crate) fn menu_action(mut state: EditorMut<'_>, choice: &str, now: f64) -> O
         "move-left" | "move-right" => { let c = menu.col()?.to_owned(); let i = col_i? as isize + if choice == "move-left" { -1 } else { 1 }; if i >= 0 { move_to(state.reborrow(), &menu.table, false, &c, i as usize, now); } focus_back(state) }
         "duplicate-row" => {
             let action = actions::table_duplicate_row(state.records, &state.env.ctx, &menu.table, menu.row()?);
-            match action { Ok(a) => { input::apply(&mut state, a, true, now); } Err(e) => state.editor.effects.push(EditorEffect::Toast(e.to_string())) }
+            match action { Ok(mut a) => { a.caret = notion_model::CaretHint::Keep; input::apply(&mut state, a, true, now); } Err(e) => state.editor.effects.push(EditorEffect::Toast(e.to_string())) }
             focus_back(state)
         }
         "clear" => {

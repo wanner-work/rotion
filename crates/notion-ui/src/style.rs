@@ -103,6 +103,8 @@ impl EditorMetrics {
     /// Notion: 3 px bar, then 14 px to the text.
     pub const QUOTE_PADDING_LEFT: f32 = 14.0;
     pub const QUOTE_BORDER: f32 = 3.0;
+    pub const CALLOUT_MARGIN: f32 = 8.0;
+    pub const CALLOUT_BORDER: f32 = 1.0;
     pub const CALLOUT_PADDING: f32 = 12.0;
     pub const CALLOUT_RADIUS: f32 = 10.0;
     pub const CALLOUT_ICON: f32 = 24.0;

@@ -28,15 +28,24 @@ pub(crate) fn pick_drag<S: 'static>(
             picked
                 .iter()
                 .filter_map(|p| p.key())
+                .map(|key| key.rsplit_once(":row:").and_then(|(_, row)| row.rsplit_once(':'))
+                    .map_or(key, |(id, _)| id))
                 .find(|key| ids.iter().any(|id| id == key))
                 .map(str::to_owned)
         });
         let Some(target) = target else {
             return;
         };
-        // Character drags retain the existing whole-block transition; triple
-        // clicks extend by whole paragraphs of TEXT, not structural blocks.
-        if drag.clicks >= 3 || (drag.clicks == 1 && target != drag.block) {
+        // Paragraph drags need no hit offset. Character and word drags do,
+        // even across rows. Non-text targets have no caret to hit.
+        if target != drag.block && state.records.block(&target).is_some_and(|b|
+            !is_text_kind(b.block_type()) && target != state.editor.page_id())
+        {
+            crate::input::select_range(&mut state, &drag.block, &target);
+            tx.instant();
+            return;
+        }
+        if drag.clicks >= 3 {
             crate::input::extend_text_drag(&mut state, target, 0);
             tx.instant();
             return;
@@ -93,11 +102,13 @@ pub(super) fn editable_text<S: 'static>(
     let text_key = format!("text-{}", r.id);
     let is_text = is_text_kind(&r.kind);
     let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
-    if r.block_color != "default"
-        && !r.block_color.ends_with("_background")
-        && r.segments.iter().any(|s| !s.text.is_empty())
-    {
-        content = content.color(p.notion_color(&r.block_color));
+    let ink = if r.block_color != "default" && !r.block_color.ends_with("_background") {
+        Some(r.block_color.as_str())
+    } else {
+        r.callout_ink.as_deref()
+    };
+    if let Some(color) = ink.filter(|_| r.segments.iter().any(|s| !s.text.is_empty())) {
+        content = content.color(p.notion_color(color));
     }
     if r.kind == "to_do" && r.checked {
         content = content.color(p.text_muted);
@@ -255,6 +266,7 @@ pub(super) fn text_drag<S: 'static>(
         let block = id.clone();
         let key = text_key.clone();
         let cmd = tx.mods().cmd;
+        let shift = tx.mods().shift;
         if phase == rune::Phase::Down {
             lens(s).editor.code_menu = None;
             lens(s).editor.table_cell = None;
@@ -294,7 +306,15 @@ pub(super) fn text_drag<S: 'static>(
                 let len = visible.chars().count();
                 let short = crate::input::short_id(&block);
                 state.editor.note_activity(format!("{how} into {kind} block {short} at {at} of {len}"));
-                crate::input::begin_text_drag(&mut state, block, at, clicks);
+                if shift && let Some(Selection::Text { block: origin, anchor, .. }) = &state.editor.selection
+                    && origin == &block
+                {
+                    let anchor = crate::input::boundary(&visible, *anchor);
+                    crate::input::begin_text_drag(&mut state, block.clone(), anchor, 1);
+                    crate::input::extend_text_drag(&mut state, block, at);
+                } else {
+                    crate::input::begin_text_drag(&mut state, block, at, clicks);
+                }
             } else {
                 crate::input::extend_text_drag(&mut state, block, at);
             }

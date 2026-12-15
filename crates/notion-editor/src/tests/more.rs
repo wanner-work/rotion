@@ -978,8 +978,9 @@ fn gutter_drag_moves_blocks_into_callouts_and_quotes() {
     // Below a row inside a callout's box: stays in the box, after it.
     let pending = drag(&mut rt, "c", &|rt| {
         // Near the text start inside the box (after the 💡), not indented further.
+        let ([x, ..], _) = rt.presented("text-ck").unwrap();
         let (_, y) = rt.find("text-ck").unwrap();
-        { use notion_ui::EditorMetrics as M; (146.0 + M::CALLOUT_PADDING + M::CALLOUT_ICON + M::CALLOUT_GUTTER + 8.0, y + 8.0) }
+        (x + 8.0, y + 8.0)
     });
     assert_eq!(pending, Some(("ck".into(), After)));
     assert_eq!(content(&rt, "co"), ["ck", "c"]);
@@ -1048,6 +1049,46 @@ fn callout_icon_changes_and_removes() {
         click_at(&mut rt, at);
         assert_eq!(icon(&rt, id), None, "{id}");
         assert!(rt.find(&format!("callout-icon-{id}")).is_none());
+    }
+}
+#[test]
+fn callout_layout_reclaims_the_icon_column_and_can_restore_it_on_hover() {
+    let mut rt = callout_page();
+    let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+    let [left, _, width, line] = rect(&rt, "block");
+    for (id, first, count) in [("co", "ck", 2.0), ("cal", "cal", 1.0)] {
+        let surface = format!("callout-surface-{id}");
+        let text = format!("text-{first}");
+        let handle = format!("gutter-handle-{first}");
+        let add = format!("callout-add-icon-{id}");
+        let [x, y, w, h] = rect(&rt, &surface);
+        assert_eq!((x, w, h), (left + 8.0, width - 16.0, line * count + 26.0));
+        let before = rect(&rt, &text);
+        let gutter = rect(&rt, &handle);
+        assert_eq!(before[0], x + 13.0 + 32.0);
+        let at = rt.find(&format!("callout-icon-{id}")).unwrap();
+        assert!((at.1 - rt.find(&text).unwrap().1).abs() <= 1.0);
+        click_at(&mut rt, at);
+        let at = rt.find("icon-picker-remove").unwrap();
+        click_at(&mut rt, at);
+        rt.frame(0.3);
+        assert_eq!(rect(&rt, &surface), [x, y, w, h]);
+        assert_eq!(rect(&rt, &handle), gutter);
+        assert_eq!(rect(&rt, &text), [x + 13.0, before[1], before[2] + 32.0, before[3]]);
+        rt.pointer_move(10.0, 10.0);
+        rt.frame(0.3);
+        assert!(rt.presented(&add).unwrap().1 < 0.1, "{:?}", rt.presented(&add));
+        rt.pointer_move(x + 4.0, y + 24.0);
+        rt.frame(0.3);
+        assert!(rt.presented(&add).unwrap().1 > 0.9);
+        let at = rt.find(&add).unwrap();
+        click_at(&mut rt, at);
+        assert!(rt.find("icon-picker-remove").is_none());
+        let at = rt.find("icon-emoji-😀").expect("add an emoji");
+        click_at(&mut rt, at);
+        rt.frame(0.3);
+        assert_eq!(rect(&rt, &text), before);
+        assert_eq!(rt.state.records.block(id).unwrap().icon(), Some("😀"));
     }
 }
 const M_HANDLE_HALF: f32 = 9.0;
@@ -1224,16 +1265,57 @@ fn multi_drop_into_callout_orders_roots_and_rejects_cycles() {
 }
 
 #[test]
-fn block_navigation_treats_callout_as_one_box_and_enter_edits_first_line() {
+fn block_navigation_walks_callout_lines_and_enter_edits_first_line() {
     let mut rt = callout_page();
     let at = rt.find("text-cal").unwrap();
     click_at(&mut rt, at);
     send(&mut rt, Key::Escape, Mods::default());
-    send(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec!["co".into()])));
+    for id in ["ck2", "ck", "co"] {
+        send(&mut rt, Key::Up, Mods::default());
+        assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec![id.into()])));
+    }
     send(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
     assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(vec!["co".into(), "cal".into()])));
     rt.update(|s, _| assert!(input::select_click(lens(s), "cal", true)));
     send(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.editor.selection, Some(input::Selection::caret("ck".into(), 0)));
+}
+
+#[test]
+fn callout_padding_lines_and_reversing_shift_selection() {
+    let mut rt = callout_page();
+    let [x, y, ..] = rt.elements().into_iter()
+        .find(|e| e.key.as_deref() == Some("co")).unwrap().rect;
+    click_at(&mut rt, (x + 12.0, y + 12.0));
+    let selected = |rt: &Runtime<State>, ids: &[&str]| {
+        assert_eq!(rt.state.editor.selection, Some(input::Selection::Blocks(
+            ids.iter().map(|s| s.to_string()).collect()
+        )));
+    };
+    selected(&rt, &["co"]);
+    let shift = Mods { shift: true, ..Default::default() };
+    send(&mut rt, Key::Down, shift);
+    selected(&rt, &["co", "cal"]);
+    send(&mut rt, Key::Up, shift);
+    selected(&rt, &["co"]);
+    send(&mut rt, Key::Up, shift);
+    selected(&rt, &["block", "co"]);
+    send(&mut rt, Key::Down, shift);
+    selected(&rt, &["co"]);
+    let (end, bottom) = rt.find("text-ck2").unwrap();
+    let (_, top) = rt.find("text-ck").unwrap();
+    rt.pointer_down(40.0, top);
+    rt.pointer_move(end, bottom);
+    rt.frame(0.03);
+    rt.pointer_up(end, bottom);
+    rt.frame(0.03);
+    selected(&rt, &["ck", "ck2"]);
+    send(&mut rt, Key::Up, shift);
+    selected(&rt, &["ck"]);
+    send(&mut rt, Key::Down, Mods::default());
+    selected(&rt, &["ck2"]);
+    send(&mut rt, Key::Down, shift);
+    selected(&rt, &["ck2", "cal"]);
+    send(&mut rt, Key::Up, shift);
+    selected(&rt, &["ck2"]);
 }

@@ -37,10 +37,10 @@ pub(super) fn render<S: 'static>(
     let indent = r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT;
     let callout_box = |content| {
         let mut panel = col().key(format!("callout-box-{}", r.id))
-            .w_full().pl(indent).py(M::CALLOUT_GUTTER / 2.0)
+            .w_full().padding(M::CALLOUT_MARGIN).pl(indent + M::CALLOUT_MARGIN)
             .child(callout(r, content, p, icon(r)));
         if matches!(selection, Some(Selection::Blocks(ids)) if ids.contains(&r.id)) {
-            panel = panel.child(gutter_view::highlight(indent, M::CALLOUT_GUTTER / 2.0, M::CALLOUT_RADIUS, p));
+            panel = panel.child(gutter_view::highlight(indent, M::CALLOUT_RADIUS + M::CALLOUT_MARGIN - 2.0, p));
         }
         if let Some(d) = drag.as_ref().filter(|d| d.target == r.id && d.source != r.id && d.side != crate::gutter::DropSide::Child) {
             let before = d.side == crate::gutter::DropSide::Before;
@@ -175,31 +175,35 @@ fn synced_frame(key: &str, toolbar: El, p: &Pal) -> Vec<El> {
     ]
 }
 
-/// How far a callout's content sits right of its box edge: the padding, then the icon and
-/// the gap after it when it has one.
+/// Rune paints borders over the fill, so reserve the CSS border in the layout too.
+const INNER: f32 = M::CALLOUT_BORDER + M::CALLOUT_PADDING;
+
+/// Distance from the column to the text, also used to keep the gutter stationary.
 pub(super) fn inset(icon: bool) -> f32 {
-    M::CALLOUT_PADDING + if icon { M::CALLOUT_ICON + M::CALLOUT_GUTTER } else { 0.0 }
+    M::CALLOUT_MARGIN + INNER + if icon { M::CALLOUT_ICON + M::CALLOUT_GUTTER } else { 0.0 }
 }
 
 /// Notion's callout (N1): 10 px radius, 12 px padding, a 24 px icon box nudged 7.5 px
 /// down, 1 px border that is only visible for text-coloured callouts. The default
 /// (gray) callout uses Notion's lighter primary gray, coloured ones the background tint.
 /// The icon comes from `icon_view::callout_icon` (none once removed).
-pub(super) fn callout(r: &Row, content: El, p: &Pal, icon: Option<El>) -> El {
-    let gap = if icon.is_some() { M::CALLOUT_GUTTER } else { 0.0 };
+fn callout(r: &Row, content: El, p: &Pal, icon: Option<El>) -> El {
+    let gap = if r.icon.is_some() { M::CALLOUT_GUTTER } else { 0.0 };
     let background = r.block_color == "default" || r.block_color.ends_with("_background");
     let fill = match r.block_color.as_str() {
         "default" | "gray_background" => {
-            p.notion_color("gray_background").mix(p.bg, if p.dark { 0.75 } else { 0.6 })
+            if p.dark { p.notion_color("gray_background").mix(p.bg, 0.75) }
+            else { rune::color::hex("#f9f8f7").unwrap() }
         }
         color if background => p.notion_color(color),
         _ => rune::Color::TRANSPARENT,
     };
-    row().w_full().padding(M::CALLOUT_PADDING).radius(M::CALLOUT_RADIUS)
-        .border(1.0, if background { rune::Color::TRANSPARENT } else { p.border })
+    row().key(format!("callout-surface-{}", r.id)).w_full().padding(INNER).gap(gap)
+        .radius(M::CALLOUT_RADIUS).hover_group_pointer()
+        .border(M::CALLOUT_BORDER, if background { rune::Color::TRANSPARENT } else { p.border })
         .fill(fill)
         .children(icon)
-        .child(content.grow(1.0).min_w(0.0).pl(gap))
+        .child(content.grow(1.0).shrink().min_w(0.0))
 }
 
 /// The quote's bar: the text colour, or the block's text colour when it has one.

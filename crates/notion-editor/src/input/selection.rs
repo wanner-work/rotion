@@ -39,6 +39,7 @@ pub(crate) fn begin_text_drag(state: &mut EditorMut<'_>, block: String, at: usiz
         anchor: range.start,
         focus: range.end,
     });
+    state.editor.block_anchor = None;
     state.editor.drag_anchor = Some(TextDrag {
         block,
         start: range.start,
@@ -51,12 +52,6 @@ pub(crate) fn extend_text_drag(state: &mut EditorMut<'_>, target: String, at: us
     let Some(drag) = state.editor.drag_anchor.clone() else {
         return;
     };
-    if drag.clicks == 1 && target != drag.block {
-        if let Some(ids) = block_range(state, &drag.block, &target) {
-            state.editor.selection = Some(Selection::Blocks(ids));
-        }
-        return;
-    }
     let backwards = if target == drag.block {
         at < drag.start
     } else {

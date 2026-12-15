@@ -125,6 +125,22 @@ pub(crate) fn marquee_drag<S: 'static>(
             return;
         }
         let point = drag.window_point();
+        if drag.phase == rune::Phase::Down && tx.mods().shift {
+            let toggle = tx.mods().cmd;
+            tx.focus(root.clone(), false);
+            tx.elements_at_in(root.clone(), point[0], point[1], move |s: &mut S, picked, tx| {
+                let state = lens(s);
+                let panel = picked.iter().filter_map(|p| p.key()).find_map(|key| {
+                    let id = key.strip_prefix("callout-box-").unwrap_or(key);
+                    state.records.block(id).filter(|b| b.block_type() == "callout").map(|_| id)
+                });
+                if let Some(id) = panel {
+                    crate::input::select_click(state, id, toggle);
+                    tx.instant();
+                }
+            });
+            return;
+        }
         let [left, top, ..] = editor.viewport;
         let at = [point[0] - left, point[1] - top + editor.scroll_y.get()];
         editor.drag_point = Some(point);
@@ -132,6 +148,8 @@ pub(crate) fn marquee_drag<S: 'static>(
             (rune::Phase::Down, _) | (_, None) => {
                 // A new rectangle replaces the selection, like Notion.
                 editor.marquee = Some((at, at));
+                editor.block_anchor = None;
+                editor.table_range = None;
                 editor.selection = None;
                 editor.block_menu = None;
                 editor.slash = None;
@@ -167,6 +185,7 @@ pub(crate) fn select_marquee<S: 'static>(tx: &mut rune::Tx, root: String, lens: 
         // quote carry their memo key (`<root>:row:<id>:<n>`), as `pick_block` reads them.
         let prefix = format!("{root}:row:");
         let mut hit = FxHashSet::default();
+        let mut boxes = Vec::new();
         for e in elements {
             let Some(key) = e.key.as_deref() else { continue };
             let key = key.strip_prefix("callout-box-").unwrap_or(key);
@@ -177,6 +196,18 @@ pub(crate) fn select_marquee<S: 'static>(tx: &mut rune::Tx, root: String, lens: 
             let [x, y, w, h] = e.rect;
             if known.contains(id) && x < x1 && x + w > x0 && y < y1 && y + h > y0 {
                 hit.insert(id.to_owned());
+                if key == id && state.records.block(id).is_some_and(|b| b.block_type() == "callout")
+                    && y0 >= y && y1 <= y + h
+                {
+                    boxes.push(id.to_owned());
+                }
+            }
+        }
+        // A rectangle confined to a callout can select its individual lines.
+        // Stopping in the padding, or coming from another block, selects the box.
+        for panel in boxes {
+            if hit.iter().any(|id| id != &panel && within(state.records, id, &panel)) {
+                hit.remove(&panel);
             }
         }
         // Virtualization retires rows behind the pointer during edge scrolling.
@@ -214,6 +245,10 @@ pub(crate) fn select_marquee<S: 'static>(tx: &mut rune::Tx, root: String, lens: 
             .collect();
         let next = (!outer.is_empty()).then(|| crate::input::Selection::Blocks(outer));
         if next != state.editor.selection {
+            state.editor.block_anchor = match &next {
+                Some(Selection::Blocks(ids)) if a[1] > b[1] => ids.last().cloned(),
+                _ => None,
+            };
             state.editor.selection = next;
             tx.instant();
         }
@@ -295,15 +330,21 @@ pub(super) fn wrap<S: 'static>(
         .hover_group_shared(group.clone())
         .hover_group_pointer()
         .child(content);
-    if selected && !(r.kind == "callout" && r.box_end.is_some()) {
+    // Callout and table renderers own their box/grid-sized halo.
+    if selected && !matches!(r.kind.as_str(), "callout" | "table") {
         let indent = r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT;
-        wrapper = wrapper.child(highlight(indent, 0.0, 3.0, p));
+        wrapper = wrapper.child(highlight(indent, 4.0, p));
     }
     if !read_only {
         // A table's row rail sits where the handle would; its handle moves further out.
         // Inside a callout's box the buttons move out left of the box, clear of its icon.
         let shift = if r.kind == "table" { -16.0 } else { 0.0 }
             - r.callout_inset;
+        // Keep the handle visible across the padding and icon on the way to the gutter.
+        if r.callout_inset > 0.0 {
+            wrapper = wrapper.child(el().pin(Some(shift), Some(0.0), None, Some(0.0))
+                .w(r.callout_inset).hover_group_shared(group.clone()).hover_group_pointer());
+        }
         let id = r.id.clone();
         let root = root_key.to_owned();
         let plus_id = id.clone();
@@ -362,6 +403,8 @@ pub(super) fn wrap<S: 'static>(
                     rune::Phase::Down => {
                         tx.focus(handle_root.clone(), false);
                         let state = lens(s);
+                        state.editor.table_cell = None;
+                        state.editor.table_range = None;
                         // An explicitly selected line takes precedence over the default
                         // first-line handle; dragging anywhere in a selected box moves it.
                         let source = match &state.editor.selection {
@@ -450,8 +493,7 @@ pub(super) fn wrap<S: 'static>(
         // Nested into a callout or quote, the line starts where its text does: a callout
         // with children draws its first line already inside the box, after the icon.
         let child = match r.kind.as_str() {
-            "callout" if r.box_end.is_some() => 0.0,
-            "callout" => M::CALLOUT_PADDING + M::CALLOUT_ICON + M::CALLOUT_GUTTER,
+            "callout" => 0.0,
             "quote" => M::QUOTE_BORDER + M::QUOTE_PADDING_LEFT,
             _ => M::LIST_INDENT,
         };
@@ -485,8 +527,9 @@ pub(super) fn wrap<S: 'static>(
     wrapper
 }
 
-pub(super) fn highlight(indent: f32, inset: f32, radius: f32, p: &Pal) -> El {
-    el().pin(Some(indent), Some(inset), Some(0.0), Some(inset)).radius(radius).fill(p.selection)
+pub(super) fn highlight(indent: f32, radius: f32, p: &Pal) -> El {
+    // Notion leaves a two-point reveal on every side, even between selected rows.
+    el().pin(Some(indent + 2.0), Some(2.0), Some(2.0), Some(2.0)).radius(radius).fill(p.selection)
 }
 
 /// What the block menu shows about its block.

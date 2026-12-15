@@ -511,7 +511,7 @@ fn table_range_copies_tsv_and_html() {
     for (id,a,b) in [("r1","A","B"),("r2","C","D")] {s.records.insert(Pointer::block(id,"space"),notion_model::Record::new(serde_json::json!({"id":id,"type":"table_row","space_id":"space","parent_id":"table","alive":true,"properties":{"c1":[[a]],"c2":[[b]]}}),None));}
     let mut rt=Runtime::new(s,view,(1000.0,800.0),Env::new(false,1.0));rt.use_clipboard(&board);rt.frame(0.0);
     let (x,y)=rt.find("table-cell-r1-c1").unwrap();rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.05);
-    rt.update(|s,_|{crate::table::select_range(lens(s),"table","r2","c2");});rt.frame(0.05);
+    rt.update(|s,_|{crate::table::drag_to(lens(s),"table","r2","c2");});rt.frame(0.05);
     send(&mut rt,Key::Command('c'),Mods{cmd:true,..Mods::default()});
     let data=board.content().unwrap();assert_eq!(data.text(),"A\tB\nC\tD");assert!(data.html().unwrap().contains("<td>D</td>"));
 }

@@ -236,19 +236,12 @@ fn shift_selection_crosses_blocks_and_replacement_is_atomic_and_undoable() {
     for _ in 0..4 {
         send(&mut rt, Key::Right, shift);
     }
-    // Leaving the block selects whole blocks, like Notion.
-    assert!(
-        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "next"]),
-        "{:?}",
-        rt.state.editor.selection
-    );
-    // A cross-block text range (still produced by e.g. paste flows) replaces atomically.
-    rt.state.editor.selection = Some(input::Selection::Cross {
+    assert_eq!(rt.state.editor.selection, Some(input::Selection::Cross {
         anchor_block: "block".into(),
         anchor: 2,
         focus_block: "next".into(),
         focus: 2,
-    });
+    }));
     send(&mut rt, Key::Text("X".into()), Mods::default());
     assert_eq!(value(&rt.state, "block"), "abXf");
     assert_eq!(
@@ -506,7 +499,7 @@ fn drag_between_text_blocks_selects_across() {
     rt.pointer_up(x2, y2);
     rt.frame(0.01);
     assert!(
-        matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "next"]),
+        matches!(&rt.state.editor.selection, Some(input::Selection::Cross { anchor_block, focus_block, .. }) if anchor_block == "block" && focus_block == "next"),
         "{:?}",
         rt.state.editor.selection
     );
@@ -591,6 +584,7 @@ fn nested_block_selection_lifts_to_common_parent_like_notion() {
     rt.frame(0.0);
     // From a toggle's child out to the next block: the toggle (with its child) and that block.
     drag(&mut rt, "text-kid", "text-after");
+    send(&mut rt, Key::Escape, Mods::default());
     assert!(
         matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block", "after"]),
         "{:?}",
@@ -598,6 +592,7 @@ fn nested_block_selection_lifts_to_common_parent_like_notion() {
     );
     // From a block into its own child: just that block.
     drag(&mut rt, "text-block", "text-kid");
+    send(&mut rt, Key::Escape, Mods::default());
     assert!(
         matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids == &["block"]),
         "{:?}",

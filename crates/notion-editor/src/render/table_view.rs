@@ -111,15 +111,14 @@ struct Ctx<'a, S: 'static> {
     scroller: String,
     /// Selected range as (rows, cols) index bounds.
     range: Option<((usize, usize), (usize, usize))>,
+    /// The range or, in text editing mode, the single focused cell.
+    outline: Option<((usize, usize), (usize, usize))>,
     /// Find-on-page matches in the cells.
     find: &'a [super::find::Mark],
     /// Cells a hovered destructive item would remove or clear.
     doomed: Option<((usize, usize), (usize, usize))>,
 }
 impl<S: 'static> Ctx<'_, S> {
-    fn in_range(&self, r: usize, c: usize) -> bool {
-        self.range.is_some_and(|((r0, r1), (c0, c1))| (r0..=r1).contains(&r) && (c0..=c1).contains(&c))
-    }
     fn doomed(&self, r: usize, c: usize) -> bool {
         self.doomed.is_some_and(|((r0, r1), (c0, c1))| (r0..=r1).contains(&r) && (c0..=c1).contains(&c))
     }
@@ -131,7 +130,7 @@ impl<S: 'static> Ctx<'_, S> {
     }
 }
 
-pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, content_width: f32, find: &[super::find::Mark]) -> El {
+pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, block_selected: bool, content_width: f32, find: &[super::find::Mark]) -> El {
     let Some(table) = table else { return el(); };
     let rows: Vec<String> = table.rows.iter().map(|r| r.0.clone()).collect();
     let cols: Vec<String> = table.columns.iter().map(|c| c.0.clone()).collect();
@@ -151,11 +150,16 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
     let mut xs = vec![0.0];
     for w in &widths { xs.push(xs.last().unwrap() + w); }
     let range = ui.range.as_ref().filter(|r| r.table == id).and_then(|r| crate::table::range_bounds(r, &rows, &cols));
+    let outline = ui.cell.as_ref().filter(|cell| cell.table == id && !block_selected).and_then(|cell| {
+        let row = rows.iter().position(|r| r == &cell.row)?;
+        let col = cols.iter().position(|c| c == &cell.col)?;
+        Some(range.unwrap_or(((row, row), (col, col))))
+    });
     let menu = ui.menu.as_ref().filter(|m| m.table == id);
     let doomed = menu.and_then(|m| doomed(m, range, &rows, &cols));
     let focused = ui.cell.as_ref().is_some_and(|c| c.table == id) || menu.is_some() || ui.moving.as_ref().is_some_and(|m| m.table == id);
     let cx = Ctx { t: table, id, p, lens, read_only, ui, rows, cols, widths, xs, frame, focused, factor,
-        group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, doomed, find };
+        group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, outline, doomed, find };
 
     let has_header = table.column_header && !table.rows.is_empty();
     // Borders take no layout room: header cells start at the frame's edge, body rows under
@@ -178,6 +182,10 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
     }
     if has_header { outer = outer.child(col().w_full().px(2.0).pb(2.0).child(body)); }
     else { outer = body.w(frame); }
+
+    if block_selected {
+        outer = outer.child(gutter_view::highlight(0.0, 0.0, p).key(format!("table-block-halo-{id}")));
+    }
 
     // The stage holds the table plus its rails, in the scroller's padding so nothing clips.
     let mut stage = col().pl(L).pt(T).child(outer);
@@ -372,10 +380,23 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
         if table.row_header && j == 0 && !header {item=item.fill(p.hover);}
         let moving_col = cx.ui.moving.as_ref().is_some_and(|m| m.table == id && !m.row && m.id == *col_id);
         if moving_col { item = item.fill(p.hover); }
-        if cx.in_range(index, j) && cx.range.is_some_and(|((r0,r1),(c0,c1))| r0!=r1 || c0!=c1) {item=item.fill(p.selection);}
         if cx.doomed(index, j) {item=item.fill(p.danger.alpha(0.14));}
         if let Some(cell_state) = active {
-            item = item.border(if cx.range.is_some_and(|((r0,r1),(c0,c1))| r0!=r1 || c0!=c1) {1.0} else {1.5}, p.accent).radius(4.0).child(cell_input(cell_state, row_id, col_id, p, lens));
+            let mut input = cell_input(cell_state, row_id, col_id, p, lens);
+            if cx.range.is_some_and(|((r0, r1), (c0, c1))| r0 != r1 || c0 != c1) {
+                // The input handles its own presses, bypassing the surrounding cell's drag.
+                // Clear the range even if the click lands at the current caret offset.
+                input = input.caret(rune::Color::TRANSPARENT, rune::Color::TRANSPARENT)
+                    .on_any_press(move |s: &mut S, button, point, tx| {
+                        if button == rune::PointerButton::Primary && point.x >= 0.0 && point.x < point.w
+                            && point.y >= 0.0 && point.y < point.h && lens(s).editor.table_menu.is_none()
+                        {
+                            lens(s).editor.table_range = None;
+                            tx.instant();
+                        }
+                    });
+            }
+            item = item.child(input);
         } else {
             let marks: Vec<(usize, usize, bool)> = cx.find.iter()
                 .filter(|m| m.cell.as_ref().is_some_and(|(r, c)| r == row_id && c == col_id))
@@ -423,6 +444,17 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
     }
     if !read_only {
         line = row_rail(cx, line, index, inset, pins);
+    }
+    // Draw one continuous perimeter, following each row's actual (possibly wrapped)
+    // height. The body under a header is inset, so use the grid's column coordinates.
+    if let Some(((first, last), (left, right))) = cx.outline.filter(|((a, b), _)| (*a..=*b).contains(&index)) {
+        let top = if index == first { 2.0 } else { 0.0 };
+        let bottom = if index == last { 2.0 } else { 0.0 };
+        line = line.child(el().key(format!("table-cell-outline-{row_id}"))
+            .pin(Some(cx.xs[left] - inset), Some(0.0), None, Some(0.0))
+            .w(cx.xs[right + 1] - cx.xs[left])
+            .corners([top, top, bottom, bottom])
+            .border_sides([top, 2.0, bottom, 2.0], rune::color::hex("#2783de").unwrap()));
     }
     // Drop line where a dragged row would land.
     if let Some(m) = cx.ui.moving.as_ref().filter(|m| m.table == id && m.row) {
@@ -517,10 +549,17 @@ fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id:
             }
             if ev.is_command('z') {
                 let mut state = lens(s);
-                let cell = state.editor.table_cell.clone();
+                let cell = state.editor.table_cell.take();
                 state.editor.table_range = None;
                 crate::input::history(&mut state, ev.mods.shift, tx.clock());
-                if let Some(cell) = cell { if crate::table::open(state, &cell.table, &cell.row, &cell.col) {tx.focus(format!("table-input-{}-{}",cell.row,cell.col),false);} }
+                // Undo can remove the row or column that owned the input.
+                let key = cell.and_then(|cell| {
+                    let (rows, cols) = crate::table::grid_of(state.records, &cell.table)?;
+                    if !rows.contains(&cell.row) || !cols.contains(&cell.col) { return None; }
+                    crate::table::open(state.reborrow(), &cell.table, &cell.row, &cell.col)
+                        .then(|| format!("table-input-{}-{}", cell.row, cell.col))
+                });
+                tx.focus(key.unwrap_or_else(|| format!("editor-scroll-{}", state.editor.page_id())), false);
                 tx.instant(); return true;
             }
             let mark = if ev.is_command('b') { Some(rune_edit::Mark::Bold) }

@@ -104,6 +104,10 @@ struct Row {
     /// How far the content area of the callout boxes around this row sits right of their
     /// edges: its gutter buttons move out left of the boxes, clear of the callouts' icons.
     callout_inset: f32,
+    /// Space lost on both sides, including nested boxes, for fixed-width media and tables.
+    callout_width_loss: f32,
+    /// Text colour from the nearest coloured callout, independent of the child's own format.
+    callout_ink: Option<Rc<str>>,
     /// The callout (v2) whose first line this row is: the row's handle drags and opens the
     /// menu of the whole callout.
     handle_for: Option<String>,
@@ -296,7 +300,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         open,
         toggleable: block.format()["toggleable"].as_bool() == Some(true),
         checked: block.checked(),
-        icon: display.icon().map(str::to_owned),
+        icon: display.icon().filter(|i| block.block_type() != "callout" || !i.trim().is_empty()).map(str::to_owned),
         cover: block.cover().is_some(),
         segments,
         source_lengths,
@@ -317,6 +321,8 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         sync: None,
         base: 0,
         callout_inset: 0.0,
+        callout_width_loss: 0.0,
+        callout_ink: None,
         handle_for: None,
         find: Vec::new(),
         image: image_view::ImageBlock::of(block),
@@ -379,17 +385,38 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                 level[0] + usize::from(kind == "numbered_list"),
                 level[1] + usize::from(kind == "bulleted_list"),
             ];
-            // An empty callout v2 (all its lines deleted elsewhere) shows as a callout row of
-            // its own, so it can still be selected, typed into and deleted.
-            let container = matches!(kind, "transclusion_container" | "transclusion_reference")
-                || (kind == "callout"
-                    && block.format()["callout_version"].as_u64() == Some(2)
-                    && block.content_ids().any(|c| records.block(c).is_some_and(|c| c.alive())));
-            if container {
+            if kind == "callout" {
+                children(records, block, depth, depth, inner, toggles, all_open, visited, out);
+                // Even a childless legacy or empty v2 callout uses the same box. Only a
+                // populated v2 omits its own text row and lends its handle to the first line.
+                let v2 = block.format()["callout_version"] == 2 && out.len() > start + 1;
+                if v2 {
+                    out[start].container_end = Some(out.len());
+                    let first = &mut out[start + 1];
+                    if first.handle_for.is_none() {
+                        first.handle_for = Some(id.to_owned());
+                    }
+                } else {
+                    out[start].box_end = Some(out.len());
+                }
+                let left = containers::inset(out[start].icon.is_some());
+                let color = out[start].block_color.as_str();
+                let ink = (color != "default" && !color.ends_with("_background")).then(|| Rc::<str>::from(color));
+                for row in &mut out[start + usize::from(v2)..] {
+                    row.callout_inset += left;
+                    row.callout_width_loss += left + containers::inset(false);
+                    if row.callout_ink.is_none() {
+                        row.callout_ink = ink.clone();
+                    }
+                }
+                visited.remove(id);
+                continue;
+            }
+            if matches!(kind, "transclusion_container" | "transclusion_reference") {
                 let source = if kind == "transclusion_reference" {
                     block.format()["transclusion_reference_pointer"]["id"].as_str().and_then(|id| records.block(id))
                 } else { Some(block) };
-                if let Some(source) = source.filter(|_| kind != "callout") {
+                if let Some(source) = source {
                     out[start].sync = Some(SyncOrigin::of(records, source.id));
                 }
                 if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
@@ -397,33 +424,14 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                     children(records, source, depth, depth, inner, toggles, all_open, visited, out);
                     if added { visited.remove(source.id); }
                 }
-                if kind == "callout" {
-                    let inset = containers::inset(out[start].icon.is_some());
-                    for row in &mut out[start + 1..] {
-                        row.callout_inset += inset;
-                    }
-                    if let Some(first) = out.get_mut(start + 1).filter(|r| {
-                        r.handle_for.is_none() && block.content_ids().next() == Some(r.id.as_str())
-                    }) {
-                        first.handle_for = Some(id.to_owned());
-                    }
-                }
                 out[start].container_end = Some(out.len());
                 visited.remove(id);
                 continue;
             }
-            // A callout with its own text and a quote draw their children inside themselves.
-            if matches!(kind, "callout" | "quote") && block.content_ids().next().is_some() {
+            if kind == "quote" && block.content_ids().next().is_some() {
                 children(records, block, depth, depth, inner, toggles, all_open, visited, out);
                 if out.len() > start + 1 {
                     out[start].box_end = Some(out.len());
-                    // A callout's text and children sit right of its icon, inside the box.
-                    if kind == "callout" {
-                        let inset = containers::inset(out[start].icon.is_some());
-                        for row in &mut out[start..] {
-                            row.callout_inset += inset;
-                        }
-                    }
                 }
                 visited.remove(id);
                 continue;
@@ -1031,6 +1039,7 @@ pub(crate) fn view<S: 'static>(
         // Fade the top/bottom edge only while content is hidden behind it.
         .scroll_edge_fade(24.0)
         .items_center()
+        .children(marquee.map(El::raise))
         .child(
             col()
                 .w_full()
@@ -1088,6 +1097,7 @@ pub(crate) fn view<S: 'static>(
                         };
                         let image_ready = icon_view::image_size(&build[i])
                             .map(|(icon, size)| image(icon, size).is_some());
+                        let content_width = (content_width - build[i].callout_width_loss).max(0.0);
                         // An image block's picture: its load state is part of the row's version.
                         let picture = build[i].image.as_ref().and_then(|block| {
                             image_hook.map(|f| f(state, &build[i].id, &block.source, content_width))
@@ -1117,7 +1127,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, row_picker.filter(|_| build[i].kind == "callout"), picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
+                            format!("{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -1144,7 +1154,6 @@ pub(crate) fn view<S: 'static>(
                                     content_width,
                                     &code_menu,
                                     &image,
-                                    row_picker.filter(|_| build[i].kind == "callout").map(|picker| (picker, icon_hook)),
                                     picture.as_ref().map(|picture| (picture, resizing, captioning)),
                                     file_state.as_ref().map(|state| (state, first_page.as_ref())),
                                 );
@@ -1200,7 +1209,6 @@ pub(crate) fn view<S: 'static>(
                 )
                 .virtual_rows_version(version),
         )
-        .children(marquee)
 }
 
 #[cfg(test)]
