@@ -17,8 +17,10 @@ pub use write_queue::{Wq, WqEffect, WqEvent, WqState};
 
 /// How often the open page is polled (spec 3.3: ~5 s).
 pub const PAGE_POLL_INTERVAL: f64 = 5.0;
-/// At most this many records per polled page (the page and its content tree).
+/// At most this many records per polled page and poll (the page and a window of its tree).
 pub const PAGE_POLL_MAX_RECORDS: usize = 1000;
+/// At most this many blocks of a page's tree are polled at all, window by window.
+pub const PAGE_POLL_MAX_TREE: usize = 20_000;
 /// A cached page opened (or the app focused) after this many seconds is reloaded in full.
 pub const PAGE_REVALIDATE_SECS: f64 = 30.0;
 /// The page-chunk limit per loadPageChunk request.
@@ -60,6 +62,8 @@ pub struct SyncEngine {
     pub page_poll_due: f64,
     /// Whether a page poll is in flight (one at a time).
     pub page_poll_busy: bool,
+    /// Counts the timed polls; selects the window of a long page's tree to check.
+    pub page_poll_round: usize,
 }
 
 impl SyncEngine {

@@ -334,6 +334,7 @@ impl AppState {
             if let Some(requests) = self.open_page_requests() {
                 self.sync.page_poll_busy = true;
                 self.sync.submit_sync_records(requests);
+                self.sync.page_poll_round = self.sync.page_poll_round.wrapping_add(1);
                 changed = true;
             }
             // Shown databases re-query their rows every PAGE_REVALIDATE_SECS.
@@ -1158,8 +1159,9 @@ impl AppState {
             .map(|block| block.value["content"].as_array().into_iter().flatten().rev().filter_map(|c| c.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
         let mut seen: FxHashSet<String> = FxHashSet::default();
+        let mut tree: Vec<SyncRecordRequest> = Vec::new();
         while let Some(id) = stack.pop() {
-            if requests.len() >= crate::sync::PAGE_POLL_MAX_RECORDS {
+            if tree.len() >= crate::sync::PAGE_POLL_MAX_TREE {
                 break;
             }
             if id == page_id || !seen.insert(id.clone()) {
@@ -1167,12 +1169,21 @@ impl AppState {
             }
             let record = self.records.get("block", &id);
             let version = record.map(|record| record.version as i64).unwrap_or(-1);
-            requests.push(SyncRecordRequest::new("block", &id, Some(space_id.clone()), version));
+            tree.push(SyncRecordRequest::new("block", &id, Some(space_id.clone()), version));
             let Some(record) = record else { continue };
             if matches!(record.value["type"].as_str(), Some("page" | "collection_view_page" | "collection_view")) {
                 continue;
             }
             stack.extend(record.value["content"].as_array().into_iter().flatten().rev().filter_map(|c| c.as_str().map(str::to_owned)));
+        }
+        // A long page does not fit in one poll: each poll checks the next window of its tree
+        // (wrapping), so its end is checked too and not only by the next full reload.
+        let window = crate::sync::PAGE_POLL_MAX_RECORDS - 1;
+        if tree.len() <= window {
+            requests.extend(tree);
+        } else {
+            let start = (self.sync.page_poll_round * window) % tree.len();
+            requests.extend(tree.iter().cycle().skip(start).take(window).cloned());
         }
         requests
     }
