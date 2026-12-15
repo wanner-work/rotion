@@ -450,3 +450,50 @@ fn dragging_beside_the_blocks_selects_the_blocks_the_rectangle_touches() {
     assert!(rect_of(&mut rt, "editor-marquee").is_none());
     assert!(matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if ids.len() == 2), "the selection stays");
 }
+
+/// The rectangle drawn over the scroller must not disturb the page's growth stack: on a
+/// scrolled page the page stays put and the rectangle stays under the pointer.
+#[test]
+fn marquee_from_the_margin_keeps_the_scroll_position() {
+    let mut s = state();
+    let ids: Vec<String> = (0..60).map(|i| format!("row{i}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "Title", &refs));
+    for id in &ids {
+        s.records.insert(Pointer::block(id.as_str(), "space"), editable(id, "text", "Test text", &[]));
+    }
+    let mut rt = Runtime::new(s, view, (1000.0, 600.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, _| s.editor.set_scroll_y(800.0));
+    for _ in 0..5 {
+        rt.frame(0.05);
+    }
+    let before = rt.state.editor.scroll_y();
+    assert!(before > 700.0, "scrolled: {before}");
+    let row = rt.elements().into_iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("text-row")))
+        .find(|e| e.rect[1] > 200.0)
+        .unwrap();
+    let start = [row.rect[0] - 60.0, row.rect[1]];
+    rt.pointer_move(start[0], start[1]);
+    rt.pointer_down(start[0], start[1]);
+    rt.frame(0.016);
+    let end = [row.rect[0] + 20.0, start[1] + 60.0];
+    for i in 1..=6 {
+        let f = i as f32 / 6.0;
+        rt.pointer_move(start[0] + (end[0] - start[0]) * f, start[1] + (end[1] - start[1]) * f);
+        rt.frame(0.016);
+        rt.update(|s, tx| {
+            s.editor.poll(tx, lens);
+        });
+        rt.frame(0.016);
+        assert!((rt.state.editor.scroll_y() - before).abs() < 1.0, "step {i}: {before} -> {}", rt.state.editor.scroll_y());
+    }
+    let marquee = rect_of(&mut rt, "editor-marquee").expect("the rectangle shows");
+    assert!((marquee[0] - start[0]).abs() < 1.0 && (marquee[1] - start[1]).abs() < 1.0, "{marquee:?} {start:?}");
+    assert!((marquee[1] + marquee[3] - end[1]).abs() < 1.0, "reaches the pointer: {marquee:?} {end:?}");
+    rt.pointer_up(end[0], end[1]);
+    rt.frame(0.05);
+    assert!((rt.state.editor.scroll_y() - before).abs() < 1.0, "{before} -> {}", rt.state.editor.scroll_y());
+    assert!(matches!(&rt.state.editor.selection, Some(input::Selection::Blocks(ids)) if !ids.is_empty()));
+}

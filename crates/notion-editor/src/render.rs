@@ -921,11 +921,15 @@ pub(crate) fn view<S: 'static>(
     let root_key = document_key.clone();
     let layout_key = document_key.clone();
     let marquee_root = document_key.clone();
+    // Content coordinates to the viewport's, cut to the visible part of the page.
     let marquee = editor.marquee.map(|(a, b)| {
-        let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+        let scroll = editor.scroll_y.get();
+        let [.., width, height] = editor.viewport;
+        let (x0, x1) = (a[0].min(b[0]).max(0.0), a[0].max(b[0]).min(width));
+        let (y0, y1) = ((a[1].min(b[1]) - scroll).max(0.0), (a[1].max(b[1]) - scroll).min(height));
         el().key("editor-marquee")
-            .absolute(x, y)
-            .size((a[0] - b[0]).abs(), (a[1] - b[1]).abs())
+            .absolute(x0, y0)
+            .size((x1 - x0).max(0.0), (y1 - y0).max(0.0))
             .fill(Pal::new(pal.dark).accent.alpha(0.14))
     });
     let scroll_value = editor.scroll_y.clone();
@@ -948,7 +952,7 @@ pub(crate) fn view<S: 'static>(
     let read_only = env.read_only;
     let bottom_height = (editor.viewport[3] * 0.3).max(120.0);
     let content_width = if editor.viewport[2] > 0.0 { (editor.viewport[2] - M::SIDE_PADDING * 2.0).min(M::CONTENT_MAX_WIDTH).max(0.0) } else { M::CONTENT_MAX_WIDTH };
-    col()
+    let document = col()
         .key(document_key)
         .focusable(true)
         // The caret shows where the focus is; the default keyboard focus ring would draw
@@ -1027,9 +1031,6 @@ pub(crate) fn view<S: 'static>(
         // Notion's selection rectangle; every block it touches gets selected.
         .drag_threshold(3.0)
         .on_drag(gutter_view::marquee_drag(marquee_root, lens))
-        .on_paste_content(move |s: &mut S, content, tx| {
-            lens(s).on_paste(content, tx);
-        })
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -1039,7 +1040,6 @@ pub(crate) fn view<S: 'static>(
         // Fade the top/bottom edge only while content is hidden behind it.
         .scroll_edge_fade(24.0)
         .items_center()
-        .children(marquee.map(El::raise))
         .child(
             col()
                 .w_full()
@@ -1208,7 +1208,19 @@ pub(crate) fn view<S: 'static>(
                     },
                 )
                 .virtual_rows_version(version),
-        )
+        );
+    // The rectangle sits over the scroller, not inside it: the block column is a growth
+    // stack, which must be the scroller's only child, or the page jumps while dragging.
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        // Rune hands pastes to the root's handler; this column is the root when the editor is.
+        .on_paste_content(move |s: &mut S, content, tx| {
+            lens(s).on_paste(content, tx);
+        })
+        .child(document)
+        .children(marquee.map(El::raise))
 }
 
 #[cfg(test)]
