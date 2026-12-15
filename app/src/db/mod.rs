@@ -7,6 +7,21 @@ pub mod menu;
 pub mod properties;
 pub mod properties_scene;
 pub mod resize;
+pub mod results;
+pub mod chrome;
+pub mod board;
+pub mod gallery;
+pub mod list;
+pub mod calendar;
+pub mod timeline;
+pub mod chart;
+pub mod feed;
+pub mod map;
+pub mod form;
+pub mod other;
+pub mod table_groups;
+pub mod tabs;
+pub mod views_scene;
 
 use notion_model::RecordMap;
 
@@ -85,6 +100,37 @@ pub struct DbState {
     /// The server's compiled query for the view (`compiledRequest`): sort,
     /// filter and source, re-sent with a larger limit by "Load more".
     pub compiled: Option<Value>,
+    /// The view's groups when its query answered with a groups reducer (board columns,
+    /// grouped tables, charts), in the server's order; empty for plain result lists.
+    pub groups: Vec<DbGroup>,
+    /// The last answer came from a groups reducer (`groups` is authoritative, even empty).
+    pub grouped: bool,
+    /// `compiled` was adjusted by the client (another calendar month, timeline range):
+    /// refreshes re-send it instead of the view's initial load.
+    pub custom_query: bool,
+    /// Calendar: the month shown (year, month 1-12); None = the month of today.
+    pub month: Option<(i32, u32)>,
+    /// Timeline: the first day shown (days since 1970-01-01); None = around today.
+    pub anchor_day: Option<i64>,
+    /// Keys of groups the user collapsed (board columns, table groups).
+    pub collapsed: Vec<String>,
+}
+
+/// One group of a grouped view (a board column, a table group, a chart bar).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DbGroup {
+    /// The server's group key, e.g. `status:by_option-Done`, `select:High`, `select:uncategorized`.
+    pub key: String,
+    /// The group value as the server sent it: `{"type":"select","value":"High"}`.
+    pub value: Value,
+    pub visible: bool,
+    /// Row ids in the group, in server order.
+    pub rows: Vec<String>,
+    pub has_more: bool,
+    /// The group's aggregation (count for boards/charts), when the server sent one.
+    pub count: Option<f64>,
+    /// Per-property aggregations of the group (`{property: {type, value}}`), grouped tables.
+    pub aggregations: Value,
 }
 
 /// Rows "Load more" adds when the server did not report the view's limit.
@@ -103,6 +149,9 @@ impl DbState {
         self.loading_more = false;
         self.limit = 0;
         self.compiled = None;
+        self.custom_query = false;
+        self.groups.clear();
+        self.grouped = false;
     }
 }
 
@@ -166,6 +215,14 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
             break;
         }
     }
+    // A view without a stored column list shows every property, sorted by name like Notion.
+    let properties = if view.is_some_and(|view| view.value["format"]["table_properties"].is_array()) {
+        properties
+    } else {
+        let mut all: Vec<(&String, &Value)> = schema.iter().filter(|(_, spec)| spec["type"].as_str() != Some("title")).collect();
+        all.sort_by_key(|(_, spec)| spec["name"].as_str().unwrap_or_default().to_lowercase());
+        all.into_iter().map(|(id, _)| serde_json::json!({"property": id, "visible": true})).collect()
+    };
     for property in &properties {
         let Some(id) = property["property"].as_str() else { continue };
         let visible = property["visible"].as_bool().unwrap_or(true);
@@ -173,43 +230,309 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
             continue;
         }
         let Some(spec) = schema.get(id) else { continue };
-        let kind = match spec["type"].as_str().unwrap_or_default() {
-            "text" => ColumnKind::Text,
-            "number" => ColumnKind::Number,
-            "select" => ColumnKind::Select,
-            "multi_select" => ColumnKind::MultiSelect,
-            "status" => ColumnKind::Status,
-            "date" => ColumnKind::Date,
-            "created_time" => ColumnKind::CreatedTime,
-            "last_edited_time" => ColumnKind::LastEditedTime,
-            "checkbox" => ColumnKind::Checkbox,
-            "url" => ColumnKind::Url,
-            "person" => ColumnKind::Person,
-            "title" => ColumnKind::Title,
-            _ => ColumnKind::Other,
-        };
-        let options: Vec<(String, String, String)> = spec["options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|option| {
-                Some((
-                    option["id"].as_str()?.to_owned(),
-                    option["color"].as_str().unwrap_or("default").to_owned(),
-                    option["value"].as_str().unwrap_or_default().to_owned(),
-                ))
-            })
-            .collect();
-        columns.push(Column {
-            id: id.to_owned(),
-            name: spec["name"].as_str().unwrap_or_default().to_owned(),
-            kind,
-            width: property["width"].as_f64().unwrap_or(180.0).clamp(60.0, 2000.0) as f32,
-            options,
-        });
+        columns.push(column_of(id, spec, property["width"].as_f64().unwrap_or(180.0).clamp(60.0, 2000.0) as f32));
         seen.push(id.to_owned());
     }
     columns
+}
+
+/// A column for one schema property.
+pub fn column_of(id: &str, spec: &Value, width: f32) -> Column {
+    let kind = match spec["type"].as_str().unwrap_or_default() {
+        "text" => ColumnKind::Text,
+        "number" => ColumnKind::Number,
+        "select" => ColumnKind::Select,
+        "multi_select" => ColumnKind::MultiSelect,
+        "status" => ColumnKind::Status,
+        "date" => ColumnKind::Date,
+        "created_time" => ColumnKind::CreatedTime,
+        "last_edited_time" => ColumnKind::LastEditedTime,
+        "checkbox" => ColumnKind::Checkbox,
+        "url" => ColumnKind::Url,
+        "person" => ColumnKind::Person,
+        "title" => ColumnKind::Title,
+        _ => ColumnKind::Other,
+    };
+    let options: Vec<(String, String, String)> = spec["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| {
+            Some((
+                option["id"].as_str()?.to_owned(),
+                option["color"].as_str().unwrap_or("default").to_owned(),
+                option["value"].as_str().unwrap_or_default().to_owned(),
+            ))
+        })
+        .collect();
+    Column {
+        id: id.to_owned(),
+        name: spec["name"].as_str().unwrap_or_default().to_owned(),
+        kind,
+        width,
+        options,
+    }
+}
+
+/// The kind of a database view (`collection_view.type`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewKind {
+    Table,
+    Board,
+    Gallery,
+    List,
+    Calendar,
+    Timeline,
+    Chart,
+    Feed,
+    Map,
+    Form,
+    Dashboard,
+    Other,
+}
+
+impl ViewKind {
+    pub fn from_type(kind: &str) -> Self {
+        match kind {
+            "table" => Self::Table,
+            "board" => Self::Board,
+            "gallery" => Self::Gallery,
+            "list" => Self::List,
+            "calendar" => Self::Calendar,
+            "timeline" => Self::Timeline,
+            "chart" => Self::Chart,
+            "feed" => Self::Feed,
+            "map" => Self::Map,
+            "form_editor" | "form" => Self::Form,
+            "dashboard" => Self::Dashboard,
+            _ => Self::Other,
+        }
+    }
+
+    /// Notion's default name of an unnamed view of this kind.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Table | Self::Other => "Table",
+            Self::Board => "Board",
+            Self::Gallery => "Gallery",
+            Self::List => "List",
+            Self::Calendar => "Calendar",
+            Self::Timeline => "Timeline",
+            Self::Chart => "Chart",
+            Self::Feed => "Feed",
+            Self::Map => "Map",
+            Self::Form => "Form",
+            Self::Dashboard => "Dashboard",
+        }
+    }
+
+    /// The view tab icon.
+    pub fn icon(self) -> &'static rune::Icon {
+        use notion_ui::icons;
+        match self {
+            Self::Table | Self::Other => &icons::TABLE,
+            Self::Board => &icons::SQUARE_KANBAN,
+            Self::Gallery => &icons::LAYOUT_GRID,
+            Self::List => &icons::LIST,
+            Self::Calendar => &icons::CALENDAR,
+            Self::Timeline => &icons::CHART_GANTT,
+            Self::Chart => &icons::CHART_COLUMN,
+            Self::Feed => &icons::NEWSPAPER,
+            Self::Map => &icons::MAP,
+            Self::Form => &icons::CLIPBOARD_PEN,
+            Self::Dashboard => &icons::LAYOUT_DASHBOARD,
+        }
+    }
+}
+
+/// The kind of a view record (Table when it is not loaded).
+pub fn view_kind(records: &RecordMap, view_id: &str) -> ViewKind {
+    records
+        .get("collection_view", view_id)
+        .and_then(|view| view.value["type"].as_str().map(ViewKind::from_type))
+        .unwrap_or(ViewKind::Table)
+}
+
+/// The view's name; unnamed views show their kind like in Notion ("Chart", "Feed").
+pub fn view_name(records: &RecordMap, view_id: &str) -> String {
+    let Some(record) = records.get("collection_view", view_id) else { return "Table".to_owned() };
+    // View names are plain strings (older records: rich-text arrays).
+    let name = &record.value["name"];
+    let name = name.as_str().map(str::to_owned).unwrap_or_else(|| {
+        name.as_array()
+            .map(|segments| segments.iter().filter_map(|segment| segment[0].as_str()).collect::<String>())
+            .unwrap_or_default()
+    });
+    if name.is_empty() { view_kind(records, view_id).label().to_owned() } else { name }
+}
+
+/// The view's format object (`collection_view.format`).
+pub fn view_format(records: &RecordMap, view_id: &str) -> Value {
+    records.get("collection_view", view_id).map(|view| view.value["format"].clone()).unwrap_or(Value::Null)
+}
+
+/// The collection schema of a database block.
+pub fn schema(records: &RecordMap, block_id: &str) -> serde_json::Map<String, Value> {
+    collection_id(records, block_id)
+        .and_then(|id| records.get("collection", &id))
+        .and_then(|collection| collection.value["schema"].as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// The visible properties a non-table view shows on its cards/rows, in the view's order:
+/// `format[key]` (`board_properties`, `gallery_properties`, `list_properties`,
+/// `calendar_properties`, `timeline_properties`, `feed_properties`). The title is left out
+/// (every view draws it itself); properties missing from the list stay hidden like in Notion.
+pub fn view_properties(records: &RecordMap, block_id: &str, view_id: &str, key: &str) -> Vec<Column> {
+    let schema = schema(records, block_id);
+    let format = view_format(records, view_id);
+    format[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|property| property["visible"].as_bool().unwrap_or(false))
+        .filter_map(|property| {
+            let id = property["property"].as_str()?;
+            let spec = schema.get(id)?;
+            (spec["type"].as_str() != Some("title")).then(|| column_of(id, spec, 0.0))
+        })
+        .collect()
+}
+
+/// The column of one schema property (by id), e.g. a board's group-by property.
+pub fn property_column(records: &RecordMap, block_id: &str, property: &str) -> Option<Column> {
+    let schema = schema(records, block_id);
+    schema.get(property).map(|spec| column_of(property, spec, 0.0))
+}
+
+/// The server's key for a group value (see `results::parse`): `status:by_option-Done`,
+/// `select:High`, `select:uncategorized`, `checkbox:true`.
+pub fn group_key(value: &Value) -> String {
+    let kind = value["type"].as_str().unwrap_or_default();
+    match &value["value"] {
+        Value::Null => format!("{kind}:uncategorized"),
+        Value::String(text) => format!("{kind}:{text}"),
+        Value::Bool(flag) => format!("{kind}:{flag}"),
+        Value::Number(number) => format!("{kind}:{number}"),
+        Value::Object(inner) => {
+            let inner_kind = inner.get("type").and_then(Value::as_str).unwrap_or_default();
+            let detail = inner
+                .get("option")
+                .or_else(|| inner.get("value"))
+                .map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()))
+                .unwrap_or_default();
+            if detail.is_empty() { format!("{kind}:{inner_kind}") } else { format!("{kind}:{inner_kind}-{detail}") }
+        }
+        other => format!("{kind}:{other}"),
+    }
+}
+
+/// A group's label and Notion colour name for its header pill: the option's name and
+/// colour for select/status, "Checked"/"Unchecked", a person's name, "No <property>" for
+/// the empty group.
+pub fn group_label(records: &RecordMap, block_id: &str, property: &str, value: &Value) -> (String, String) {
+    let column = property_column(records, block_id, property);
+    let name = column.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+    let raw = match &value["value"] {
+        Value::Null => return (format!("No {name}"), "default".to_owned()),
+        Value::Object(inner) => inner
+            .get("option")
+            .or_else(|| inner.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let kind = value["type"].as_str().unwrap_or_default();
+    match (kind, &raw) {
+        ("checkbox", Value::Bool(true)) => ("Checked".to_owned(), "default".to_owned()),
+        ("checkbox", Value::Bool(false)) => ("Unchecked".to_owned(), "default".to_owned()),
+        ("checkbox", Value::String(s)) => (if s == "true" || s == "Yes" { "Checked" } else { "Unchecked" }.to_owned(), "default".to_owned()),
+        ("person" | "created_by" | "last_edited_by", Value::String(user)) => (
+            records.get("notion_user", user).and_then(|u| u.value["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "Unknown".to_owned()),
+            "default".to_owned(),
+        ),
+        (_, Value::String(text)) => match column {
+            Some(column) => option_label(text, &column),
+            None => (text.clone(), "default".to_owned()),
+        },
+        (_, Value::Null) => (format!("No {name}"), "default".to_owned()),
+        (_, other) => (other.to_string(), "default".to_owned()),
+    }
+}
+
+static TODAY_OVERRIDE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+
+/// Today in the user's timezone (scenes pin it with `set_today` for stable snapshots).
+pub fn today() -> chrono::NaiveDate {
+    let pinned = TODAY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if pinned != i64::MIN {
+        return day_date(pinned);
+    }
+    let zone = properties::TIMEZONE.get().copied().unwrap_or(chrono_tz::UTC);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&zone).date_naive()
+}
+
+/// Pin `today()` (headless scenes and tests).
+pub fn set_today(date: chrono::NaiveDate) {
+    TODAY_OVERRIDE.store(date_day(date), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Days since 1970-01-01.
+pub fn date_day(date: chrono::NaiveDate) -> i64 {
+    date.signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days()
+}
+
+/// The date `days` after 1970-01-01.
+pub fn day_date(days: i64) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap() + chrono::Duration::days(days)
+}
+
+/// A row's date property as (start, end) dates; end is None for single days.
+pub fn row_dates(records: &RecordMap, row_id: &str, property: &str) -> Option<(chrono::NaiveDate, Option<chrono::NaiveDate>)> {
+    let row = records.get("block", row_id)?;
+    let kind = schema_type(records, row, property);
+    if matches!(kind.as_deref(), Some("created_time" | "last_edited_time")) {
+        let ms = row.value[kind.as_deref().unwrap()].as_i64()?;
+        let zone = properties::TIMEZONE.get().copied().unwrap_or(chrono_tz::UTC);
+        let date = chrono::DateTime::from_timestamp_millis(ms)?.with_timezone(&zone).date_naive();
+        return Some((date, None));
+    }
+    let annotation = row.value["properties"][property]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|segment| segment[1].as_array().cloned().unwrap_or_default())
+        .find(|annotation| annotation[0] == "d")?;
+    let parse = |key: &str| annotation[1][key].as_str().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    let start = parse("start_date")?;
+    let end = parse("end_date").filter(|end| *end > start);
+    Some((start, end))
+}
+
+fn schema_type(records: &RecordMap, row: &notion_model::Record, property: &str) -> Option<String> {
+    let collection = row.value["parent_id"].as_str()?;
+    records.get("collection", collection)?.value["schema"][property]["type"].as_str().map(str::to_owned)
+}
+
+/// A row page's cover (`format.page_cover`): an absolute URL or a Notion path like
+/// `/images/page-cover/gradients_2.png`.
+pub fn row_cover(records: &RecordMap, row_id: &str) -> Option<String> {
+    records
+        .get("block", row_id)
+        .and_then(|row| row.value["format"]["page_cover"].as_str())
+        .filter(|cover| !cover.is_empty())
+        .map(str::to_owned)
+}
+
+/// A row's title (plain text).
+pub fn row_title(records: &RecordMap, row_id: &str) -> String {
+    records.get("block", row_id).map(|row| {
+        row.value["properties"]["title"].as_array().map(|segments| plain_text(segments)).unwrap_or_default()
+    }).unwrap_or_default()
 }
 
 /// One row's cell for a column.

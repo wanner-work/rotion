@@ -33,7 +33,13 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("AT_SIGN", &AT_SIGN),
     ("BOLD", &BOLD),
     ("BOOKMARK", &BOOKMARK),
+    ("CALENDAR_DAYS", &CALENDAR_DAYS),
     ("CALENDAR", &CALENDAR),
+    ("CHART_BAR", &CHART_BAR),
+    ("CHART_COLUMN", &CHART_COLUMN),
+    ("CHART_GANTT", &CHART_GANTT),
+    ("CHART_LINE", &CHART_LINE),
+    ("CHART_PIE", &CHART_PIE),
     ("CHECK", &CHECK),
     ("CHEVRON_DOWN", &CHEVRON_DOWN),
     ("CHEVRON_LEFT", &CHEVRON_LEFT),
@@ -42,6 +48,9 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("CHEVRONS_UP_DOWN", &CHEVRONS_UP_DOWN),
     ("CIRCLE_ALERT", &CIRCLE_ALERT),
     ("CIRCLE_CHECK", &CIRCLE_CHECK),
+    ("CIRCLE_DOT", &CIRCLE_DOT),
+    ("CLIPBOARD_PEN", &CLIPBOARD_PEN),
+    ("CLOCK", &CLOCK),
     ("CLOUD_OFF", &CLOUD_OFF),
     ("CODE", &CODE),
     ("COLUMNS_2", &COLUMNS_2),
@@ -59,6 +68,7 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("FOLDER", &FOLDER),
     ("GLOBE", &GLOBE),
     ("GRIP_VERTICAL", &GRIP_VERTICAL),
+    ("HASH", &HASH),
     ("HEADING_1", &HEADING_1),
     ("HEADING_2", &HEADING_2),
     ("HEADING_3", &HEADING_3),
@@ -68,6 +78,8 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("INFO", &INFO),
     ("ITALIC", &ITALIC),
     ("KEYBOARD", &KEYBOARD),
+    ("LAYOUT_DASHBOARD", &LAYOUT_DASHBOARD),
+    ("LAYOUT_GRID", &LAYOUT_GRID),
     ("LIGHTBULB", &LIGHTBULB),
     ("LINK_2", &LINK_2),
     ("LINK", &LINK),
@@ -77,10 +89,13 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("LOCK", &LOCK),
     ("LOG_IN", &LOG_IN),
     ("LOG_OUT", &LOG_OUT),
+    ("MAP_PIN", &MAP_PIN),
+    ("MAP", &MAP),
     ("MESSAGE_SQUARE_PLUS", &MESSAGE_SQUARE_PLUS),
     ("MINUS", &MINUS),
     ("MORE_HORIZONTAL", &MORE_HORIZONTAL),
     ("MORE_VERTICAL", &MORE_VERTICAL),
+    ("NEWSPAPER", &NEWSPAPER),
     ("PALETTE", &PALETTE),
     ("PANEL_LEFT", &PANEL_LEFT),
     ("PIN_OFF", &PIN_OFF),
@@ -96,6 +111,7 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("SIGMA", &SIGMA),
     ("SMILE", &SMILE),
     ("SQUARE_CHECK", &SQUARE_CHECK),
+    ("SQUARE_KANBAN", &SQUARE_KANBAN),
     ("SQUARE", &SQUARE),
     ("STAR", &STAR),
     ("STRIKETHROUGH", &STRIKETHROUGH),
@@ -164,10 +180,46 @@ pub static BOOKMARK: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z" /></g>"#,
 };
 
+pub static CALENDAR_DAYS: Icon = Icon {
+    name: "lucide-calendar-days",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /> <path d="M8 13h.01" /> <path d="M12 13h.01" /> <path d="M16 13h.01" /> <path d="M8 17h.01" /> <path d="M12 17h.01" /> <path d="M16 17h.01" /></g>"#,
+};
+
 pub static CALENDAR: Icon = Icon {
     name: "lucide-calendar",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></g>"#,
+};
+
+pub static CHART_BAR: Icon = Icon {
+    name: "lucide-chart-bar",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M7 16h8" /> <path d="M7 11h12" /> <path d="M7 6h3" /></g>"#,
+};
+
+pub static CHART_COLUMN: Icon = Icon {
+    name: "lucide-chart-column",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" /></g>"#,
+};
+
+pub static CHART_GANTT: Icon = Icon {
+    name: "lucide-chart-gantt",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h8" /> <path d="M12 16h6" /> <path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M8 11h7" /></g>"#,
+};
+
+pub static CHART_LINE: Icon = Icon {
+    name: "lucide-chart-line",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="m19 9-5 5-4-4-3 3" /></g>"#,
+};
+
+pub static CHART_PIE: Icon = Icon {
+    name: "lucide-chart-pie",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z" /> <path d="M21.21 15.89A10 10 0 1 1 8 2.83" /></g>"#,
 };
 
 pub static CHECK: Icon = Icon {
@@ -216,6 +268,24 @@ pub static CIRCLE_CHECK: Icon = Icon {
     name: "lucide-circle-check",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="m16 9-5.5 5.5L8 12" /></g>"#,
+};
+
+pub static CIRCLE_DOT: Icon = Icon {
+    name: "lucide-circle-dot",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1" /> <circle cx="12" cy="12" r="10" /></g>"#,
+};
+
+pub static CLIPBOARD_PEN: Icon = Icon {
+    name: "lucide-clipboard-pen",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v2" /> <path d="M21.34 15.664a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z" /> <path d="M8 22H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /> <rect x="8" y="2" width="8" height="4" rx="1" /></g>"#,
+};
+
+pub static CLOCK: Icon = Icon {
+    name: "lucide-clock",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /></g>"#,
 };
 
 pub static CLOUD_OFF: Icon = Icon {
@@ -320,6 +390,12 @@ pub static GRIP_VERTICAL: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1" /> <circle cx="9" cy="5" r="1" /> <circle cx="9" cy="19" r="1" /> <circle cx="15" cy="12" r="1" /> <circle cx="15" cy="5" r="1" /> <circle cx="15" cy="19" r="1" /></g>"#,
 };
 
+pub static HASH: Icon = Icon {
+    name: "lucide-hash",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="9" y2="9" /> <line x1="4" x2="20" y1="15" y2="15" /> <line x1="10" x2="8" y1="3" y2="21" /> <line x1="16" x2="14" y1="3" y2="21" /></g>"#,
+};
+
 pub static HEADING_1: Icon = Icon {
     name: "lucide-heading-1",
     view: 24.0,
@@ -372,6 +448,18 @@ pub static KEYBOARD: Icon = Icon {
     name: "lucide-keyboard",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h.01" /> <path d="M12 12h.01" /> <path d="M14 8h.01" /> <path d="M16 12h.01" /> <path d="M18 8h.01" /> <path d="M6 8h.01" /> <path d="M7 16h10" /> <path d="M8 12h.01" /> <rect width="20" height="16" x="2" y="4" rx="2" /></g>"#,
+};
+
+pub static LAYOUT_DASHBOARD: Icon = Icon {
+    name: "lucide-layout-dashboard",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></g>"#,
+};
+
+pub static LAYOUT_GRID: Icon = Icon {
+    name: "lucide-layout-grid",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></g>"#,
 };
 
 pub static LIGHTBULB: Icon = Icon {
@@ -428,6 +516,18 @@ pub static LOG_OUT: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></g>"#,
 };
 
+pub static MAP_PIN: Icon = Icon {
+    name: "lucide-map-pin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /> <circle cx="12" cy="10" r="3" /></g>"#,
+};
+
+pub static MAP: Icon = Icon {
+    name: "lucide-map",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" /> <path d="M15 5.764v15" /> <path d="M9 3.236v15" /></g>"#,
+};
+
 pub static MESSAGE_SQUARE_PLUS: Icon = Icon {
     name: "lucide-message-square-plus",
     view: 24.0,
@@ -450,6 +550,12 @@ pub static MORE_VERTICAL: Icon = Icon {
     name: "lucide-more-vertical",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1" /> <circle cx="12" cy="5" r="1" /> <circle cx="12" cy="19" r="1" /></g>"#,
+};
+
+pub static NEWSPAPER: Icon = Icon {
+    name: "lucide-newspaper",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18h-5" /> <path d="M18 14h-8" /> <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2" /> <rect width="8" height="4" x="10" y="6" rx="1" /></g>"#,
 };
 
 pub static PALETTE: Icon = Icon {
@@ -540,6 +646,12 @@ pub static SQUARE_CHECK: Icon = Icon {
     name: "lucide-square-check",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="m16 9-5.5 5.5L8 12" /></g>"#,
+};
+
+pub static SQUARE_KANBAN: Icon = Icon {
+    name: "lucide-square-kanban",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M8 7v7" /> <path d="M12 7v4" /> <path d="M16 7v9" /></g>"#,
 };
 
 pub static SQUARE: Icon = Icon {

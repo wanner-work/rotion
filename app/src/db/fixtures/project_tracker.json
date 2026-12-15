@@ -1,0 +1,1737 @@
+{
+ "block": {
+  "pt-1": {
+   "value": {
+    "value": {
+     "id": "pt-1",
+     "version": 7,
+     "type": "page",
+     "properties": {
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "daterange",
+           "end_date": "2027-01-14",
+           "start_date": "2027-01-12"
+          }
+         ]
+        ]
+       ]
+      ],
+      "f[]]": [
+       [
+        "Not started"
+       ]
+      ],
+      "v@LW": [
+       [
+        "Low"
+       ]
+      ],
+      "title": [
+       [
+        "Team offsite"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "🏔️",
+      "page_cover": "/images/page-cover/gradients_4.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365027060,
+     "last_edited_time": 1797365027060,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-2": {
+   "value": {
+    "value": {
+     "id": "pt-2",
+     "version": 7,
+     "type": "page",
+     "properties": {
+      "chk~": [
+       [
+        "Yes"
+       ]
+      ],
+      "f[]]": [
+       [
+        "Done"
+       ]
+      ],
+      "tags": [
+       [
+        "Bug"
+       ]
+      ],
+      "title": [
+       [
+        "Untitled checks"
+       ]
+      ]
+     },
+     "created_time": 1797365026619,
+     "last_edited_time": 1797365026619,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-3": {
+   "value": {
+    "value": {
+     "id": "pt-3",
+     "version": 9,
+     "type": "page",
+     "properties": {
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "daterange",
+           "end_date": "2027-01-04",
+           "start_date": "2026-12-28"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "13"
+       ]
+      ],
+      "f[]]": [
+       [
+        "Not started"
+       ]
+      ],
+      "tags": [
+       [
+        "Design"
+       ]
+      ],
+      "v@LW": [
+       [
+        "Low"
+       ]
+      ],
+      "title": [
+       [
+        "Board drag and drop"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "🧲",
+      "page_cover": "/images/page-cover/gradients_11.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365026223,
+     "last_edited_time": 1797365026223,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-4": {
+   "value": {
+    "value": {
+     "id": "pt-4",
+     "version": 8,
+     "type": "page",
+     "properties": {
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "date",
+           "start_date": "2026-12-22"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "1"
+       ]
+      ],
+      "f[]]": [
+       [
+        "Not started"
+       ]
+      ],
+      "v@LW": [
+       [
+        "Medium"
+       ]
+      ],
+      "title": [
+       [
+        "Release v0.19"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "🚀",
+      "page_cover": "/images/page-cover/gradients_3.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365025842,
+     "last_edited_time": 1797365025842,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-5": {
+   "value": {
+    "value": {
+     "id": "pt-5",
+     "version": 11,
+     "type": "page",
+     "properties": {
+      "[u}q": [
+       [
+        "‣",
+        [
+         [
+          "u",
+          "user-1"
+         ]
+        ]
+       ]
+      ],
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "daterange",
+           "end_date": "2026-12-23",
+           "start_date": "2026-12-17"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "8"
+       ]
+      ],
+      "f[]]": [
+       [
+        "In progress"
+       ]
+      ],
+      "tags": [
+       [
+        "Design,Backend"
+       ]
+      ],
+      "txt~": [
+       [
+        "Month grid first"
+       ]
+      ],
+      "v@LW": [
+       [
+        "Medium"
+       ]
+      ],
+      "title": [
+       [
+        "Calendar view prototype"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "📅",
+      "page_cover": "/images/page-cover/gradients_10.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365025487,
+     "last_edited_time": 1797365025487,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-6": {
+   "value": {
+    "value": {
+     "id": "pt-6",
+     "version": 12,
+     "type": "page",
+     "properties": {
+      "[u}q": [
+       [
+        "‣",
+        [
+         [
+          "u",
+          "user-1"
+         ]
+        ]
+       ]
+      ],
+      "chk~": [
+       [
+        "Yes"
+       ]
+      ],
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "daterange",
+           "end_date": "2026-12-12",
+           "start_date": "2026-12-10"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "3"
+       ]
+      ],
+      "f[]]": [
+       [
+        "Done"
+       ]
+      ],
+      "tags": [
+       [
+        "Docs"
+       ]
+      ],
+      "url~": [
+       [
+        "https://example.com/docs",
+        [
+         [
+          "a",
+          "https://example.com/docs"
+         ]
+        ]
+       ]
+      ],
+      "v@LW": [
+       [
+        "Low"
+       ]
+      ],
+      "title": [
+       [
+        "Write onboarding docs"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "📚",
+      "page_cover": "/images/page-cover/gradients_8.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365025039,
+     "last_edited_time": 1797365025039,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-7": {
+   "value": {
+    "value": {
+     "id": "pt-7",
+     "version": 12,
+     "type": "page",
+     "properties": {
+      "[u}q": [
+       [
+        "‣",
+        [
+         [
+          "u",
+          "user-1"
+         ]
+        ]
+       ]
+      ],
+      "chk~": [
+       [
+        "Yes"
+       ]
+      ],
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "date",
+           "start_date": "2026-12-16"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "2"
+       ]
+      ],
+      "f[]]": [
+       [
+        "In progress"
+       ]
+      ],
+      "tags": [
+       [
+        "Bug,Backend"
+       ]
+      ],
+      "txt~": [
+       [
+        "Seen with long pages"
+       ]
+      ],
+      "v@LW": [
+       [
+        "High"
+       ]
+      ],
+      "title": [
+       [
+        "Fix sync race on startup"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "🐛",
+      "page_cover": "/images/page-cover/gradients_5.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365024639,
+     "last_edited_time": 1797365024639,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-8": {
+   "value": {
+    "value": {
+     "id": "pt-8",
+     "version": 12,
+     "type": "page",
+     "properties": {
+      "[u}q": [
+       [
+        "‣",
+        [
+         [
+          "u",
+          "user-1"
+         ]
+        ]
+       ]
+      ],
+      "due~": [
+       [
+        "‣",
+        [
+         [
+          "d",
+          {
+           "type": "daterange",
+           "end_date": "2026-12-18",
+           "start_date": "2026-12-14"
+          }
+         ]
+        ]
+       ]
+      ],
+      "est~": [
+       [
+        "5"
+       ]
+      ],
+      "f[]]": [
+       [
+        "Not started"
+       ]
+      ],
+      "tags": [
+       [
+        "Design"
+       ]
+      ],
+      "txt~": [
+       [
+        "Hero, pricing and footer"
+       ]
+      ],
+      "url~": [
+       [
+        "https://example.com/landing",
+        [
+         [
+          "a",
+          "https://example.com/landing"
+         ]
+        ]
+       ]
+      ],
+      "v@LW": [
+       [
+        "High"
+       ]
+      ],
+      "title": [
+       [
+        "Design the landing page"
+       ]
+      ]
+     },
+     "format": {
+      "page_icon": "🎨",
+      "page_cover": "/images/page-cover/gradients_2.png",
+      "page_cover_position": 0.5
+     },
+     "created_time": 1797365024292,
+     "last_edited_time": 1797365024292,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-9": {
+   "value": {
+    "value": {
+     "id": "pt-9",
+     "version": 22,
+     "type": "page",
+     "properties": {
+      "f[]]": [
+       [
+        "In progress"
+       ]
+      ],
+      "title": [
+       [
+        "Probe two"
+       ]
+      ]
+     },
+     "created_time": 1797364971077,
+     "last_edited_time": 1797364973361,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "last_edited_by_table": "notion_user",
+     "last_edited_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "pt-10": {
+   "value": {
+    "value": {
+     "id": "pt-10",
+     "version": 21,
+     "type": "page",
+     "properties": {
+      "title": [
+       [
+        "Probe row"
+       ]
+      ]
+     },
+     "created_time": 1797364961083,
+     "last_edited_time": 1797364963339,
+     "parent_id": "col-pt",
+     "parent_table": "collection",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "last_edited_by_table": "notion_user",
+     "last_edited_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "collection",
+     "nav_parent_id": "col-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "db-pt": {
+   "value": {
+    "value": {
+     "id": "db-pt",
+     "version": 24,
+     "type": "collection_view",
+     "view_ids": [
+      "v-board",
+      "v-table",
+      "v-gallery",
+      "v-list",
+      "v-calendar",
+      "v-timeline",
+      "v-chart",
+      "v-feed",
+      "v-map",
+      "v-dashboard",
+      "v-form_editor",
+      "v-board-priority",
+      "v-table-grouped"
+     ],
+     "collection_id": "col-pt",
+     "format": {
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "collection_pointers": [
+       {
+        "id": "col-pt",
+        "table": "collection",
+        "spaceId": "space-1"
+       }
+      ]
+     },
+     "created_time": 1797364903238,
+     "last_edited_time": 1797365263719,
+     "parent_id": "page-pt",
+     "parent_table": "block",
+     "alive": true,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "last_edited_by_table": "notion_user",
+     "last_edited_by_id": "user-1",
+     "space_id": "space-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "page-pt"
+    },
+    "role": "editor"
+   }
+  }
+ },
+ "collection": {
+  "col-pt": {
+   "value": {
+    "value": {
+     "id": "col-pt",
+     "version": 25,
+     "name": [
+      [
+       "Project Tracker"
+      ]
+     ],
+     "schema": {
+      "[u}q": {
+       "name": "Assign",
+       "type": "person"
+      },
+      "chk~": {
+       "name": "Reviewed",
+       "type": "checkbox"
+      },
+      "ctm~": {
+       "name": "Created",
+       "type": "created_time"
+      },
+      "due~": {
+       "name": "Due",
+       "type": "date"
+      },
+      "est~": {
+       "name": "Estimate",
+       "type": "number",
+       "number_format": "number"
+      },
+      "fByS": {
+       "name": "Place",
+       "type": "place"
+      },
+      "f[]]": {
+       "name": "Status",
+       "type": "status",
+       "groups": [
+        {
+         "id": "85ef9bcc-1217-4f9e-b65a-7e1787d495fd",
+         "name": "To-do",
+         "color": "gray",
+         "optionIds": [
+          "f96e6236-628c-46c6-9e05-6c360df8be51"
+         ]
+        },
+        {
+         "id": "2308b85c-9709-4500-aa2c-8ff9cd72bd3a",
+         "name": "In progress",
+         "color": "blue",
+         "optionIds": [
+          "f85dc1e6-15c6-4ba4-a5fa-1237a60cc4eb"
+         ]
+        },
+        {
+         "id": "614b3280-d9ff-411a-af88-ed4e7a889d39",
+         "name": "Complete",
+         "color": "green",
+         "optionIds": [
+          "2e63bc0f-73e1-4e1e-abed-94d0a441aec8"
+         ]
+        }
+       ],
+       "options": [
+        {
+         "id": "f96e6236-628c-46c6-9e05-6c360df8be51",
+         "value": "Not started"
+        },
+        {
+         "id": "f85dc1e6-15c6-4ba4-a5fa-1237a60cc4eb",
+         "color": "blue",
+         "value": "In progress"
+        },
+        {
+         "id": "2e63bc0f-73e1-4e1e-abed-94d0a441aec8",
+         "color": "green",
+         "value": "Done"
+        }
+       ],
+       "defaultOption": "Not started"
+      },
+      "fil~": {
+       "name": "Attachments",
+       "type": "file"
+      },
+      "tags": {
+       "name": "Tags",
+       "type": "multi_select",
+       "options": [
+        {
+         "id": "t1",
+         "color": "purple",
+         "value": "Design"
+        },
+        {
+         "id": "t2",
+         "color": "blue",
+         "value": "Backend"
+        },
+        {
+         "id": "t3",
+         "color": "red",
+         "value": "Bug"
+        },
+        {
+         "id": "t4",
+         "color": "brown",
+         "value": "Docs"
+        }
+       ]
+      },
+      "txt~": {
+       "name": "Notes",
+       "type": "text"
+      },
+      "url~": {
+       "name": "Link",
+       "type": "url"
+      },
+      "v@LW": {
+       "name": "Priority",
+       "type": "select",
+       "options": [
+        {
+         "id": "p1",
+         "color": "red",
+         "value": "High"
+        },
+        {
+         "id": "p2",
+         "color": "yellow",
+         "value": "Medium"
+        },
+        {
+         "id": "p3",
+         "color": "green",
+         "value": "Low"
+        }
+       ]
+      },
+      "title": {
+       "name": "Name",
+       "type": "title"
+      }
+     },
+     "format": {
+      "property_visibility": [
+       {
+        "property": "f[]]",
+        "visibility": "show"
+       },
+       {
+        "property": "[u}q",
+        "visibility": "show"
+       },
+       {
+        "property": "v@LW",
+        "visibility": "show"
+       }
+      ],
+      "ai_suggested_properties": [
+       {
+        "name": "Due Date",
+        "type": "date"
+       },
+       {
+        "name": "Priority",
+        "type": "select",
+        "options": [
+         {
+          "id": "dFMl",
+          "color": "red",
+          "value": "Low"
+         },
+         {
+          "id": "YzFe",
+          "color": "yellow",
+          "value": "Medium"
+         },
+         {
+          "id": "~vDc",
+          "color": "pink",
+          "value": "High"
+         }
+        ]
+       },
+       {
+        "name": "Description",
+        "type": "text"
+       },
+       {
+        "name": "Team Members",
+        "type": "multi_select",
+        "options": [
+         {
+          "id": "UwHG",
+          "color": "brown",
+          "value": "Design"
+         },
+         {
+          "id": "Zr@l",
+          "color": "gray",
+          "value": "Development"
+         },
+         {
+          "id": "BxZ=",
+          "color": "orange",
+          "value": "Marketing"
+         },
+         {
+          "id": "{z^\\",
+          "color": "red",
+          "value": "QA"
+         }
+        ]
+       }
+      ],
+      "collection_page_properties": [
+       {
+        "visible": true,
+        "property": "f[]]"
+       },
+       {
+        "visible": true,
+        "property": "[u}q"
+       }
+      ]
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "migrated": true,
+     "space_id": "space-1",
+     "created_time": 1797364903238,
+     "last_edited_time": 1797365144695,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "last_edited_by_table": "notion_user",
+     "last_edited_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  }
+ },
+ "collection_view": {
+  "v-board": {
+   "value": {
+    "value": {
+     "id": "v-board",
+     "version": 14,
+     "type": "board",
+     "name": "Board view",
+     "format": {
+      "board_columns": [
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "Not started"
+         }
+        },
+        "property": "f[]]"
+       },
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "In progress"
+         }
+        },
+        "property": "f[]]"
+       },
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "Done"
+         }
+        },
+        "property": "f[]]"
+       }
+      ],
+      "board_columns_by": {
+       "sort": {
+        "type": "ascending"
+       },
+       "type": "status",
+       "groupBy": "option",
+       "property": "f[]]"
+      },
+      "board_properties": [
+       {
+        "visible": false,
+        "property": "f[]]"
+       },
+       {
+        "visible": true,
+        "property": "[u}q"
+       }
+      ],
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      }
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "page_sort": [
+      "pt-10",
+      "pt-9",
+      "pt-8",
+      "pt-7",
+      "pt-6",
+      "pt-5",
+      "pt-4",
+      "pt-3",
+      "pt-2",
+      "pt-1"
+     ],
+     "query2": {
+      "aggregations": [
+       {
+        "aggregator": "count"
+       }
+      ]
+     },
+     "space_id": "space-1",
+     "created_time": 1797364903238,
+     "last_edited_time": 1797364971081,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "last_edited_by_table": "notion_user",
+     "last_edited_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-table": {
+   "value": {
+    "value": {
+     "id": "v-table",
+     "version": 5,
+     "type": "table",
+     "name": "Table",
+     "format": {
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "table_subitem_toggle_column": "title"
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "created_time": 1797365044150,
+     "last_edited_time": 1797365053707,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-gallery": {
+   "value": {
+    "value": {
+     "id": "v-gallery",
+     "version": 1,
+     "type": "gallery",
+     "name": "Gallery",
+     "format": {
+      "gallery_cover": {
+       "type": "page_cover"
+      },
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "gallery_cover_size": "medium",
+      "gallery_properties": [
+       {
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": true,
+        "property": "f[]]"
+       },
+       {
+        "visible": false,
+        "property": "[u}q"
+       },
+       {
+        "visible": true,
+        "property": "v@LW"
+       },
+       {
+        "visible": true,
+        "property": "tags"
+       },
+       {
+        "visible": false,
+        "property": "due~"
+       },
+       {
+        "visible": false,
+        "property": "est~"
+       },
+       {
+        "visible": false,
+        "property": "chk~"
+       },
+       {
+        "visible": false,
+        "property": "url~"
+       },
+       {
+        "visible": false,
+        "property": "txt~"
+       },
+       {
+        "visible": false,
+        "property": "fil~"
+       },
+       {
+        "visible": false,
+        "property": "ctm~"
+       }
+      ],
+      "gallery_cover_aspect": "cover"
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-list": {
+   "value": {
+    "value": {
+     "id": "v-list",
+     "version": 1,
+     "type": "list",
+     "name": "List",
+     "format": {
+      "list_properties": [
+       {
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": true,
+        "property": "f[]]"
+       },
+       {
+        "visible": false,
+        "property": "[u}q"
+       },
+       {
+        "visible": false,
+        "property": "v@LW"
+       },
+       {
+        "visible": true,
+        "property": "tags"
+       },
+       {
+        "visible": true,
+        "property": "due~"
+       },
+       {
+        "visible": false,
+        "property": "est~"
+       },
+       {
+        "visible": false,
+        "property": "chk~"
+       },
+       {
+        "visible": false,
+        "property": "url~"
+       },
+       {
+        "visible": false,
+        "property": "txt~"
+       },
+       {
+        "visible": false,
+        "property": "fil~"
+       },
+       {
+        "visible": false,
+        "property": "ctm~"
+       }
+      ],
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      }
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-calendar": {
+   "value": {
+    "value": {
+     "id": "v-calendar",
+     "version": 4,
+     "type": "calendar",
+     "name": "Calendar",
+     "format": {
+      "calendar_by": "due~",
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "calendar_properties": [
+       {
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": false,
+        "property": "f[]]"
+       },
+       {
+        "visible": false,
+        "property": "[u}q"
+       },
+       {
+        "visible": false,
+        "property": "v@LW"
+       },
+       {
+        "visible": false,
+        "property": "tags"
+       },
+       {
+        "visible": false,
+        "property": "due~"
+       },
+       {
+        "visible": false,
+        "property": "est~"
+       },
+       {
+        "visible": false,
+        "property": "chk~"
+       },
+       {
+        "visible": false,
+        "property": "url~"
+       },
+       {
+        "visible": false,
+        "property": "txt~"
+       },
+       {
+        "visible": false,
+        "property": "fil~"
+       },
+       {
+        "visible": false,
+        "property": "ctm~"
+       }
+      ]
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "query2": {
+      "calendar_by": "due~"
+     },
+     "space_id": "space-1",
+     "created_time": 1797365263719,
+     "last_edited_time": 1797365263719,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-timeline": {
+   "value": {
+    "value": {
+     "id": "v-timeline",
+     "version": 6,
+     "type": "timeline",
+     "name": "Timeline",
+     "format": {
+      "timeline_by": "due~",
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "timeline_preference": {
+       "zoomLevel": "week",
+       "centerTimestamp": 1797365269330
+      },
+      "timeline_properties": [
+       {
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": false,
+        "property": "f[]]"
+       },
+       {
+        "visible": false,
+        "property": "[u}q"
+       },
+       {
+        "visible": false,
+        "property": "v@LW"
+       },
+       {
+        "visible": false,
+        "property": "tags"
+       },
+       {
+        "visible": false,
+        "property": "due~"
+       },
+       {
+        "visible": false,
+        "property": "est~"
+       },
+       {
+        "visible": false,
+        "property": "chk~"
+       },
+       {
+        "visible": false,
+        "property": "url~"
+       },
+       {
+        "visible": false,
+        "property": "txt~"
+       },
+       {
+        "visible": false,
+        "property": "fil~"
+       },
+       {
+        "visible": false,
+        "property": "ctm~"
+       }
+      ],
+      "timeline_show_table": true,
+      "timeline_table_properties": [
+       {
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": false,
+        "property": "f[]]"
+       },
+       {
+        "visible": false,
+        "property": "[u}q"
+       },
+       {
+        "visible": false,
+        "property": "v@LW"
+       },
+       {
+        "visible": false,
+        "property": "tags"
+       },
+       {
+        "visible": false,
+        "property": "due~"
+       },
+       {
+        "visible": false,
+        "property": "est~"
+       },
+       {
+        "visible": false,
+        "property": "chk~"
+       },
+       {
+        "visible": false,
+        "property": "url~"
+       },
+       {
+        "visible": false,
+        "property": "txt~"
+       },
+       {
+        "visible": false,
+        "property": "fil~"
+       },
+       {
+        "visible": false,
+        "property": "ctm~"
+       }
+      ]
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "query2": {
+      "timeline_by": "due~"
+     },
+     "space_id": "space-1",
+     "created_time": 1797365269339,
+     "last_edited_time": 1797365274435,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-chart": {
+   "value": {
+    "value": {
+     "id": "v-chart",
+     "version": 3,
+     "type": "chart",
+     "format": {
+      "chart_config": {
+       "type": "column",
+       "dataConfig": {
+        "type": "groups_reducer",
+        "groupBy": {
+         "sort": {
+          "type": "ascending"
+         },
+         "type": "status",
+         "groupBy": "option",
+         "property": "f[]]",
+         "hideEmptyGroups": false
+        },
+        "aggregationConfig": {
+         "aggregation": {
+          "aggregator": "count"
+         },
+         "seriesFormat": {
+          "displayType": "column"
+         }
+        }
+       },
+       "chartFormat": {
+        "mainSort": "x-ascending",
+        "axisHideEmptyGroups": false
+       }
+      },
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "subitem_display_mode": "flattened",
+      "table_subitem_toggle_column": "title"
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "created_time": 1797365114816,
+     "last_edited_time": 1797365114816,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-feed": {
+   "value": {
+    "value": {
+     "id": "v-feed",
+     "version": 3,
+     "type": "feed",
+     "format": {
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "table_subitem_toggle_column": "title"
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "created_time": 1797365130066,
+     "last_edited_time": 1797365130066,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-map": {
+   "value": {
+    "value": {
+     "id": "v-map",
+     "version": 3,
+     "type": "map",
+     "format": {
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "table_subitem_toggle_column": "title"
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "query2": {
+      "map_by": "fByS"
+     },
+     "space_id": "space-1",
+     "created_time": 1797365144695,
+     "last_edited_time": 1797365144695,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-dashboard": {
+   "value": {
+    "value": {
+     "id": "v-dashboard",
+     "version": 4,
+     "type": "dashboard",
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "created_time": 1797365153230,
+     "last_edited_time": 1797365153230,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-form_editor": {
+   "value": {
+    "value": {
+     "id": "v-form_editor",
+     "version": 2,
+     "type": "form_editor",
+     "name": "Form builder",
+     "format": {
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "form_block_pointer": {
+       "id": "437bcd69-1b7f-805e-a4b3-c47ae14c0723",
+       "table": "block",
+       "spaceId": "space-1"
+      }
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "created_time": 1797365212084,
+     "last_edited_time": 1797365212084,
+     "created_by_table": "notion_user",
+     "created_by_id": "user-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-board-priority": {
+   "value": {
+    "value": {
+     "id": "v-board-priority",
+     "version": 1,
+     "type": "board",
+     "name": "By priority",
+     "format": {
+      "board_cover": {
+       "type": "page_cover"
+      },
+      "board_columns_by": {
+       "sort": {
+        "type": "manual"
+       },
+       "type": "select",
+       "property": "v@LW"
+      },
+      "board_cover_size": "small",
+      "board_properties": [
+       {
+        "visible": true,
+        "property": "tags"
+       },
+       {
+        "visible": true,
+        "property": "due~"
+       }
+      ],
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      }
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "space_id": "space-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  },
+  "v-table-grouped": {
+   "value": {
+    "value": {
+     "id": "v-table-grouped",
+     "version": 1,
+     "type": "table",
+     "name": "Grouped table",
+     "format": {
+      "table_properties": [
+       {
+        "width": 260,
+        "visible": true,
+        "property": "title"
+       },
+       {
+        "visible": true,
+        "property": "v@LW"
+       },
+       {
+        "visible": true,
+        "property": "est~"
+       }
+      ],
+      "collection_pointer": {
+       "id": "col-pt",
+       "table": "collection",
+       "spaceId": "space-1"
+      },
+      "collection_group_by": {
+       "sort": {
+        "type": "ascending"
+       },
+       "type": "status",
+       "groupBy": "option",
+       "property": "f[]]"
+      }
+     },
+     "parent_id": "db-pt",
+     "parent_table": "block",
+     "alive": true,
+     "query2": {
+      "aggregations": [
+       {
+        "property": "est~",
+        "aggregator": "sum"
+       }
+      ]
+     },
+     "space_id": "space-1",
+     "nav_parent_table": "block",
+     "nav_parent_id": "db-pt"
+    },
+    "role": "editor"
+   }
+  }
+ },
+ "notion_user": {
+  "user-1": {
+   "value": {
+    "value": {
+     "id": "user-1",
+     "version": 1,
+     "name": "Alex Morgan",
+     "given_name": "Alex",
+     "family_name": "Morgan",
+     "email": "alex@example.com"
+    }
+   }
+  }
+ }
+}

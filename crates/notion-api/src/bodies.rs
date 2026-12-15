@@ -238,9 +238,31 @@ pub fn query_collection_legacy_body(
 /// the view (the initial load's `compiledRequest`: source, collectionView and
 /// loader with the view's sort, filter and search) with a larger reducer limit.
 /// Re-sending the compiled request keeps sort and filter exactly the server's.
+///
+/// Views name their reducer by type (`collection_group_results`, `calendar_results`,
+/// `timeline_results`, `feed_results`, ...): the limit goes on the view's results
+/// reducer and everything else (filters, covers) stays. Grouped views (board columns,
+/// table groups, charts) keep their own per-group limits. A limit of 0 re-sends the
+/// request unchanged (a view query adjusted by the client, e.g. another calendar month).
 pub fn query_collection_more_body(compiled_request: &Value, limit: u32) -> Value {
     let mut body = compiled_request.clone();
-    body["loader"]["reducers"]["collection_group_results"] = json!({"type": "results", "limit": limit});
+    if limit == 0 {
+        return body;
+    }
+    let reducers = &mut body["loader"]["reducers"];
+    let key = reducers
+        .as_object()
+        .and_then(|map| {
+            map.iter()
+                .find(|(_, reducer)| reducer["type"] == "results")
+                .map(|(key, _)| key.clone())
+        })
+        .unwrap_or_else(|| "collection_group_results".to_owned());
+    let reducer = &mut reducers[key.as_str()];
+    if !reducer.is_object() {
+        *reducer = json!({"type": "results"});
+    }
+    reducer["limit"] = json!(limit);
     body
 }
 

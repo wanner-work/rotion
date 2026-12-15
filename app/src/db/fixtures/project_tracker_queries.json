@@ -1,0 +1,954 @@
+{
+ "v-board": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "board_columns": {
+     "type": "groups",
+     "version": "v2",
+     "hasMore": false,
+     "results": [
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Not started"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "In progress"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Done"
+        }
+       },
+       "visible": true
+      }
+     ],
+     "pinnedResults": {
+      "groupResults": [],
+      "aggregationResults": {}
+     },
+     "aggregationResults": {
+      "status:by_option-Not started": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 5
+       }
+      },
+      "status:by_option-In progress": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 3
+       }
+      },
+      "status:by_option-Done": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 2
+       }
+      }
+     },
+     "blockResults": {
+      "status:by_option-Not started": {
+       "blockIds": [
+        "pt-10",
+        "pt-8",
+        "pt-4",
+        "pt-3",
+        "pt-1"
+       ],
+       "hasMore": false
+      },
+      "status:by_option-In progress": {
+       "blockIds": [
+        "pt-9",
+        "pt-7",
+        "pt-5"
+       ],
+       "hasMore": false
+      },
+      "status:by_option-Done": {
+       "blockIds": [
+        "pt-6",
+        "pt-2"
+       ],
+       "hasMore": false
+      }
+     }
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-board",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "board_columns": {
+      "type": "groups",
+      "version": "v2",
+      "returnPinnedGroups": true,
+      "groupBy": {
+       "sort": {
+        "type": "ascending"
+       },
+       "type": "status",
+       "groupBy": "option",
+       "property": "f[]]"
+      },
+      "groupSortPreference": [
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "Not started"
+         }
+        },
+        "property": "f[]]"
+       },
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "In progress"
+         }
+        },
+        "property": "f[]]"
+       },
+       {
+        "value": {
+         "type": "status",
+         "value": {
+          "type": "by_option",
+          "option": "Done"
+         }
+        },
+        "property": "f[]]"
+       }
+      ],
+      "limit": 10,
+      "aggregation": {
+       "type": "independent",
+       "groupAggregation": {
+        "aggregator": "count"
+       }
+      },
+      "blockResults": {
+       "type": "independent",
+       "defaultLimit": 25,
+       "groupOverrides": {},
+       "loadContentCover": false
+      }
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-table": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "collection_group_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-table",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "collection_group_results": {
+      "type": "results",
+      "limit": 50
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-gallery": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "collection_group_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-gallery",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "collection_group_results": {
+      "type": "results",
+      "limit": 50,
+      "loadContentCover": false
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-list": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "collection_group_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-list",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "collection_group_results": {
+      "type": "results",
+      "limit": 50
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-calendar": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "calendar_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-calendar",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "calendar_results": {
+      "type": "results",
+      "filter": {
+       "operator": "and",
+       "filters": [
+        {
+         "property": "due~",
+         "filter": {
+          "operator": "date_is_on_or_after",
+          "use_end": true,
+          "value": {
+           "type": "exact",
+           "value": {
+            "type": "date",
+            "start_date": "2026-11-29"
+           }
+          }
+         }
+        },
+        {
+         "property": "due~",
+         "filter": {
+          "operator": "date_is_on_or_before",
+          "value": {
+           "type": "exact",
+           "value": {
+            "type": "date",
+            "start_date": "2027-01-02"
+           }
+          }
+         }
+        }
+       ]
+      },
+      "limit": 5000
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-timeline": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "timeline_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-timeline",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "timeline_results": {
+      "type": "results",
+      "limit": 50
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-chart": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "grouped_chart_results": {
+     "type": "groups",
+     "version": "v2",
+     "hasMore": false,
+     "results": [
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Not started"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "In progress"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Done"
+        }
+       },
+       "visible": true
+      }
+     ],
+     "aggregationResults": {
+      "status:by_option-Not started": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 5
+       }
+      },
+      "status:by_option-In progress": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 3
+       }
+      },
+      "status:by_option-Done": {
+       "aggregationResult": {
+        "type": "number",
+        "value": 2
+       }
+      }
+     }
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-chart",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "grouped_chart_results": {
+      "version": "v2",
+      "type": "groups",
+      "omitZeroAggregationGroups": false,
+      "groupBy": {
+       "sort": {
+        "type": "ascending"
+       },
+       "type": "status",
+       "groupBy": "option",
+       "property": "f[]]",
+       "hideEmptyGroups": false
+      },
+      "limit": 200,
+      "groupSortPreference": [],
+      "aggregation": {
+       "type": "independent",
+       "groupAggregation": {
+        "aggregator": "count"
+       }
+      }
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-feed": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "feed_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-feed",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "feed_results": {
+      "type": "results",
+      "limit": 10
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-map": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "collection_group_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1",
+      "pt-2",
+      "pt-3",
+      "pt-4",
+      "pt-5",
+      "pt-6",
+      "pt-7",
+      "pt-8",
+      "pt-9",
+      "pt-10"
+     ],
+     "hasMore": false
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-map",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "collection_group_results": {
+      "type": "results",
+      "limit": 100
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-form_editor": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "form_editor_results": {
+     "type": "results",
+     "blockIds": [
+      "pt-1"
+     ],
+     "hasMore": true
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "collectionView": {
+    "id": "v-form_editor",
+    "spaceId": "space-1"
+   },
+   "source": {
+    "type": "collection",
+    "id": "col-pt",
+    "spaceId": "space-1"
+   },
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "form_editor_results": {
+      "type": "results",
+      "filter": {
+       "operator": "and",
+       "filters": []
+      },
+      "limit": 1
+     }
+    }
+   },
+   "clientType": "notion_app"
+  }
+ },
+ "v-board-priority": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "board_columns": {
+     "type": "groups",
+     "version": "v2",
+     "hasMore": false,
+     "results": [
+      {
+       "value": {
+        "type": "select",
+        "value": "High"
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "select",
+        "value": "Low"
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "select",
+        "value": "Medium"
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "select"
+       },
+       "visible": true
+      }
+     ],
+     "pinnedResults": {
+      "groupResults": [],
+      "aggregationResults": {}
+     },
+     "blockResults": {
+      "select:High": {
+       "blockIds": [
+        "pt-7",
+        "pt-8"
+       ],
+       "hasMore": false
+      },
+      "select:Low": {
+       "blockIds": [
+        "pt-1",
+        "pt-3",
+        "pt-6"
+       ],
+       "hasMore": false
+      },
+      "select:Medium": {
+       "blockIds": [
+        "pt-4",
+        "pt-5"
+       ],
+       "hasMore": false
+      },
+      "select:uncategorized": {
+       "blockIds": [
+        "pt-2",
+        "pt-9",
+        "pt-10"
+       ],
+       "hasMore": false
+      }
+     }
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "board_columns": {
+      "type": "groups",
+      "version": "v2",
+      "returnPinnedGroups": true,
+      "groupBy": {
+       "sort": {
+        "type": "manual"
+       },
+       "type": "select",
+       "property": "v@LW"
+      },
+      "groupSortPreference": [],
+      "limit": 10,
+      "blockResults": {
+       "type": "independent",
+       "defaultLimit": 25,
+       "groupOverrides": {},
+       "loadContentCover": false
+      }
+     }
+    }
+   }
+  }
+ },
+ "v-table-grouped": {
+  "result": {
+   "type": "reducer",
+   "reducerResults": {
+    "table_groups": {
+     "type": "groups",
+     "version": "v2",
+     "hasMore": false,
+     "results": [
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Not started"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "In progress"
+        }
+       },
+       "visible": true
+      },
+      {
+       "value": {
+        "type": "status",
+        "value": {
+         "type": "by_option",
+         "option": "Done"
+        }
+       },
+       "visible": true
+      }
+     ],
+     "blockResults": {
+      "status:by_option-Not started": {
+       "blockIds": [
+        "pt-1",
+        "pt-3",
+        "pt-4",
+        "pt-8",
+        "pt-10"
+       ],
+       "hasMore": false
+      },
+      "status:by_option-In progress": {
+       "blockIds": [
+        "pt-5",
+        "pt-7",
+        "pt-9"
+       ],
+       "hasMore": false
+      },
+      "status:by_option-Done": {
+       "blockIds": [
+        "pt-2",
+        "pt-6"
+       ],
+       "hasMore": false
+      }
+     },
+     "propertyAggregationResults": {
+      "status:by_option-Not started": {
+       "est~": {
+        "type": "number",
+        "value": 19
+       }
+      },
+      "status:by_option-In progress": {
+       "est~": {
+        "type": "number",
+        "value": 10
+       }
+      },
+      "status:by_option-Done": {
+       "est~": {
+        "type": "number",
+        "value": 3
+       }
+      }
+     }
+    }
+   },
+   "sizeHint": 10,
+   "rowCountStatus": "under"
+  },
+  "compiledRequest": {
+   "loader": {
+    "userId": "user-1",
+    "userTimeZone": "Europe/Zurich",
+    "archiveStatus": "NON_ARCHIVED",
+    "searchQuery": "",
+    "sort": [],
+    "reducers": {
+     "table_groups": {
+      "type": "groups",
+      "version": "v2",
+      "groupBy": {
+       "sort": {
+        "type": "ascending"
+       },
+       "type": "status",
+       "groupBy": "option",
+       "property": "f[]]"
+      },
+      "groupSortPreference": [],
+      "limit": 10,
+      "blockResults": {
+       "type": "independent",
+       "defaultLimit": 25,
+       "groupOverrides": {},
+       "loadContentCover": false
+      }
+     }
+    },
+    "propertyAggregations": [
+     {
+      "type": "aggregation",
+      "aggregation": {
+       "property": "est~",
+       "aggregator": "sum"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

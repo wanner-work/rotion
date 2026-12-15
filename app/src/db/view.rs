@@ -1,17 +1,14 @@
-//! Database table: view tabs, typed cells and local-first row interactions.
+//! Database views: the view tabs with the New button, then the shown view's body. Tables
+//! (typed cells, local-first row interactions) live here; every other view type has its own
+//! module (`board`, `gallery`, `list`, `calendar`, `timeline`, `chart`, `feed`, `map`,
+//! `form`, `other`) drawing inside the same frame (see `chrome`).
 
-use super::{Cell, ColumnKind};
+use super::chrome::{CARD_INSET, CELL_PX, ROW_H, ViewCtx};
+use super::{Cell, ColumnKind, ViewKind};
 use crate::state::AppState;
 use crate::tabs::Location;
 use notion_ui::{EditorMetrics, Pal, TextStyles as T, icons, widgets};
 use rune::{Color, El, col, row, text};
-
-/// Height of one table row (header, rows, "New page", "Load more").
-const ROW_H: f32 = 36.0;
-/// Inner horizontal padding of every cell, header cells included, so text lines up.
-const CELL_PX: f32 = 12.0;
-/// The body card sits this far inside the frame; the header is shifted by it too.
-const CARD_INSET: f32 = 2.0;
 
 /// The whole database view for one collection_view block.
 pub fn db_view(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
@@ -30,71 +27,10 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
     let state = s.db.get(block_id).cloned().unwrap_or_default();
     let views = super::view_ids(&s.records, block_id);
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
-    let columns = super::resize::columns(s, block_id, &view_id);
-    let non_table = s
-        .records
-        .get("collection_view", &view_id)
-        .and_then(|view| view.value["type"].as_str().map(str::to_owned))
-        .is_some_and(|kind| kind != "table");
+    let kind = super::view_kind(&s.records, &view_id);
 
     let block_owned = block_id.to_owned();
-    let mut tabs = row()
-        .gap(2.0)
-        .padding(2.0)
-        .radius(8.0)
-        .fill(pal.hover);
-    for (index, view) in views.iter().enumerate() {
-        let view = view.clone();
-        let title = s
-            .records
-            .get("collection_view", &view)
-            .map(|record| {
-                // View names are plain strings (older records: rich-text arrays).
-                let name = &record.value["name"];
-                name.as_str().map(str::to_owned).unwrap_or_else(|| {
-                    name.as_array()
-                        .map(|segments| {
-                            segments.iter().filter_map(|segment| segment[0].as_str()).collect::<String>()
-                        })
-                        .unwrap_or_default()
-                })
-            })
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Table".to_owned());
-        let active = index == state.view_index;
-        let tabs_block = block_owned.clone();
-        tabs = tabs.child(
-            row()
-                .key(format!("{kp}db-view-{index}"))
-                .h(24.0)
-                .px(10.0)
-                .center_y()
-                .radius(6.0)
-                .fill(if active { pal.surface } else { Color::TRANSPARENT })
-                .hover_fill(if active { pal.surface } else { pal.hover })
-                .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-                .cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut AppState, tx| {
-                    if let Some(state) = s.db.get_mut(&tabs_block) {
-                        state.view_index = index;
-                    }
-                    if let Some(state) = s.db.get_mut(&tabs_block) {
-                        state.rows.clear();
-                        state.reset_paging();
-                    }
-                    s.start_db_query(&tabs_block, &view);
-                    tx.instant();
-                })
-                .child(
-                    text(title)
-                        .font(T::CHROME_MEDIUM)
-                        .color(if active { pal.text } else { pal.text_muted })
-                        .truncate(),
-                ),
-        );
-    }
+    let tabs = super::tabs::strip(s, block_id, &kp, pal);
     // Owned captures for the handlers below.
     let new_view_id = view_id.clone();
     let new_button = row()
@@ -116,21 +52,52 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
         .child(icons::ic(&icons::PLUS, 14.0, pal.button_text))
         .child(text("New").font(T::CHROME_MEDIUM).color(pal.button_text));
 
-    let hint = non_table.then(|| {
-        row()
-            .w_fit()
-            .px(8.0)
-            .py(4.0)
-            .radius(4.0)
-            .fill(pal.hover)
-            .child(
-                text("This view is shown as a table")
-                    .font(T::CHROME_SMALL)
-                    .color(pal.text_muted),
-            )
-    });
+    let ctx = ViewCtx { block_id, view_id: &view_id, kind, kp: &kp, inline, side, pal };
+    let body = match kind {
+        ViewKind::Table | ViewKind::Other if state.grouped => super::table_groups::body(s, &ctx),
+        ViewKind::Table | ViewKind::Other => table_body(s, &ctx, &state),
+        ViewKind::Board => super::board::body(s, &ctx),
+        ViewKind::Gallery => super::gallery::body(s, &ctx),
+        ViewKind::List => super::list::body(s, &ctx),
+        ViewKind::Calendar => super::calendar::body(s, &ctx),
+        ViewKind::Timeline => super::timeline::body(s, &ctx),
+        ViewKind::Chart => super::chart::body(s, &ctx),
+        ViewKind::Feed => super::feed::body(s, &ctx),
+        ViewKind::Map => super::map::body(s, &ctx),
+        ViewKind::Form => super::form::body(s, &ctx),
+        ViewKind::Dashboard => super::other::body(s, &ctx),
+    };
 
-    let rows = super::sorted_rows(&s.records, &state, block_id, &view_id);
+    col()
+        .key(format!("{kp}db-root"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(
+            col()
+                .w_full()
+                .px(side)
+                .pt(if inline { 0.0 } else { 16.0 })
+                .pb(12.0)
+                .gap(10.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(row().grow(1.0).min_w(0.0).child(tabs))
+                        .children((!s.read_only() && kind != ViewKind::Dashboard).then_some(new_button)),
+                ),
+        )
+        .child(body)
+}
+
+/// The table view: column header in the tinted frame, rows in the card inside it.
+fn table_body(s: &AppState, ctx: &ViewCtx, state: &super::DbState) -> El {
+    let (block_id, kp, inline, side, pal) = (ctx.block_id, ctx.kp, ctx.inline, ctx.side, ctx.pal);
+    let view_id = ctx.view_id.to_owned();
+    let columns = super::resize::columns(s, block_id, &view_id);
+    let rows = super::sorted_rows(&s.records, state, block_id, &view_id);
     let row_count = rows.len();
     let loading = state.loading && row_count == 0;
     let key_block = block_id.to_owned();
@@ -267,35 +234,11 @@ fn db_view_impl(s: &AppState, block_id: &str, pal: &'static Pal, inline: bool) -
                 )),
             ),
         );
-    let table = if inline {
+    if inline {
         table_base.scroll_x()
     } else {
         table_base.scroll(rune::ScrollSpec { stick_bottom: false }).scroll_xy()
-    };
-
-    col()
-        .key(format!("{kp}db-root"))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(
-            col()
-                .w_full()
-                .px(side)
-                .pt(if inline { 0.0 } else { 16.0 })
-                .pb(12.0)
-                .gap(10.0)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(row().grow(1.0).min_w(0.0).child(tabs))
-                        .children(hint)
-                        .child(new_button),
-                ),
-        )
-        .child(table)
+    }
 }
 
 fn sorted_rows_of(s: &AppState, block_id: &str) -> Vec<String> {

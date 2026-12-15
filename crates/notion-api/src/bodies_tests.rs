@@ -213,6 +213,22 @@ fn query_collection_more_keeps_the_compiled_view_query() {
 }
 
 #[test]
+fn query_collection_more_sets_the_limit_on_the_views_own_reducer() {
+    let compiled = json!({"loader": {"reducers": {"calendar_results": {"type": "results", "limit": 50,
+        "filter": {"operator": "and", "filters": [{"property": "d"}]}}}}});
+    let body = query_collection_more_body(&compiled, 100);
+    assert_eq!(body["loader"]["reducers"]["calendar_results"]["limit"], json!(100));
+    assert_eq!(body["loader"]["reducers"]["calendar_results"]["filter"], compiled["loader"]["reducers"]["calendar_results"]["filter"]);
+    assert!(body["loader"]["reducers"].get("collection_group_results").is_none());
+    // Covers and other reducer options survive.
+    let gallery = json!({"loader": {"reducers": {"collection_group_results": {"type": "results", "limit": 50, "loadContentCover": true}}}});
+    assert_eq!(query_collection_more_body(&gallery, 75)["loader"]["reducers"]["collection_group_results"],
+        json!({"type": "results", "limit": 75, "loadContentCover": true}));
+    // 0 re-sends the request as it is.
+    assert_eq!(query_collection_more_body(&compiled, 0), compiled);
+}
+
+#[test]
 fn upload_body_matches_d_fixture() {
     // D-upload.json notes.endpoint: bucket secure, block record, length.
     let body = get_upload_space_file_url_body(

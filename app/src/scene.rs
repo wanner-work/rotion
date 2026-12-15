@@ -8,7 +8,12 @@ use notion_api::Session;
 use serde_json::json;
 
 pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
-    &[
+    static SCENES: std::sync::OnceLock<Vec<(&'static str, fn(&mut AppState))>> = std::sync::OnceLock::new();
+    SCENES.get_or_init(all_scenes)
+}
+
+fn all_scenes() -> Vec<(&'static str, fn(&mut AppState))> {
+    let mut scenes: Vec<(&'static str, fn(&mut AppState))> = vec![
         ("onboarding", onboarding),
         ("onboarding-token", onboarding_token),
         ("shell", shell),
@@ -51,7 +56,9 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut AppState))] {
         ("images", crate::image_blocks::scene::page),
         ("image-viewer", crate::image_blocks::scene::viewer),
         ("files", crate::file_blocks::scene::page),
-    ]
+    ];
+    scenes.extend_from_slice(crate::db::views_scene::SCENES);
+    scenes
 }
 
 /// A far-future expiry so the re-login banner stays away.

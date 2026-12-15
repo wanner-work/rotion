@@ -549,25 +549,22 @@ impl AppState {
             crate::sync::JobKind::QueryDb { block_id, view_id: queried_view } => {
                 self.page_errors.remove(&block_id);
                 let merged = self.merge_records(&value);
-                let results = &value["result"]["reducerResults"]["collection_group_results"];
-                let mut rows = results["blockIds"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect::<Vec<_>>();
-                let has_rows = !rows.is_empty();
+                let parsed = crate::db::results::parse(&value);
+                let mut rows = parsed.rows.clone();
+                let has_rows = !rows.is_empty() || !parsed.groups.is_empty();
                 if let Some(state) = self.db.get_mut(&block_id) {
                     let view_id = crate::db::view_ids(&self.records, &block_id).get(state.view_index).cloned().unwrap_or_default();
                     // A late answer for a view the user already left must not replace its rows.
                     if view_id != queried_view {
                         return merged > 0;
                     }
-                    state.has_more = results["hasMore"].as_bool().unwrap_or(false);
+                    state.has_more = parsed.has_more;
                     state.loading_more = false;
+                    if state.groups != parsed.groups { state.groups = parsed.groups; }
+                    state.grouped = parsed.grouped;
                     let compiled = &value["compiledRequest"];
                     if compiled["loader"].is_object() {
-                        let limit = compiled["loader"]["reducers"]["collection_group_results"]["limit"].as_u64().unwrap_or(0) as u32;
+                        let limit = parsed.limit;
                         // The initial load reports the view's own limit: the "Load more" step.
                         if state.limit == 0 && limit > 0 { state.page_size = limit; }
                         state.compiled = Some(compiled.clone());
@@ -851,9 +848,30 @@ impl AppState {
         }
         state.loading = true;
         self.db_queried_at.insert(block_id.to_owned(), std::time::Instant::now());
-        // After "Load more" a refresh keeps the larger limit, or the list would shrink.
-        let more = (state.limit > 0).then(|| state.compiled.clone().map(|c| (c, state.limit))).flatten();
+        // After "Load more" a refresh keeps the larger limit, or the list would shrink; a
+        // query the client adjusted (another calendar month) is re-sent as it is.
+        let more = (state.limit > 0 || state.custom_query)
+            .then(|| state.compiled.clone().map(|c| (c, state.limit)))
+            .flatten();
         self.sync.submit_query_db(block_id, view_id, more);
+    }
+
+    /// Query the shown view with an adjusted compiled request (e.g. a calendar's filter for
+    /// another month). Its current rows stay on screen until the answer lands; refreshes keep
+    /// using this request.
+    pub fn requery_db(&mut self, block_id: &str, compiled: serde_json::Value) {
+        let Some(view_id) = self
+            .db
+            .get(block_id)
+            .and_then(|state| crate::db::view_ids(&self.records, block_id).get(state.view_index).cloned())
+        else {
+            return;
+        };
+        let state = self.db.entry(block_id.to_owned()).or_default();
+        state.compiled = Some(compiled);
+        state.custom_query = true;
+        state.limit = 0;
+        self.start_db_query(block_id, &view_id);
     }
 
     /// "Load more": query the view again with one more page of rows.
