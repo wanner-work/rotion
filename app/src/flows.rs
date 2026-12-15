@@ -455,8 +455,10 @@ impl AppState {
                 true
             }
             crate::sync::JobKind::SidebarSections | crate::sync::JobKind::SidebarRecords(_) => {
+                let own = self.own_echoes();
                 let (merged, blocks) = self.merge_records_changed(&value);
                 self.blocks_changed(&blocks);
+                self.note_remote_update(&blocks, &own);
                 if let Some(page_id) = self.current_page().map(str::to_owned) {
                     self.ensure_page_property_records(&page_id);
                     if merged > 0 {
@@ -479,8 +481,13 @@ impl AppState {
             }
             crate::sync::JobKind::LoadPage(page_id) => {
                 self.page_errors.remove(&page_id);
+                // A first load is not an update: only a page already on screen pulses.
+                let own = (!crate::sidebar_tree::needs_fetch(&self.records, &page_id)).then(|| self.own_echoes());
                 let (merged, blocks) = self.merge_records_changed(&value);
                 self.blocks_changed(&blocks);
+                if let Some(own) = own {
+                    self.note_remote_update(&blocks, &own);
+                }
                 self.ensure_page_property_records(&page_id);
                 if self.records.get("block", &page_id).is_none() {
                     self.page_errors
@@ -510,8 +517,10 @@ impl AppState {
             crate::sync::JobKind::SyncRecords(_) => {
                 self.sync.page_poll_busy = false;
                 self.last_synced_at = Some(std::time::SystemTime::now());
+                let own = self.own_echoes();
                 let (merged, blocks) = self.merge_records_changed(&value);
                 self.blocks_changed(&blocks);
+                self.note_remote_update(&blocks, &own);
                 if merged > 0 {
                     self.notify_editor_records_changed();
                     // Blocks added in Notion while the page is open: fetch the new ids.
@@ -1228,6 +1237,35 @@ impl AppState {
 
     /// Blocks changed remotely: every tab's editor drops their layouts, so a tab coming
     /// back to a page (or a nested block, e.g. inside a toggle or callout) shows the new state.
+    /// Blocks whose next server copy is the echo of a local write (unsent or awaiting its
+    /// refresh): merging those is no news from Notion.
+    fn own_echoes(&self) -> FxHashSet<String> {
+        self.pending_writes.values().flatten().chain(self.awaiting_refresh.keys())
+            .filter(|(table, _)| table == "block")
+            .map(|(_, id)| id.clone())
+            .collect()
+    }
+
+    /// Counts a merge as an update from Notion (the sync icon's pulse) when it changed a
+    /// block of the open page that was not our own write.
+    pub(crate) fn note_remote_update(&mut self, blocks: &[String], own: &FxHashSet<String>) {
+        let Some(page_id) = self.current_page() else { return };
+        let on_page = |id: &str| {
+            let mut current = id;
+            for _ in 0..64 {
+                if current == page_id {
+                    return true;
+                }
+                let Some(parent) = self.records.block(current).and_then(|b| b.parent_id()) else { return false };
+                current = parent;
+            }
+            false
+        };
+        if blocks.iter().any(|id| !own.contains(id) && on_page(id)) {
+            self.remote_updates = self.remote_updates.wrapping_add(1);
+        }
+    }
+
     pub fn blocks_changed(&mut self, ids: &[String]) {
         if ids.is_empty() {
             return;
@@ -1473,6 +1511,51 @@ mod poll_tests {
         }}}));
         let ids: Vec<String> = state.page_requests("page", "space").into_iter().map(|r| r.id).collect();
         assert_eq!(ids, ["page", "toggle", "inner", "deep", "sub"]);
+    }
+
+    /// Changes from Notion on the open page count as an update (the sync icon pulses);
+    /// echoes of our own writes and blocks of other pages do not.
+    #[test]
+    fn remote_changes_on_the_open_page_count_as_updates() {
+        let mut state = AppState::default();
+        let block = |id: &str, parent: &str, version: u64, content: &[&str]| json!({"value": {"value": {"id": id, "type": "text", "version": version, "parent_id": parent, "content": content}}});
+        state.merge_records(&json!({"recordMap": {"block": {
+            "page": block("page", "space", 1, &["toggle"]),
+            "toggle": block("toggle", "page", 1, &["inner"]),
+            "inner": block("inner", "toggle", 1, &[]),
+            "other": block("other", "space", 1, &[]),
+        }}}));
+        crate::flows::set_tab_location(&mut state, crate::tabs::Location::Page("page".into()));
+        let own: rustc_hash::FxHashSet<String> = ["inner".to_owned()].into_iter().collect();
+        state.note_remote_update(&["other".into()], &own);
+        state.note_remote_update(&["inner".into()], &own);
+        assert_eq!(state.remote_updates, 0);
+        state.note_remote_update(&["inner".into()], &Default::default());
+        assert_eq!(state.remote_updates, 1);
+    }
+
+    /// A page longer than one poll is checked window by window: its end must be polled
+    /// too, not only after the next full reload (a long page looked half synced).
+    #[test]
+    fn long_pages_are_polled_window_by_window() {
+        let mut state = AppState::default();
+        let count = crate::sync::PAGE_POLL_MAX_RECORDS * 2;
+        let children: Vec<String> = (0..count).map(|i| format!("b{i}")).collect();
+        let mut blocks = serde_json::Map::new();
+        blocks.insert("page".into(), json!({"value": {"value": {"id": "page", "type": "page", "version": 1, "content": children}}}));
+        for id in &children {
+            blocks.insert(id.clone(), json!({"value": {"value": {"id": id, "type": "text", "version": 1}}}));
+        }
+        state.merge_records(&json!({"recordMap": {"block": blocks}}));
+        let mut polled = std::collections::HashSet::new();
+        for round in 0..3 {
+            state.sync.page_poll_round = round;
+            let ids: Vec<String> = state.page_requests("page", "space").into_iter().map(|r| r.id).collect();
+            assert!(ids.len() <= crate::sync::PAGE_POLL_MAX_RECORDS);
+            assert_eq!(ids[0], "page");
+            polled.extend(ids);
+        }
+        assert!(children.iter().all(|id| polled.contains(id)));
     }
 
     /// A shown database queries its rows again once its last query is old enough,

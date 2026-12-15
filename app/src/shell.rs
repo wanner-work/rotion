@@ -452,7 +452,7 @@ fn sync_button(s: &AppState, pal: &'static Pal) -> El {
     };
     // Synced ⇄ syncing cross-fade (see sync_fade).
     let glyph = match shown {
-        SyncShown::Synced | SyncShown::Syncing => sync_fade(shown == SyncShown::Syncing, pal),
+        SyncShown::Synced | SyncShown::Syncing => sync_fade(shown == SyncShown::Syncing, s.remote_updates, pal),
         _ => glyph,
     };
     let glyph_key = match shown {
@@ -518,7 +518,25 @@ pub fn poll_sync_spinner(s: &AppState, now: f64, tx: &mut rune::Tx) -> bool {
 
 /// The check and the spinner on top of each other, cross-fading. Live opacities animate on
 /// their own, also when the change comes from a poll (which would swap glyphs at once).
-fn sync_fade(syncing: bool, pal: &'static Pal) -> El {
+/// The pulse waits for the spinner → check cross-fade of the poll that brought the update.
+const UPDATED_DELAY: f64 = SYNC_FADE_SECS;
+
+/// An update from Notion landed: the check pops once…
+static UPDATED_CHECK: [rune::Beat; 4] = [
+    rune::Beat::new(0.0).scale(1.0),
+    rune::Beat::new(0.14).scale(1.22).easing(rune::Easing::EASE_OUT),
+    rune::Beat::new(0.42).scale(0.96).easing(rune::Easing::EASE_IN_OUT),
+    rune::Beat::new(0.6).scale(1.0).easing(rune::Easing::EASE_IN_OUT),
+];
+
+/// …while a thin ring spreads from it and fades away.
+static UPDATED_RING: [rune::Beat; 3] = [
+    rune::Beat::new(0.0).opacity(0.0).scale(0.85),
+    rune::Beat::new(0.1).opacity(0.55).scale(1.0).easing(rune::Easing::EASE_OUT),
+    rune::Beat::new(0.75).opacity(0.0).scale(1.7).easing(rune::Easing::EASE_OUT),
+];
+
+fn sync_fade(syncing: bool, updates: u32, pal: &'static Pal) -> El {
     let curve = || rune::Curve::tween(SYNC_FADE_SECS as f32, rune::Easing::EASE_IN_OUT);
     let (spinner_opacity, check_opacity, mounted) = SYNC_FADE.with(|(spinner, check, mounted, _)| {
         spinner.set(if syncing { 1.0 } else { 0.0 });
@@ -533,10 +551,11 @@ fn sync_fade(syncing: bool, pal: &'static Pal) -> El {
         .size(HEADER_ICON, HEADER_ICON)
         .role(if syncing { "progressbar" } else { "img" })
         .label(if syncing { "Syncing" } else { "Synced" })
+        .child(updated_ring(updates, pal))
         .child(
             rune::row().key("sync-fade-check").absolute(0.0, 0.0).size(HEADER_ICON, HEADER_ICON).center()
                 .live_opacity(check_opacity)
-                .child(icons::ic(&icons::CIRCLE_CHECK, HEADER_ICON, pal.text_muted)),
+                .child(updated_pulse(updates, icons::ic(&icons::CIRCLE_CHECK, HEADER_ICON, pal.text_muted))),
         )
         // Always mounted, so its opacity fades in too; it only turns while visible.
         .child(
@@ -544,6 +563,19 @@ fn sync_fade(syncing: bool, pal: &'static Pal) -> El {
                 .live_opacity(spinner_opacity)
                 .child(crate::loading::spinner_turning(HEADER_ICON, pal.text_muted, mounted)),
         )
+}
+
+/// The check, replaying its pop under a fresh key for every update from Notion.
+fn updated_pulse(updates: u32, check: El) -> El {
+    let pulse = rune::row().key(format!("sync-updated-check-{updates}")).size(HEADER_ICON, HEADER_ICON).center().child(check);
+    if updates == 0 { pulse } else { pulse.sequence(rune::Sequence::new(&UPDATED_CHECK).delay(UPDATED_DELAY)) }
+}
+
+/// The ring behind the check (invisible until the first update).
+fn updated_ring(updates: u32, pal: &'static Pal) -> El {
+    let ring = rune::row().key(format!("sync-updated-ring-{updates}")).absolute(0.0, 0.0)
+        .size(HEADER_ICON, HEADER_ICON).radius(HEADER_ICON / 2.0).border(icons::STROKE_PT, pal.text_muted).inert();
+    if updates == 0 { ring.opacity(0.0) } else { ring.sequence(rune::Sequence::new(&UPDATED_RING).delay(UPDATED_DELAY)) }
 }
 
 fn sync_title(s: &AppState, shown: SyncShown) -> String {

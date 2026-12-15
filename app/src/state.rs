@@ -143,6 +143,9 @@ pub struct AppState {
     pub rebuild: Option<Rebuild>,
     /// When the last write was acknowledged or the last poll landed.
     pub last_synced_at: Option<std::time::SystemTime>,
+    /// Counts changes from Notion merged into the open page; each one replays the sync
+    /// icon's short "updated" pulse (window-local).
+    pub remote_updates: u32,
     pub quick_find: QuickFind,
     /// Find on page (⌘F).
     pub page_find: crate::page_find::PageFind,
