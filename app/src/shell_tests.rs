@@ -10,11 +10,28 @@ fn runtime() -> Runtime<AppState> {
 }
 
 #[test]
+fn slow_version_checks_and_cached_reloads_stay_hidden() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.sync.jobs.insert(900, crate::sync::JobKind::SyncRecords(vec!["page-home".into(), "other-page-gap".into()]));
+        s.sync.jobs.insert(901, crate::sync::JobKind::LoadPage("page-home".into()));
+        crate::sync_progress::poll(s, 0.0, tx);
+        crate::sync_progress::poll(s, 2.0, tx);
+    });
+    rt.frame(2.0);
+    assert!(rt.find("sync-progress-sweep").is_none());
+}
+
+#[test]
 fn server_refresh_bar_is_delayed_and_does_not_move_the_page() {
     let mut rt = runtime();
     let before = rt.find("page-header").unwrap();
+    let intro = rt.state.records.get("block", "b-intro").unwrap().clone();
     rt.update(|s, tx| {
-        s.sync.jobs.insert(900, crate::sync::JobKind::SyncRecords(vec!["page-home".into()]));
+        s.sync.jobs.insert(901, crate::sync::JobKind::LoadPage("page-home".into()));
+        crate::sync_progress::poll(s, 0.0, tx);
+        s.records.remove("block", "b-intro");
+        s.sync.jobs.insert(900, crate::sync::JobKind::SyncRecords(vec!["page-home".into(), "b-intro".into()]));
         crate::sync_progress::poll(s, 0.0, tx);
     });
     rt.frame(0.0);
@@ -23,8 +40,10 @@ fn server_refresh_bar_is_delayed_and_does_not_move_the_page() {
     rt.frame(0.5);
     assert!(rt.find("sync-progress-sweep").is_some());
     assert_eq!(rt.find("page-header").unwrap(), before);
-    rt.update(|s, tx| {
-        s.sync.jobs.clear();
+    rt.update(move |s, tx| {
+        // The cached reload is still running, but its last gap has been filled.
+        s.records.insert(notion_model::Pointer::block("b-intro", "space-1"), intro);
+        s.sync.take_kind(900);
         crate::sync_progress::poll(s, 1.0, tx);
     });
     rt.frame(1.0);

@@ -1,5 +1,6 @@
-//! A delayed, indeterminate server-read indicator. Window-local; never fakes a percentage.
+//! Window-local progress for fetching missing content, not background checks.
 use crate::state::{AppState, Phase};
+use crate::sync::JobKind;
 use notion_ui::Pal;
 use rune::{El, Live, Tx, row};
 
@@ -7,6 +8,7 @@ const DELAY: f64 = 0.45;
 const FADE: f64 = 0.25;
 
 pub struct SyncProgress {
+    gaps: Option<(String, u64, Vec<String>)>,
     scope: Option<String>,
     started: Option<f64>,
     visible: bool,
@@ -16,7 +18,7 @@ pub struct SyncProgress {
 
 impl Default for SyncProgress {
     fn default() -> Self {
-        Self { scope: None, started: None, visible: false, hide_at: None, opacity: Live::new(0.0) }
+        Self { gaps: None, scope: None, started: None, visible: false, hide_at: None, opacity: Live::new(0.0) }
     }
 }
 
@@ -49,12 +51,40 @@ impl SyncProgress {
     }
 }
 
+fn fetching_changes(s: &mut AppState, page: &str, scope: &str) -> bool {
+    // Polling can run every frame. Walk the page tree only once per record revision.
+    let mut fetching_gap = |id: Option<&String>| {
+        let revision = s.records.revision();
+        if s.sync_progress.gaps.as_ref().is_none_or(|(key, rev, _)| key != scope || *rev != revision) {
+            let ids = crate::sidebar_tree::missing_tree_records(&s.records, page, true)
+                .into_iter().map(|(id, _)| id).collect();
+            s.sync_progress.gaps = Some((scope.to_owned(), revision, ids));
+        }
+        let gaps = &s.sync_progress.gaps.as_ref().unwrap().2;
+        id.map_or_else(|| !gaps.is_empty(), |id| gaps.contains(id))
+    };
+    s.sync.jobs.values().any(|job| match job {
+        JobKind::RebuildPage(id) => id == page,
+        JobKind::LoadPage(id) => id == page && fetching_gap(None),
+        JobKind::SyncRecords(ids) => ids.iter().any(|id| s.records.get("block", id).is_none() && fetching_gap(Some(id))),
+        JobKind::SidebarRecords(ids) => ids.iter().any(|(table, id)| {
+            table == "block" && s.records.get("block", id).is_none() && fetching_gap(Some(id))
+        }),
+        JobKind::QueryDb { block_id, .. } => block_id == page && s.db.get(page).is_some_and(|db| db.loading_more),
+        _ => false,
+    })
+}
+
 pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let scope = (s.phase == Phase::Ready && !s.wq.is_offline() && !s.wq.needs_login() && !s.wq.is_read_only())
         .then(|| s.tabs.active_tab().and_then(|tab| tab.current()))
         .flatten()
-        .filter(|entry| s.sync.refreshing_page(entry.location.page_id()))
-        .map(|entry| format!("{}:{}", s.active_space.as_deref().unwrap_or(""), entry.location.page_id()));
+        .filter(|_| !s.sync.jobs.is_empty())
+        .map(|entry| entry.location.page_id().to_owned())
+        .and_then(|page| {
+            let scope = format!("{}:{page}", s.active_space.as_deref().unwrap_or(""));
+            fetching_changes(s, &page, &scope).then_some(scope)
+        });
     let (changed, next) = s.sync_progress.advance(scope, now);
     if let Some(at) = next { tx.wake_at(at); }
     changed
