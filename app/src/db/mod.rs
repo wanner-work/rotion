@@ -114,6 +114,8 @@ pub struct DbState {
     pub anchor_day: Option<i64>,
     /// Keys of groups the user collapsed (board columns, table groups).
     pub collapsed: Vec<String>,
+    /// The view switcher's "N more…" menu is open.
+    pub view_menu: bool,
 }
 
 /// One group of a grouped view (a board column, a table group, a chart bar).
