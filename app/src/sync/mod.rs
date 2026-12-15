@@ -33,6 +33,7 @@ pub enum JobKind {
     SidebarRecords(Vec<(String, String)>),
     /// getSidebarSections: section order + sidebar_section records.
     SidebarSections,
+    JoinedTeams(String),
     /// load_all_page_chunks: cache-first full page load.
     LoadPage(String),
     /// syncRecordValuesSpaceInitial with versions (open-page polling and
@@ -164,6 +165,14 @@ impl SyncEngine {
             }
             Ok(serde_json::json!({"recordMap": records}))
         }))
+    }
+
+    pub fn submit_joined_teams(&mut self, space_id: &str) {
+        if self.jobs.values().any(|job| matches!(job, JobKind::JoinedTeams(id) if id == space_id)) {
+            return;
+        }
+        let space_id = space_id.to_owned();
+        self.submit(JobKind::JoinedTeams(space_id.clone()), Box::new(move |c| c.get_teams_v2(&space_id)));
     }
 
     pub fn submit_sidebar_sections(&mut self, space_id: &str) -> Option<u64> {

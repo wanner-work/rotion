@@ -6,7 +6,7 @@
 //! Children load lazily from `block.content` when a row is expanded.
 
 use notion_model::{RecordMap, SpaceView};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
 /// Which sidebar section a run of rows belongs to.
@@ -47,10 +47,19 @@ pub struct SidebarRow {
 #[derive(Clone, Debug, Default)]
 pub struct Sidebar {
     pub expanded: FxHashSet<String>,
+    /// getTeamsV2 membership for workspaces whose space_view omits joined_teams.
+    pub discovered_teams: FxHashMap<String, Vec<String>>,
     pub dnd: crate::sidebar_dnd::State,
 }
 
 impl Sidebar {
+    pub fn teams<'a>(&'a self, view: SpaceView<'a>) -> impl Iterator<Item = &'a str> {
+        let fallback = view.space_id()
+            .filter(|_| view.joined_teams().next().is_none())
+            .and_then(|space| self.discovered_teams.get(space));
+        view.joined_teams().chain(fallback.into_iter().flatten().map(String::as_str))
+    }
+
     pub fn toggle(&mut self, id: &str) -> bool {
         if self.expanded.contains(id) {
             self.expanded.remove(id);
@@ -87,7 +96,7 @@ pub fn section_rows(map: &RecordMap, kind: SectionKind, view: Option<&SpaceView<
 /// Notion hides top-level entries whose page no longer exists or is inaccessible (the
 /// server answers with an empty record), archived pages, and — under Private — pages
 /// that moved elsewhere (e.g. into a teamspace). Unloaded ids stay (placeholder + fetch).
-fn shown_at_top(map: &RecordMap, kind: SectionKind, id: &str) -> bool {
+pub(crate) fn shown_at_top(map: &RecordMap, kind: SectionKind, id: &str) -> bool {
     let Some(record) = map.get("block", id) else { return true };
     let value = &record.value;
     if value.get("type").is_none() {
@@ -101,7 +110,7 @@ fn shown_at_top(map: &RecordMap, kind: SectionKind, id: &str) -> bool {
 
 fn team_rows(map: &RecordMap, view: &SpaceView<'_>, sidebar: &Sidebar) -> Vec<SidebarRow> {
     let mut rows = Vec::new();
-    for team_id in view.joined_teams() {
+    for team_id in sidebar.teams(*view) {
         let team = map.team(team_id);
         let pages: Vec<&str> = team.map(|t| t.pages().collect()).unwrap_or_default();
         rows.push(SidebarRow {

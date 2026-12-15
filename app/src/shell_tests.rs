@@ -433,6 +433,62 @@ fn database_load_more_asks_for_the_next_page() {
     assert_eq!(rt.state.db["page-db"].rows.len(), 3);
 }
 
+#[test]
+fn joined_teams_restore_missing_sidebar_and_replace_unavailable_private_start_page() {
+    use crate::sidebar_tree::{SectionKind, section_rows};
+    use crate::sync::JobKind;
+    use serde_json::json;
+
+    let response = json!({
+        "teams": [{"id":"web","type":"Joined"}, {"id":"other","type":"Unjoined"}],
+        "recordMap": {"team": {"web": {"value": {"role":"editor","value":{
+            "id":"web","space_id":"space-1","version":1,"name":"Website","team_pages":["info","content"]
+        }}}}}
+    });
+    for teams_first in [false, true] {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.merge_records(&json!({"space_view":{"sv-1":{"value":{
+                "id":"sv-1","space_id":"space-1","version":9,"private_pages":["gone"]
+            }}}}));
+            s.tabs = crate::tabs::Tabs::default();
+            s.tabs.open(crate::tabs::Location::Page("gone".into()));
+            let teams = JobKind::JoinedTeams("space-1".into());
+            if teams_first {
+                s.apply_job(teams.clone(), Ok(response.clone()), tx);
+            }
+            s.apply_job(JobKind::SidebarRecords(vec![("block".into(), "gone".into())]),
+                Ok(json!({"block":{"gone":{"value":{"role":"editor"}}}})), tx);
+            if !teams_first {
+                s.apply_job(teams, Ok(response.clone()), tx);
+            }
+            assert_eq!(s.current_page(), Some("info"));
+            assert_eq!(s.tabs.active_tab().unwrap().entries.len(), 1);
+            assert_eq!(s.space_view_pages(), ["info", "content"]);
+            let view = s.records.space_view("sv-1").unwrap();
+            let rows = section_rows(&s.records, SectionKind::Teamspaces, Some(&view), &s.sidebar);
+            assert_eq!(rows[0].title, "Website");
+            assert_eq!(rows.iter().map(|row| row.page_id.as_str()).collect::<Vec<_>>(), ["web", "info", "content"]);
+            assert!(s.sidebar_requested.contains("space-1:block:content"));
+        });
+    }
+}
+
+#[test]
+fn late_team_discovery_does_not_change_another_workspace_or_override_view_order() {
+    let mut rt = runtime();
+    let before = rt.state.space_view_pages();
+    rt.update(|s, tx| {
+        for space in ["space-2", "space-1"] {
+            s.apply_job(crate::sync::JobKind::JoinedTeams(space.into()),
+                Ok(serde_json::json!({"teams":[{"id":"extra","type":"Joined"}]})), tx);
+            let view = s.records.space_view("sv-1").unwrap();
+            assert_eq!(s.sidebar.teams(view).collect::<Vec<_>>(), ["team-1"]);
+            assert_eq!(s.space_view_pages(), before);
+        }
+    });
+}
+
 /// Each workspace keeps its own tab strip: switching stores the current one (pages, history,
 /// pins) and brings back the other's, so no page of one workspace stays open in another,
 /// also when the strips come back from the store after a relaunch.

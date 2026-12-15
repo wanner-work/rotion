@@ -436,6 +436,23 @@ impl AppState {
                 self.ensure_first_page(tx);
                 merged > 0
             }
+            crate::sync::JobKind::JoinedTeams(space_id) => {
+                self.merge_records(&value);
+                let teams: Vec<_> = value["teams"].as_array().into_iter().flatten()
+                    .filter(|team| team["type"] == "Joined")
+                    .filter_map(|team| team["id"].as_str().map(str::to_owned))
+                    .collect();
+                let active = self.active_space.as_ref() == Some(&space_id);
+                if active && let [team] = teams.as_slice() {
+                    self.sidebar.expanded.insert(team.clone());
+                }
+                self.sidebar.discovered_teams.insert(space_id, teams);
+                if active {
+                    self.fetch_missing_sidebar_records();
+                    self.ensure_first_page(tx);
+                }
+                true
+            }
             crate::sync::JobKind::SidebarSections | crate::sync::JobKind::SidebarRecords(_) => {
                 let (merged, blocks) = self.merge_records_changed(&value);
                 self.blocks_changed(&blocks);
@@ -448,6 +465,10 @@ impl AppState {
                     }
                 }
                 self.fetch_missing_sidebar_records();
+                // The private placeholder can arrive after the joined teams.
+                if self.current_page().is_some_and(|id| blocks.iter().any(|block| block == id)) {
+                    self.ensure_first_page(tx);
+                }
                 merged > 0
             }
             crate::sync::JobKind::RebuildPage(page_id) => {
@@ -591,7 +612,13 @@ impl AppState {
             return;
         };
         let mut missing = Vec::new();
-        for team in view.joined_teams() {
+        if view.joined_teams().next().is_none()
+            && !self.sidebar.discovered_teams.contains_key(&space_id)
+            && self.records.get("space", &space_id).is_some_and(|s| s.value["settings"]["is_teams_enabled"] == true)
+        {
+            self.sync.submit_joined_teams(&space_id);
+        }
+        for team in self.sidebar.teams(view) {
             if self.records.team(team).is_none() {
                 missing.push(("team", team.to_owned()));
             }
@@ -1018,12 +1045,17 @@ impl AppState {
 
     /// After login/launch: put something on screen when the tab is empty.
     fn ensure_first_page(&mut self, tx: &mut Tx) {
-        if self
-            .tabs
-            .active_tab()
-            .is_some_and(|tab| tab.current().is_some())
-        {
-            return;
+        // Older versions opened the sole private id even when Notion returned
+        // only a role. Recover that single placeholder, preserving real tabs.
+        if let Some(tab) = self.tabs.active_tab().filter(|tab| tab.current().is_some()) {
+            let stale = self.current_page().is_some_and(|id| {
+                self.records.block(id).is_some_and(|block| block.block_type().is_empty())
+                    && self.active_space_view_id().and_then(|v| self.records.space_view(v))
+                        .is_some_and(|view| view.private_pages().any(|page| page == id))
+            });
+            if !stale || tab.pinned || tab.entries.len() != 1 || self.tabs.tabs.len() != 1 {
+                return;
+            }
         }
         let first = self
             .space_view_pages()
@@ -1031,7 +1063,7 @@ impl AppState {
             .next()
             .map(|id| self.resolved_location(Location::Page(id)));
         if let Some(location) = first {
-            self.tabs.open(location);
+            set_tab_location(self, location);
             self.open_current_page(tx);
             self.persist_tabs();
         }
@@ -1054,13 +1086,14 @@ impl AppState {
                 }
             }
         };
-        push(view.bookmarked_pages().collect());
-        for team_id in view.joined_teams() {
+        use crate::sidebar_tree::{SectionKind, shown_at_top};
+        push(view.bookmarked_pages().filter(|id| shown_at_top(&self.records, SectionKind::Favorites, id)).collect());
+        for team_id in self.sidebar.teams(view) {
             if let Some(team) = self.records.team(team_id) {
-                push(team.pages().collect());
+                push(team.pages().filter(|id| shown_at_top(&self.records, SectionKind::Teamspaces, id)).collect());
             }
         }
-        push(view.private_pages().collect());
+        push(view.private_pages().filter(|id| shown_at_top(&self.records, SectionKind::Private, id)).collect());
         pages
     }
 
@@ -1394,7 +1427,7 @@ pub fn switch_space(s: &mut AppState, space_id: &str, tx: &mut Tx) {
     tx.instant();
 }
 
-/// Used by tests and scenes to install a tab at a location directly.
+/// Install a location without keeping the previous entry in history.
 pub fn set_tab_location(s: &mut AppState, location: Location) {
     let location = s.resolved_location(location);
     s.tabs.open(location.clone());
