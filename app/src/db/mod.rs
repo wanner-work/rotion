@@ -552,7 +552,9 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
             let pills = segments
                 .iter()
                 .filter_map(|s| s[0].as_str())
-                .map(|raw| option_label(raw, column))
+                // Notion stores several options as one comma-separated value ("Bug,Backend").
+                .flat_map(|raw| raw.split(','))
+                .map(|raw| option_label(raw.trim(), column))
                 .filter(|(label, _)| !label.is_empty())
                 .collect::<Vec<_>>();
             Cell::Pills(pills)

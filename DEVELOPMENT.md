@@ -60,6 +60,12 @@ the limit, and refreshes keep that limit),
 its title focused), `db-inline` (the "New page" row does the same), `db-open-page` (a click
 anywhere on a row title opens the page; titles are not edited inline), `db-delete-undo`
 and `db-value-*` (cell editors). Add `--tree /tmp/out.json` for the element tree.
+Every database view type has scenes from a real Notion database (`app/src/db/fixtures/`, ids
+anonymised, today pinned to 2026-12-15): `dbv-<view>` full page and `dbv-inline-<view>` inside a page, for
+`board`, `board-priority`, `table`, `table-grouped`, `gallery`, `list`, `calendar`, `timeline`, `chart`,
+`feed`, `map`, `form` and `dashboard` (`app/src/db/views_scene.rs`). Each view lives in its own module
+under `app/src/db/` and draws inside the shared frame from `app/src/db/chrome.rs`; query answers of all
+reducer types are read by `app/src/db/results.rs`.
 The `blocks` scene shows every editor block type (callouts, quotes, code, lists, equation,
 bookmark, toggles, synced blocks); `app/scripts/blocks-code.json` (code: typing, Tab, language
 picker) and `blocks-equation.json` (equation editing, slash menu) drive it, e.g.

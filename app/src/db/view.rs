@@ -103,7 +103,87 @@ fn table_body(s: &AppState, ctx: &ViewCtx, state: &super::DbState) -> El {
     let key_block = block_id.to_owned();
     let build_block = block_id.to_owned();
 
-    let header: Vec<El> = columns
+    let header = header_row(s, kp, block_id, &view_id, &columns, pal);
+
+    // Columns keep their widths. Inside the sideways scroller a full-width table is at least
+    // as wide as the view (max-content, min-width 100%) and scrolls when the columns need more.
+    let table_width = frame_width(&columns);
+    let table_base = col()
+        .key(format!("{kp}db-table"))
+        .w_full();
+    // A page-sized database fills the panel; an inline one is as tall as its rows.
+    let table_base = if inline { table_base } else { table_base.grow(1.0).min_h(0.0) };
+    let card = table_card(kp, pal)
+        .child(if inline {
+            // Inside a page (and its sideways scroller) the rows render directly:
+            // a windowed list needs the vertical viewport as its nearest scroller.
+            direct_rows(s, kp, block_id, &sorted_rows_of(s, block_id), pal)
+        } else {
+            col()
+                .key(format!("{kp}db-rows"))
+                .w_full()
+                .h(row_count as f32 * ROW_H)
+                .min_h(row_count as f32 * ROW_H)
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    row_count,
+                    ROW_H,
+                    move |s: &AppState, index| {
+                        let rows = sorted_rows_of(s, &key_block);
+                        rows.get(index).cloned().unwrap_or_default().into()
+                    },
+                    move |s: &AppState, index| {
+                        let rows = sorted_rows_of(s, &build_block);
+                        let Some(row_id) = rows.get(index).cloned() else {
+                            return row().w_full().h(ROW_H);
+                        };
+                        db_row(s, &row_id, &build_block, pal)
+                    },
+                )
+        })
+        .children(state.has_more.then(|| load_more_row(block_id, kp, state.loading_more, pal)))
+        .child(table_new_page_row(kp, block_id, &view_id, pal))
+        .children(loading.then(|| {
+            row().w_full().py(12.0).center().child(
+                text("Loading database…")
+                    .font(T::CHROME)
+                    .color(pal.text_faint),
+            )
+        }))
+        .children((row_count == 0 && !loading && !state.loading).then(|| empty_state(pal)));
+    // Like the editor's simple table: a tinted frame holds the header, the rows sit in a
+    // rounded card inside it, split by hairlines.
+    let frame = table_frame(kp, table_width, header, card, pal);
+    let table_base = table_base.child(
+        col()
+            .w_full()
+            .px(side)
+            .pb(if inline { 8.0 } else { 64.0 })
+            .child(frame),
+    );
+    if inline {
+        table_base.scroll_x()
+    } else {
+        table_base.scroll(rune::ScrollSpec { stick_bottom: false }).scroll_xy()
+    }
+}
+
+/// Minimum width of a table frame for these columns: the widths plus the card inset and the
+/// frame's hairlines.
+pub(super) fn frame_width(columns: &[super::Column]) -> f32 {
+    columns.iter().map(|column| column.width).sum::<f32>() + 2.0 * CARD_INSET + 2.0
+}
+
+/// The table's column header cells (property names and resize handles) for a key prefix.
+pub(super) fn header_cells(
+    s: &AppState,
+    kp: &str,
+    block_id: &str,
+    view_id: &str,
+    columns: &[super::Column],
+    pal: &'static Pal,
+) -> Vec<El> {
+    columns
         .iter()
         .map(|column| {
             let label = column.name.clone();
@@ -122,7 +202,7 @@ fn table_body(s: &AppState, ctx: &ViewCtx, state: &super::DbState) -> El {
                 );
             if !s.read_only() {
                 let block = block_id.to_owned();
-                let view = view_id.clone();
+                let view = view_id.to_owned();
                 let property = column.id.clone();
                 cell = cell.child(
                     row().key(format!("{kp}db-resize-{}", column.id))
@@ -138,107 +218,89 @@ fn table_body(s: &AppState, ctx: &ViewCtx, state: &super::DbState) -> El {
             }
             cell
         })
-        .collect();
+        .collect()
+}
 
-    // Columns keep their widths. Inside the sideways scroller a full-width table is at least
-    // as wide as the view (max-content, min-width 100%) and scrolls when the columns need more.
-    let table_width = columns.iter().map(|column| column.width).sum::<f32>() + 2.0 * CARD_INSET + 2.0;
-    let table_base = col()
-        .key(format!("{kp}db-table"))
-        .w_full();
-    // A page-sized database fills the panel; an inline one is as tall as its rows.
-    let table_base = if inline { table_base } else { table_base.grow(1.0).min_h(0.0) };
-    let table_base = table_base
-        .child(
-            col()
-                .w_full()
-                .px(side)
-                .pb(if inline { 8.0 } else { 64.0 })
-                .child(
-                // Like the editor's simple table: a tinted frame holds the header, the rows
-                // sit in a rounded card inside it, split by hairlines.
-                col()
-                .key(format!("{kp}db-frame"))
-                .w_full().min_w(table_width)
-                .radius(10.0)
-                .border(1.0, pal.table_frame_border)
-                .fill(pal.table_frame_bg)
-                .child(
-                    row()
-                        .key(format!("{kp}db-header"))
-                        .w_full()
-                        .h(32.0)
-                        .pl(CARD_INSET)
-                        .children(header),
-                )
-                .child(col().w_full().px(CARD_INSET).pb(CARD_INSET).child(
-                col()
-                .key(format!("{kp}db-card"))
-                .w_full()
-                .radius(8.0)
-                .border(1.0, pal.table_card_border)
-                .fill(pal.table_card_bg)
-                .shadow(1.0, 1.0, pal.table_card_shadow)
-                .clip_rounded(8.0)
-                .child(if inline {
-                    // Inside a page (and its sideways scroller) the rows render directly:
-                    // a windowed list needs the vertical viewport as its nearest scroller.
-                    col()
-                        .key(format!("{kp}db-rows"))
-                        .w_full()
-                        .children(sorted_rows_of(s, block_id).iter().map(|row_id| db_row(s, row_id, block_id, pal)))
-                } else {
-                    col()
-                        .key(format!("{kp}db-rows"))
-                        .w_full()
-                        .h(row_count as f32 * ROW_H)
-                        .min_h(row_count as f32 * ROW_H)
-                        .growth(rune::GrowthSpec::default())
-                        .virtual_rows(
-                            row_count,
-                            ROW_H,
-                            move |s: &AppState, index| {
-                                let rows = sorted_rows_of(s, &key_block);
-                                rows.get(index).cloned().unwrap_or_default().into()
-                            },
-                            move |s: &AppState, index| {
-                                let rows = sorted_rows_of(s, &build_block);
-                                let Some(row_id) = rows.get(index).cloned() else {
-                                    return row().w_full().h(ROW_H);
-                                };
-                                db_row(s, &row_id, &build_block, pal)
-                            },
-                        )
-                })
-                .children(state.has_more.then(|| load_more_row(block_id, &kp, state.loading_more, pal)))
-                .child({
-                    let block = block_id.to_owned(); let view = view_id.clone();
-                    row().key(format!("{kp}db-new-page")).w_full().h(ROW_H).px(CELL_PX).gap(6.0).center_y()
-                        .hover_fill(pal.hover)
-                        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-                        .cursor(rune::Cursor::Pointer)
-                        .focusable(true).press_on_return()
-                        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
-                        .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
-                        .child(icons::ic(&icons::PLUS, 15.0, pal.text_faint))
-                        .child(text("New page").font(T::CHROME).color(pal.text_faint))
-                })
-                .children(loading.then(|| {
-                    row().w_full().py(12.0).center().child(
-                        text("Loading database…")
-                            .font(T::CHROME)
-                            .color(pal.text_faint),
-                    )
-                }))
-                .children((row_count == 0 && !loading && !state.loading).then(|| empty_state(pal))),
-                )),
-            ),
-        );
-    if inline {
-        table_base.scroll_x()
-    } else {
-        table_base.scroll(rune::ScrollSpec { stick_bottom: false }).scroll_xy()
-    }
+/// The table's header row inside the tinted frame.
+pub(super) fn header_row(
+    s: &AppState,
+    kp: &str,
+    block_id: &str,
+    view_id: &str,
+    columns: &[super::Column],
+    pal: &'static Pal,
+) -> El {
+    row()
+        .key(format!("{kp}db-header"))
+        .w_full()
+        .h(32.0)
+        .pl(CARD_INSET)
+        .children(header_cells(s, kp, block_id, view_id, columns, pal))
+}
+
+/// The white card inside the frame: rows, "Load more", "+ New page" and notes.
+pub(super) fn table_card(kp: &str, pal: &'static Pal) -> El {
+    col()
+        .key(format!("{kp}db-card"))
+        .w_full()
+        .radius(8.0)
+        .border(1.0, pal.table_card_border)
+        .fill(pal.table_card_bg)
+        .shadow(1.0, 1.0, pal.table_card_shadow)
+        .clip_rounded(8.0)
+}
+
+/// The tinted frame around a table: column header on top, the card inside it, inset by a hairline.
+pub(super) fn table_frame(
+    kp: &str,
+    table_width: f32,
+    header: El,
+    card: El,
+    pal: &'static Pal,
+) -> El {
+    col()
+        .key(format!("{kp}db-frame"))
+        .w_full().min_w(table_width)
+        .radius(10.0)
+        .border(1.0, pal.table_frame_border)
+        .fill(pal.table_frame_bg)
+        .child(header)
+        .child(col().w_full().px(CARD_INSET).pb(CARD_INSET).child(card))
+}
+
+/// The rows of a table rendered directly (inline tables and grouped tables), for an explicit
+/// row-id list: a windowed list needs the vertical viewport as its nearest scroller.
+pub(super) fn direct_rows(
+    s: &AppState,
+    kp: &str,
+    block_id: &str,
+    rows: &[String],
+    pal: &'static Pal,
+) -> El {
+    col()
+        .key(format!("{kp}db-rows"))
+        .w_full()
+        .children(rows.iter().map(|row_id| db_row(s, row_id, block_id, pal)))
+}
+
+/// The faint "+ New page" row at the end of a table card.
+pub(super) fn table_new_page_row(
+    kp: &str,
+    block_id: &str,
+    view_id: &str,
+    pal: &'static Pal,
+) -> El {
+    let block = block_id.to_owned();
+    let view = view_id.to_owned();
+    row().key(format!("{kp}db-new-page")).w_full().h(ROW_H).px(CELL_PX).gap(6.0).center_y()
+        .hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true).press_on_return()
+        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
+        .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
+        .child(icons::ic(&icons::PLUS, 15.0, pal.text_faint))
+        .child(text("New page").font(T::CHROME).color(pal.text_faint))
 }
 
 fn sorted_rows_of(s: &AppState, block_id: &str) -> Vec<String> {
@@ -249,7 +311,7 @@ fn sorted_rows_of(s: &AppState, block_id: &str) -> Vec<String> {
 }
 
 /// One table row.
-fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
+pub(super) fn db_row(s: &AppState, row_id: &str, block_id: &str, pal: &'static Pal) -> El {
     let views = super::view_ids(&s.records, block_id);
     let Some(state) = s.db.get(block_id) else { return row().w_full().h(ROW_H) };
     let view_id = views.get(state.view_index).cloned().unwrap_or_default();
@@ -352,7 +414,7 @@ fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal
 }
 
 /// Notion's "Load more" row under the loaded rows: the server has more.
-fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El {
+pub(super) fn load_more_row(block_id: &str, kp: &str, busy: bool, pal: &'static Pal) -> El {
     let block = block_id.to_owned();
     row()
             .key(format!("{kp}db-load-more"))
