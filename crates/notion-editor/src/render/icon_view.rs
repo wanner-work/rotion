@@ -18,7 +18,7 @@ pub(super) fn image_size(r: &Row) -> Option<(&str, f32)> {
     let icon = r.icon.as_deref().filter(|i| icon::is_image(i))?;
     match r.kind.as_str() {
         "page_title" => Some((icon, TITLE_ICON)),
-        "page" | "link_to_page" => Some((icon, LINK_ICON)),
+        "page" | "link_to_page" | "alias" => Some((icon, LINK_ICON)),
         _ => None,
     }
 }
@@ -28,11 +28,27 @@ fn emoji_text(icon: &str, size: f32) -> El {
 }
 
 /// A page link's icon: the emoji, the host's image, or the page glyph.
-pub(super) fn link_icon(r: &Row, p: &Pal, image: &dyn Fn(&str, f32) -> Option<El>) -> El {
-    match r.icon.as_deref().filter(|i| !i.is_empty()) {
+pub(super) fn link_icon(
+    r: &Row,
+    p: &Pal,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
+) -> El {
+    let owner = r.page_target.as_deref().unwrap_or(&r.id);
+    icon_for(r.icon.as_deref(), owner, LINK_ICON, p, image)
+}
+
+/// A page icon for a specific owner block (a page link, a breadcrumb ancestor).
+pub(super) fn icon_for(
+    icon: Option<&str>,
+    owner: &str,
+    size: f32,
+    p: &Pal,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
+) -> El {
+    match icon.filter(|i| !i.is_empty()) {
         Some(i) if icon::is_emoji(i) => text(i.to_owned()).font(T::BODY),
-        Some(i) => image(i, LINK_ICON).unwrap_or_else(|| icons::ic(&icons::FILE_TEXT, LINK_ICON, p.text_muted)),
-        None => icons::ic(&icons::FILE_TEXT, LINK_ICON, p.text_muted),
+        Some(i) => image(i, owner, size).unwrap_or_else(|| icons::ic(&icons::FILE_TEXT, size, p.text_muted)),
+        None => icons::ic(&icons::FILE_TEXT, size, p.text_muted),
     }
 }
 
@@ -43,7 +59,7 @@ pub(super) fn title_header<S: 'static>(
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
-    image: &dyn Fn(&str, f32) -> Option<El>,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
     root: &str,
 ) -> El {
     // With a cover: no icon leaves ~40 pt above the title; the 78 pt icon overlaps the cover's
@@ -79,7 +95,7 @@ pub(super) fn title_header<S: 'static>(
     let content = if icon::is_emoji(current) {
         emoji_text(current, TITLE_ICON)
     } else {
-        image(current, TITLE_ICON).unwrap_or_else(|| el().size(TITLE_ICON, TITLE_ICON).radius(6.0).fill(p.hover))
+        image(current, &r.id, TITLE_ICON).unwrap_or_else(|| el().size(TITLE_ICON, TITLE_ICON).radius(6.0).fill(p.hover))
     };
     let mut button = row().key("page-icon").size(TITLE_ICON, TITLE_ICON).center().radius(4.0).child(content);
     if !read_only {
@@ -140,7 +156,7 @@ pub(super) fn callout_icon<S: 'static>(
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
-    image: &dyn Fn(&str, f32) -> Option<El>,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
     root: &str,
     picker: Option<(&IconPicker, Option<crate::IconHook<S>>)>,
 ) -> Option<El> {
@@ -168,7 +184,7 @@ pub(super) fn callout_icon<S: 'static>(
         text(current.to_owned())
             .font(rune::TextStyle::new(M::CALLOUT_ICON_FONT, 400.0).lh(M::CALLOUT_ICON))
     } else {
-        image(current, M::CALLOUT_ICON - 4.0)
+        image(current, &r.id, M::CALLOUT_ICON - 4.0)
             .unwrap_or_else(|| el().size(M::CALLOUT_ICON - 4.0, M::CALLOUT_ICON - 4.0).radius(4.0).fill(p.hover))
     };
     let mut button = row()

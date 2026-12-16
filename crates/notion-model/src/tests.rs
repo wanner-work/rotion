@@ -873,6 +873,37 @@ fn counters_are_never_reused_after_the_local_text_lost_a_change() {
 }
 
 #[test]
+fn date_mentions_use_notion_month_names_times_ranges_and_reminders() {
+    use crate::format_date_mention;
+    assert_eq!(format_date_mention(&json!({"start_date":"2026-12-18"})), "December 18, 2026");
+    assert_eq!(
+        format_date_mention(&json!({"start_date":"2027-01-07","start_time":"09:30"})),
+        "January 7, 2027 9:30 AM"
+    );
+    assert_eq!(
+        format_date_mention(&json!({"start_date":"2026-12-01","start_time":"00:00"})),
+        "December 1, 2026 12:00 AM"
+    );
+    assert_eq!(
+        format_date_mention(&json!({"start_date":"2026-12-01","start_time":"12:05"})),
+        "December 1, 2026 12:05 PM"
+    );
+    assert_eq!(
+        format_date_mention(&json!({
+            "start_date":"2026-12-10","start_time":"09:30",
+            "end_date":"2026-12-12","end_time":"14:00"
+        })),
+        "December 10, 2026 9:30 AM → December 12, 2026 2:00 PM"
+    );
+    assert_eq!(
+        format_date_mention(&json!({"start_date":"2026-12-18","reminder":{"unit":"minute","value":10}})),
+        "December 18, 2026 ⏰"
+    );
+    assert_eq!(format_date_mention(&json!({"start_date":"not-a-date"})), "not-a-date");
+    assert_eq!(format_date_mention(&json!({"reminder":{"unit":"minute","value":10}})), "");
+}
+
+#[test]
 fn covers_requires_every_item_marker_and_deletion() {
     let client = ClientId::from(CLIENT);
     let mut old = CrdtText::for_block_property("block", "title");

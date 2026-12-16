@@ -331,6 +331,38 @@ pub fn missing_tree_records(map: &RecordMap, page_id: &str, include_plain: bool)
     let mut visited: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
     // (block id, space id hint, inside synced content)
     let mut stack: Vec<(String, Option<String>, bool)> = vec![(page_id.to_owned(), None, false)];
+    // Ancestor pages shown by breadcrumb blocks should resolve their title and icon too.
+    let mut ancestor = map.get("block", page_id).and_then(|record| {
+        record.value["parent_id"].as_str().map(|parent| {
+            let table = record.value["parent_table"].as_str().unwrap_or_default();
+            if table == "collection" {
+                map.get("collection", parent)
+                    .and_then(|collection| collection.value["parent_id"].as_str())
+                    .map(str::to_owned)
+            } else if table == "block" {
+                Some(parent.to_owned())
+            } else {
+                None
+            }
+        })
+    }).flatten();
+    for _ in 0..64 {
+        let Some(id) = ancestor.take() else { break };
+        if let Some(record) = map.get("block", &id) {
+            let table = record.value["parent_table"].as_str().unwrap_or_default();
+            ancestor = match (table, record.value["parent_id"].as_str()) {
+                ("block", Some(parent)) => Some(parent.to_owned()),
+                ("collection", Some(collection)) => map
+                    .get("collection", collection)
+                    .and_then(|record| record.value["parent_id"].as_str())
+                    .map(str::to_owned),
+                _ => None,
+            };
+        } else {
+            stack.push((id, None, true));
+            break;
+        }
+    }
     while let Some((id, space, synced)) = stack.pop() {
         if visited.len() > 5000 || !visited.insert(id.clone()) {
             continue;
@@ -354,6 +386,17 @@ pub fn missing_tree_records(map: &RecordMap, page_id: &str, include_plain: bool)
                 stack.push((source.to_owned(), source_space, true));
             }
             continue;
+        }
+        let block = notion_model::Block { id: &id, record };
+        if let Some(target) = block.linked_page_id() {
+            let target_space = value["format"]["alias_pointer"]["spaceId"].as_str()
+                .or_else(|| value["link_to_page"]["spaceId"].as_str())
+                .map(str::to_owned)
+                .or_else(|| space.clone());
+            stack.push((target.to_owned(), target_space, true));
+        }
+        for target in block.mentioned_page_ids() {
+            stack.push((target, space.clone(), true));
         }
         let synced = synced || kind == "transclusion_container";
         if let Some(children) = value["content"].as_array() {

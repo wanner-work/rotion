@@ -181,6 +181,25 @@ fn team_expansion_shows_team_pages() {
 }
 
 #[test]
+fn linked_and_mentioned_pages_request_missing_records() {
+    let block = |id: &str, kind: &str, format: serde_json::Value, properties: serde_json::Value| json!({ "value": { "value": {
+        "id": id, "type": kind, "alive": true, "version": 1, "space_id": "sp",
+        "content": [], "format": format, "properties": properties,
+    } } });
+    let records = map_json(json!({ "block": {
+        "p": page("p", "Page", &["link", "mention"]),
+        "link": block("link", "link_to_page", json!({}), json!({"page_id": [["target-page"]]})),
+        "mention": block("mention", "text", json!({}), json!({"title": [["‣", [["p", "mentioned-page"]]]]})),
+    } }));
+    let missing: Vec<_> = missing_tree_records(&records, "p", false)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert!(missing.contains(&"target-page".to_owned()));
+    assert!(missing.contains(&"mentioned-page".to_owned()));
+}
+
+#[test]
 fn synced_references_request_their_original_and_its_missing_children() {
     let block = |id: &str, kind: &str, content: &[&str], format: serde_json::Value| json!({ "value": { "value": {
         "id": id, "type": kind, "alive": true, "version": 1, "space_id": "sp",

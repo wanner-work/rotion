@@ -76,7 +76,7 @@ pub(crate) fn occurrences(text: &str, needle: &str, case_sensitive: bool) -> Vec
 
 /// Rows whose text the page shows as text (and so can highlight).
 fn searchable(index: usize, kind: &str) -> bool {
-    index == 0 || (kind != "equation" && text_view::is_text_kind(kind)) || matches!(kind, "page" | "link_to_page")
+    index == 0 || (kind != "equation" && text_view::is_text_kind(kind)) || matches!(kind, "page" | "link_to_page" | "alias")
 }
 
 /// Every match of `query` on the page, toggles open or not.

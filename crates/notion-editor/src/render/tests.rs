@@ -1,6 +1,12 @@
 use super::*;
 use notion_model::{Pointer, Record};
 use serde_json::json;
+fn record(value: serde_json::Value) -> Record {
+    Record::new(value, None)
+}
+fn flat_text(segments: &[Segment]) -> String {
+    segments.iter().map(|part| part.text.replace('\u{00a0}', " ")).collect()
+}
 fn map() -> RecordMap {
     let mut map = RecordMap::new();
     for value in [
@@ -119,4 +125,114 @@ fn flatten_columns_in_document_order_with_ratios() {
     assert!((row("a").available_width(708.0) - expected).abs() < 0.01);
     assert!((row("c").available_width(708.0) - expected).abs() < 0.01);
     assert_eq!(row("a").available_width(100.0), (100.0 - 46.0) * 0.5);
+}
+
+#[test]
+fn link_and_alias_blocks_resolve_their_target_page_title_and_icon() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"page","type":"page","content":["link","alias"]}),
+        json!({"id":"db","type":"collection_view_page","format":{"page_icon":"📋","collection_pointer":{"id":"coll"}}}),
+        json!({"id":"coll","type":"collection","name":[["Aufgaben"]],"parent_id":"db"}),
+        json!({"id":"link","type":"link_to_page","link_to_page":{"page_id":"db"}}),
+        json!({"id":"alias","type":"alias","format":{"alias_pointer":{"table":"block","id":"db"}}}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        let pointer = if value["type"] == "collection" {
+            Pointer::new("collection", id, None)
+        } else {
+            Pointer::block(id, "space")
+        };
+        records.insert(pointer, record(value));
+    }
+    let rows = flatten(&records, "page", &FxHashSet::default());
+    let link = rows.iter().find(|row| row.id == "link").unwrap();
+    let alias = rows.iter().find(|row| row.id == "alias").unwrap();
+    for row in [link, alias] {
+        assert_eq!(row.page_target.as_deref(), Some("db"));
+        assert_eq!(row.icon.as_deref(), Some("📋"));
+        assert_eq!(flat_text(&row.segments), "Aufgaben");
+    }
+}
+
+#[test]
+fn breadcrumb_block_renders_ancestor_chain_with_icons() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"root","type":"page","parent_table":"team","parent_id":"team","properties":{"title":[["Willkommen"]]}}),
+        json!({"id":"lab","type":"page","parent_table":"block","parent_id":"root","format":{"page_icon":"🧪"},"properties":{"title":[["Feature-Labor"]]},"content":["row"]}),
+        json!({"id":"text","type":"page","parent_table":"block","parent_id":"lab","properties":{"title":[["Aa Text & Formatierung"]]},"content":["crumb"]}),
+        json!({"id":"crumb","type":"breadcrumb","parent_table":"block","parent_id":"text"}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        records.insert(Pointer::block(id, "space"), record(value));
+    }
+    let rows = flatten(&records, "text", &FxHashSet::default());
+    let crumb = rows.iter().find(|row| row.id == "crumb").unwrap();
+    assert_eq!(
+        crumb.crumbs.iter().map(|crumb| crumb.title.as_str()).collect::<Vec<_>>(),
+        ["Willkommen", "Feature-Labor", "Aa Text & Formatierung"]
+    );
+    assert_eq!(crumb.crumbs[1].icon.as_deref(), Some("🧪"));
+}
+
+#[test]
+fn mentions_render_icons_underlines_dates_people_and_spacing() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"page","type":"page","content":["m","mentions"]}),
+        json!({"id":"willkommen","type":"page","format":{"page_icon":"🏔️"},"properties":{"title":[["Willkommen bei Alpenglow"]]}}),
+        json!({"id":"aufgaben","type":"collection_view_page","format":{"page_icon":"📋","collection_pointer":{"id":"coll"}}}),
+        json!({"id":"coll","type":"collection","name":[["Aufgaben"]],"parent_id":"aufgaben"}),
+        json!({"id":"alex","type":"notion_user","name":"Jonas Wanner"}),
+        json!({"id":"m","type":"text","properties":{"title":[
+            ["‣", [["p","willkommen"]]],
+            [","],
+            ["‣", [["p","aufgaben"]]],
+            [" – "],
+            ["‣", [["u","alex"]]],
+            [" "],
+            ["‣", [["d",{"start_date":"2027-01-07","start_time":"09:30"}]]]
+        ]}}),
+        json!({"id":"mentions","type":"text","properties":{"title":[
+            ["‣", [["p","willkommen"]]],
+            [","],
+            ["‣", [["p","willkommen"]]]
+        ]}}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        if value["type"] == "notion_user" {
+            records.insert(Pointer::new("notion_user", id, None), record(value));
+        } else if value["type"] == "collection" {
+            records.insert(Pointer::new("collection", id, None), record(value));
+        } else {
+            records.insert(Pointer::block(id, "space"), record(value));
+        }
+    }
+    let rows = flatten(&records, "page", &FxHashSet::default());
+    let row = rows.iter().find(|row| row.id == "m").unwrap();
+    assert_eq!(
+        flat_text(&row.segments),
+        "🏔️ Willkommen bei Alpenglow, 📋 Aufgaben – @Jonas Wanner @January 7, 2027 9:30 AM"
+    );
+    let mentions = rows.iter().find(|row| row.id == "mentions").unwrap();
+    assert_eq!(
+        flat_text(&mentions.segments),
+        "🏔️ Willkommen bei Alpenglow, 🏔️ Willkommen bei Alpenglow"
+    );
+    // Page mentions are underlined; people and dates are dimmed without a chip background.
+    let (_, spans, _) = text_data(&row.segments, " ", Pal::new(true));
+    let page_span = spans.iter().find(|span| {
+        String::from_utf8_lossy(&content_bytes(&row.segments)).get(span.start as usize..span.end as usize).is_some_and(|s| s.starts_with("🏔️"))
+    }).unwrap();
+    assert!(page_span.underline.is_some());
+    assert!(page_span.bg.is_none());
+    let user_span = spans.iter().find(|span| {
+        span.underline.is_none() && span.color.is_some()
+    }).unwrap();
+    assert!(user_span.bg.is_none());
+}
+
+fn content_bytes(segments: &[Segment]) -> Vec<u8> {
+    segments.iter().flat_map(|part| part.text.bytes()).collect()
 }

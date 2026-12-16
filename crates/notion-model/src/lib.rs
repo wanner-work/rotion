@@ -11,7 +11,7 @@ pub use actions::{Action, CaretHint, EditContext};
 pub use crdt::{ClientId, CrdtText};
 pub use operations::{Operation, Transaction, TransactionDebug, TransactionEnvelope};
 pub use records::{Block, Collection, CollectionView, Pointer, Record, RecordMap, Space, SpaceView, Team};
-pub use rich_text::{Mark, Segment, Span, parse_segments};
+pub use rich_text::{Mark, Segment, Span, format_date_mention, parse_segments};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {

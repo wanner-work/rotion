@@ -218,6 +218,59 @@ impl<'a> Block<'a> {
         self.value()["collection_id"].as_str().or_else(|| self.format()["collection_pointer"]["id"].as_str())
     }
     pub fn view_ids(self) -> impl DoubleEndedIterator<Item = &'a str> { ids(&self.value()["view_ids"]) }
+    /// The target page/database block of a `link_to_page` or Notion's newer `alias` block.
+    pub fn linked_page_id(self) -> Option<&'a str> {
+        match self.block_type() {
+            "link_to_page" => [
+                self.value()["link_to_page"]["page_id"].as_str(),
+                self.format()["link_to_page"]["page_id"].as_str(),
+                self.format()["link_to_page"]["id"].as_str(),
+                self.format()["link_to_page_id"].as_str(),
+                self.value()["link_to_page_id"].as_str(),
+                self.properties()["page_id"][0][0].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .next(),
+            "alias" => [
+                self.format()["alias_pointer"]["id"].as_str(),
+                self.value()["alias_pointer"]["id"].as_str(),
+                self.format()["alias_pointer_id"].as_str(),
+                self.value()["alias_pointer_id"].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .next(),
+            _ => None,
+        }
+    }
+    /// Page ids mentioned anywhere in the block's rich-text properties or CRDT text.
+    pub fn mentioned_page_ids(self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(properties) = self.properties().as_object() {
+            for value in properties.values() {
+                for segment in value.as_array().into_iter().flatten() {
+                    for mark in segment[1].as_array().into_iter().flatten() {
+                        if mark[0].as_str() == Some("p")
+                            && let Some(id) = mark[1].as_str()
+                        {
+                            out.push(id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(crdt) = self.crdt() {
+            for span in crdt.spans() {
+                if let crate::Mark::Page { id, .. } = span.mark {
+                    out.push(id);
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 fn array(value: &Value) -> &[Value] { value.as_array().map_or(&[], Vec::as_slice) }

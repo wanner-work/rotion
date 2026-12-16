@@ -75,17 +75,15 @@ pub(super) fn data(block: Block<'_>, records: &RecordMap) -> Option<Table> {
     })
 }
 fn display_cell(value: &serde_json::Value, records: &RecordMap) -> Vec<Segment> {
-    let mut parts=notion_model::parse_segments(value);
+    let mut parts = notion_model::parse_segments(value);
     for part in &mut parts {
-        for mark in &part.marks {
-            let label=match mark {
-                Mark::Page{id,..}=>records.block(id).map(|b|b.crdt().map(|t|t.visible_text()).unwrap_or_else(|_|b.title())),
-                Mark::User(id)=>records.get("notion_user",id).and_then(|u|u.value["name"].as_str()).map(str::to_owned),
-                Mark::Date(date)=>date["start_date"].as_str().map(str::to_owned), _=>None,
-            };
-            if let Some(label)=label {part.text=label.replace(' ',"\u{00a0}");}
+        if let Some(mark) = part.marks.iter().find(|mark| mark.is_mention())
+            && let Some(label) = super::mention_text(records, mark)
+        {
+            part.text = label.replace(' ', "\u{00a0}");
         }
     }
+    super::normalize_mention_spacing(&mut parts);
     parts
 }
 

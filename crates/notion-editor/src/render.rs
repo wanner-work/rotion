@@ -94,6 +94,8 @@ struct Row {
     block_color: String,
     language: String,
     page_target: Option<String>,
+    /// A breadcrumb block's page path, ancestors first.
+    crumbs: Vec<Crumb>,
     /// Exclusive flattened end for callout-v2 and synced container occurrences.
     container_end: Option<usize>,
     /// Exclusive flattened end of a toggle (or toggle heading) and its visible children:
@@ -127,6 +129,12 @@ struct Row {
     columns: Vec<ColumnShare>,
     /// A column block row's own share of its column_list.
     column_ratio: f32,
+}
+#[derive(Clone, Debug)]
+struct Crumb {
+    id: String,
+    title: String,
+    icon: Option<String>,
 }
 /// One enclosing column layout: the column_list, the column and this column's ratio.
 #[derive(Clone, Debug, Default)]
@@ -244,12 +252,82 @@ fn apply_mention_labels(row: &mut Row, labels: &rustc_hash::FxHashMap<String, St
         if part.text != "‣" {
             continue;
         }
-        let id = part.marks.iter().find_map(|mark| match mark {
-            Mark::Page { id, .. } | Mark::User(id) => Some(id),
+        let mark = part.marks.iter().find_map(|mark| match mark {
+            Mark::Page { id, .. } => Some((id.as_str(), false)),
+            Mark::User(id) => Some((id.as_str(), true)),
             _ => None,
         });
-        if let Some(label) = id.and_then(|id| labels.get(id)) {
-            part.text = label.replace(' ', "\u{00a0}");
+        if let Some((id, user)) = mark {
+            if let Some(label) = labels.get(id) {
+                let text = if user { format!("@{label}") } else { label.clone() };
+                part.text = text.replace(' ', "\u{00a0}");
+            }
+        }
+    }
+    normalize_mention_spacing(&mut row.segments);
+}
+
+/// Notion-style display of a mention: page icon + title, `@Name` for people and
+/// `@December 18, 2026` for dates.
+pub(super) fn mention_text(records: &RecordMap, mark: &Mark) -> Option<String> {
+    match mark {
+        Mark::Page { id, .. } => {
+            let page = records.block(id)?;
+            let title = page
+                .crdt()
+                .map(|t| t.visible_text())
+                .unwrap_or_else(|_| page.title());
+            let title = if title.is_empty() { records.display_title(id) } else { title };
+            let title = if title.is_empty() { "Untitled".to_owned() } else { title };
+            let icon = page
+                .icon()
+                .filter(|icon| !icon.is_empty())
+                .filter(|icon| crate::icon::is_emoji(icon))
+                .unwrap_or("📄");
+            Some(format!("{icon} {title}"))
+        }
+        Mark::User(id) => user_display_name(records, id).map(|name| format!("@{name}")),
+        Mark::Date(value) => {
+            let date = notion_model::format_date_mention(value);
+            (!date.is_empty()).then(|| format!("@{date}"))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn user_display_name(records: &RecordMap, id: &str) -> Option<String> {
+    let user = &records.get("notion_user", id)?.value;
+    if let Some(name) = user["name"].as_str().filter(|name| !name.is_empty()) {
+        return Some(name.to_owned());
+    }
+    let name = [
+        user["given_name"].as_str().unwrap_or_default(),
+        user["family_name"].as_str().unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    (!name.is_empty()).then_some(name)
+}
+
+/// Mention tokens are atomic in Notion and keep a visible gap around punctuation and
+/// neighbouring mentions; comma-separated mentions must not run into each other.
+pub(super) fn normalize_mention_spacing(parts: &mut [Segment]) {
+    let mut previous: Option<(bool, char)> = None;
+    for part in parts.iter_mut() {
+        let is_mention = part.marks.iter().any(Mark::is_mention);
+        if is_mention
+            && !part.text.is_empty()
+            && !part.text.chars().next().is_some_and(char::is_whitespace)
+            && let Some((previous_mention, last)) = previous
+            && (previous_mention
+                || matches!(last, ',' | ';' | ':' | '.' | '!' | '?' | ')' | ']' | '}'))
+        {
+            part.text.insert(0, '\u{00a0}');
+        }
+        if let Some(last) = part.text.chars().last() {
+            previous = Some((is_mention, last));
         }
     }
 }
@@ -261,49 +339,107 @@ fn segments(block: Block<'_>, records: &RecordMap) -> (Vec<Segment>, Vec<usize>)
         .unwrap_or_else(|_| block.title_segments());
     let source_lengths = parts.iter().map(|part| part.text.len()).collect();
     for part in &mut parts {
-        for mark in &part.marks {
-            match mark {
-                Mark::Page { id, .. } => {
-                    if let Some(page) = records.block(id) {
-                        let title = page
-                            .crdt()
-                            .map(|t| t.visible_text())
-                            .unwrap_or_else(|_| page.title());
-                        if !title.is_empty() {
-                            part.text = title;
-                        }
-                    }
-                }
-                Mark::User(id) => {
-                    if let Some(user) = records.get("notion_user", id) {
-                        if let Some(name) = user.value["name"].as_str() {
-                            part.text = name.to_owned();
-                        }
-                    }
-                }
-                Mark::Date(value) => {
-                    if let Some(date) = value["start_date"].as_str() {
-                        part.text = date.to_owned();
-                    }
-                }
-                _ => {}
-            }
+        if let Some(mark) = part.marks.iter().find(|mark| mark.is_mention())
+            && let Some(label) = mention_text(records, mark)
+        {
+            part.text = label;
         }
         if part.marks.iter().any(Mark::is_mention) {
             part.text = part.text.replace(' ', "\u{00a0}");
         }
     }
+    normalize_mention_spacing(&mut parts);
     (parts, source_lengths)
 }
+
+fn page_title(records: &RecordMap, id: &str) -> String {
+    let Some(block) = records.block(id) else { return String::new() };
+    let own = block
+        .crdt()
+        .map(|text| text.visible_text())
+        .unwrap_or_else(|_| block.title());
+    let title = if own.is_empty() { records.display_title(id) } else { own };
+    if title.is_empty() { "Untitled".into() } else { title }
+}
+
+fn page_like(kind: &str) -> bool {
+    matches!(kind, "page" | "collection_view_page" | "collection_view")
+}
+
+/// The current page and its ancestors, top-down, for a breadcrumb block.
+fn breadcrumb_crumbs(records: &RecordMap, block: Block<'_>) -> Vec<Crumb> {
+    let mut current = block.parent_id().map(str::to_owned);
+    let mut chain = Vec::new();
+    for _ in 0..64 {
+        let Some(id) = current else { break };
+        let Some(ancestor) = records.block(&id) else { break };
+        if page_like(ancestor.block_type()) {
+            chain = page_chain(records, ancestor.id);
+            break;
+        }
+        current = ancestor.parent_id().filter(|parent| *parent != ancestor.id).map(str::to_owned);
+    }
+    chain
+}
+
+fn page_chain(records: &RecordMap, start: &str) -> Vec<Crumb> {
+    let mut chain = Vec::new();
+    let mut current = Some(start.to_owned());
+    let mut visited = FxHashSet::default();
+    while let Some(id) = current {
+        if !visited.insert(id.clone()) || chain.len() >= 32 {
+            break;
+        }
+        let Some(block) = records.block(&id) else { break };
+        let title = page_title(records, &id);
+        let icon = block.icon().filter(|icon| !icon.is_empty()).map(str::to_owned);
+        chain.push(Crumb { id: id.clone(), title, icon });
+        let parent_id = block.parent_id();
+        current = match (block.parent_table(), parent_id) {
+            (Some("block"), Some(parent)) => {
+                let mut at = Some(parent.to_owned());
+                let mut found = None;
+                for _ in 0..64 {
+                    let Some(pid) = at.take() else { break };
+                    let Some(record) = records.block(&pid) else { break };
+                    if page_like(record.block_type()) {
+                        found = Some(pid);
+                        break;
+                    }
+                    at = record.parent_id().filter(|grand| *grand != record.id).map(str::to_owned);
+                }
+                found
+            }
+            (Some("collection"), Some(collection)) => records
+                .get("collection", &collection)
+                .and_then(|record| record.value["parent_id"].as_str())
+                .and_then(|parent| records.block(parent))
+                .filter(|record| page_like(record.block_type()))
+                .map(|record| record.id.to_owned()),
+            _ => None,
+        };
+    }
+    chain.reverse();
+    chain
+}
 fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, open: bool) -> Row {
-    let target = if block.block_type() == "link_to_page" { [
-        block.value()["link_to_page"]["page_id"].as_str(), block.format()["link_to_page"]["page_id"].as_str(),
-        block.format()["link_to_page_id"].as_str(), block.properties()["page_id"][0][0].as_str(),
-    ].into_iter().flatten().next().map(str::to_owned) } else { None };
-    let display = target.as_deref().and_then(|id|records.block(id)).unwrap_or(block);
+    let target = block.linked_page_id().map(|id| {
+        if records.block(id).is_some() {
+            id.to_owned()
+        } else if let Some(parent) = records
+            .get("collection", id)
+            .and_then(|collection| collection.value["parent_id"].as_str())
+            .filter(|parent| records.block(parent).is_some())
+        {
+            parent.to_owned()
+        } else {
+            id.to_owned()
+        }
+    });
+    let display = target.as_deref().and_then(|id| records.block(id)).unwrap_or(block);
     let (mut segments, mut source_lengths) = segments(display, records);
-    if segments.is_empty() && matches!(block.block_type(), "collection_view_page" | "collection_view") {
-        let name = records.display_title(block.id);
+    if segments.is_empty() && matches!(display.block_type(), "collection_view_page" | "collection_view") {
+        let name = records.display_title(display.id);
         if !name.is_empty() {
             source_lengths = vec![name.len()];
             segments = vec![notion_model::Segment { text: name, marks: Vec::new() }];
@@ -359,6 +495,11 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .to_owned(),
         language,
         page_target: target,
+        crumbs: if block.block_type() == "breadcrumb" {
+            breadcrumb_crumbs(records, block)
+        } else {
+            Vec::new()
+        },
         container_end: None,
         toggle_end: None,
         box_end: None,
@@ -558,7 +699,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                 continue;
             }
             // Nested pages and special container blocks are not part of this page's visible text.
-            if kind != "page" && kind != "link_to_page"
+            if kind != "page" && kind != "link_to_page" && kind != "alias"
                 && kind != "table"
                 && ((kind != "toggle" && block.format()["toggleable"].as_bool() != Some(true)) || open)
             {
@@ -804,7 +945,8 @@ fn text_data(parts: &[Segment], placeholder: &str, p: &Pal) -> (String, Vec<Span
                     span.bg(p.notion_color(name), 0.0)
                 }
                 Mark::Color(name) => span.color(p.notion_color(name)),
-                Mark::Page { .. } | Mark::User(_) | Mark::Date(_) => span.bg(p.hover, 2.0),
+                Mark::Page { .. } => span.underline(p.text_muted),
+                Mark::User(_) | Mark::Date(_) => span.color(p.text_muted),
                 _ => span,
             };
         }
@@ -1279,12 +1421,22 @@ pub(crate) fn view<S: 'static>(
                         let row_picker = icon_picker.as_ref().filter(|picker| picker.block == build[i].id);
                         // Image icons come from the host; whether one has loaded is part of the
                         // row's version so it redraws when the picture arrives.
-                        let image = |icon: &str, size: f32| {
-                            let owner = build[i].page_target.as_deref().unwrap_or(&build[i].id);
+                        let image = |icon: &str, owner: &str, size: f32| {
                             icon_hook.and_then(|f| f(state, icon, owner, size, p.dark))
                         };
+                        let row_icon_owner = build[i].page_target.as_deref().unwrap_or(&build[i].id);
                         let image_ready = icon_view::image_size(&build[i])
-                            .map(|(icon, size)| image(icon, size).is_some());
+                            .map(|(icon, size)| image(icon, row_icon_owner, size).is_some());
+                        let crumb_icons = Rc::new(
+                            build[i]
+                                .crumbs
+                                .iter()
+                                .filter_map(|crumb| {
+                                    let icon = crumb.icon.as_deref().filter(|icon| crate::icon::is_image(icon))?;
+                                    Some(image(icon, &crumb.id, 16.0).is_some())
+                                })
+                                .collect::<Vec<_>>(),
+                        );
                         let content_width = build[i].available_width(content_width);
                         let image_space = image_spaces.get(i).copied().flatten();
                         // An image block's picture: decode for the width it draws at (wide and
@@ -1323,7 +1475,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
+                            format!("{:?}{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, crumb_icons, picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -1396,7 +1548,7 @@ pub(crate) fn view<S: 'static>(
                         };
                         if i < build.len() && containers::group_end(&build[i]).is_some() {
                             let callout_icon = |r: &Row| {
-                                let image = |icon: &str, size: f32| icon_hook.and_then(|f| f(state, icon, &r.id, size, p.dark));
+                                let image = |icon: &str, owner: &str, size: f32| icon_hook.and_then(|f| f(state, icon, owner, size, p.dark));
                                 let picker = icon_picker.as_ref().filter(|picker| picker.block == r.id).map(|picker| (picker, icon_hook));
                                 icon_view::callout_icon(r, p, lens, read_only, &image, &root_key, picker)
                             };

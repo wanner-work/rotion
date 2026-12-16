@@ -69,7 +69,7 @@ pub(crate) fn headings(records: &RecordMap, page_id: &str) -> Vec<Heading> {
             if let Some(level) = heading_level(kind) {
                 out.push(Heading { id: id.to_owned(), text: heading_text(block), level });
             }
-            if kind == "page" || kind == "link_to_page" {
+            if kind == "page" || kind == "link_to_page" || kind == "alias" {
                 visited.remove(id);
                 continue;
             }

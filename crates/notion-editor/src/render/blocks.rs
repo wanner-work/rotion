@@ -43,7 +43,7 @@ pub(super) fn block_view<S: 'static>(
     content_width: f32,
     image_space: Option<super::image_view::Space>,
     code_menu: &Option<String>,
-    image: &dyn Fn(&str, f32) -> Option<El>,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
     // An image block's picture from the host (`EditorHooks::image`).
     picture: Option<(&crate::HostImage, Option<f32>, Option<&rune::TextEdit>)>,
     // A PDF or file block's download state from the host (`EditorHooks::file`).
@@ -243,7 +243,8 @@ pub(super) fn block_view<S: 'static>(
             }
             line.child(card)
         }
-        "page" | "link_to_page" => {
+        "breadcrumb" => line.child(breadcrumb(r, p, image, lens)),
+        "page" | "link_to_page" | "alias" => {
             let id = r.page_target.clone().or_else(|| (r.kind == "page").then(||r.id.clone()));
             line.child(
                 row()
@@ -432,6 +433,45 @@ fn equation<S: 'static>(
         panel.center().child(shown)
     };
     panel
+}
+
+/// Notion's breadcrumb block: the current page's ancestor path with page icons.
+fn breadcrumb<S: 'static>(
+    r: &Row,
+    p: &Pal,
+    image: &dyn Fn(&str, &str, f32) -> Option<El>,
+    lens: fn(&mut S) -> EditorMut<'_>,
+) -> El {
+    let style = rune::TextStyle::new(14.0, 400.0).lh(21.0);
+    let mut path = row().w_full().min_w(0.0).items_center().py(2.0);
+    for (index, crumb) in r.crumbs.iter().enumerate() {
+        if index > 0 {
+            path = path.child(text("/").font(style).color(p.text_faint).px(6.0));
+        }
+        let mut item = row()
+            .key(format!("breadcrumb-{}", crumb.id))
+            .items_center()
+            .gap(5.0)
+            .h(24.0)
+            .radius(4.0)
+            .px(2.0)
+            .hover_fill(p.hover)
+            .cursor(rune::Cursor::Pointer);
+        if let Some(icon) = crumb.icon.as_deref() {
+            item = item.child(super::icon_view::icon_for(Some(icon), &crumb.id, 16.0, p, image));
+        }
+        item = item.child(text(crumb.title.clone()).font(style).color(p.text_muted).truncate());
+        let id = crumb.id.clone();
+        path = path.child(item.on_press_tx(move |s: &mut S, tx| {
+            lens(s).editor.effects.push(EditorEffect::OpenPage {
+                page_id: id.clone(),
+                new_tab: tx.mods().cmd,
+                background: false,
+            });
+            tx.instant();
+        }));
+    }
+    path
 }
 
 /// Notion's web bookmark: a bordered card with the page title, two lines of
