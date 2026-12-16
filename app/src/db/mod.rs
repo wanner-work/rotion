@@ -145,6 +145,8 @@ pub struct DbState {
     pub month: Option<(i32, u32)>,
     /// Timeline: the first day shown (days since 1970-01-01); None = around today.
     pub anchor_day: Option<i64>,
+    /// Timeline: width of the horizontally scrolling axis, measured after layout.
+    pub timeline_viewport: f32,
     /// Keys of groups the user collapsed (board columns, table groups).
     pub collapsed: Vec<String>,
     /// The view switcher's "N more…" menu is open.

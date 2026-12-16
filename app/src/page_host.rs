@@ -65,11 +65,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 fallback_page(s, page_id, pal)
             }
         }
-        Location::Db(block_id) => col()
-            .w_full()
-            .h_full()
-            .child(db_title(s, block_id, pal, 32.0).px(EditorMetrics::SIDE_PADDING).pt(48.0).pb(12.0))
-            .child(crate::db::view::db_view(s, block_id, pal).grow(1.0)),
+        Location::Db(block_id) => db_page(s, block_id, pal),
     }
 }
 
@@ -85,12 +81,152 @@ pub fn entry_properties(s: &AppState, page_id: &str) -> Option<El> {
     crate::db::properties::page_properties(s, page_id, pal)
 }
 
+/// A full-page database page: optional cover, page icon before the title, collection
+/// description, then the database views. Covers and icons use the same host image path as
+/// regular pages.
+fn db_page(s: &AppState, block_id: &str, pal: &'static Pal) -> El {
+    let fallback_w = s.tabs.active_tab().map_or(900.0, |tab| tab.editor.viewport_width());
+    let fallback_w = if fallback_w > 1.0 { fallback_w } else { 900.0 };
+    let [viewport_w, viewport_h] = rune::memo::layout_with("db-page", |rect| [rect[2], rect[3]])
+        .filter(|[w, h]| *w > 1.0 && *h > 1.0)
+        .unwrap_or([fallback_w, 840.0]);
+    let block_format = s
+        .records
+        .get("block", block_id)
+        .map(|record| record.value["format"].clone())
+        .unwrap_or(serde_json::Value::Null);
+    let collection = crate::db::collection_id(&s.records, block_id)
+        .and_then(|id| s.records.get("collection", &id).map(|record| record.value.clone()));
+    let nonempty = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let cover = nonempty(block_format["page_cover"].as_str())
+        .or_else(|| nonempty(collection.as_ref().and_then(|c| c["cover"].as_str())));
+    let icon = nonempty(block_format["page_icon"].as_str())
+        .or_else(|| nonempty(collection.as_ref().and_then(|c| c["icon"].as_str())));
+    let description = collection
+        .as_ref()
+        .and_then(|c| rich_text(&c["description"]))
+        .or_else(|| {
+            s.records.get("block", block_id).and_then(|record| {
+                rich_text(&record.value["properties"]["description"])
+                    .or_else(|| rich_text(&record.value["format"]["description"]))
+            })
+        });
+
+    let mut header = col().w_full().px(EditorMetrics::SIDE_PADDING).pb(12.0);
+    match (&cover, &icon) {
+        (Some(_), Some(_)) => header = header.mt(-41.0),
+        (Some(_), None) => header = header.pt(40.0),
+        (None, Some(_)) => header = header.pt(48.0),
+        (None, None) => header = header.pt(48.0),
+    }
+    if let Some(icon) = &icon {
+        header = header.child(db_page_icon(s, icon, block_id, pal)).child(el().h(10.0));
+    }
+    header = header.child(db_title_without_icon(s, block_id, pal, 32.0));
+    if let Some(description) = description {
+        header = header.child(
+            col()
+                .key("db-description")
+                .w_full()
+                .max_w(EditorMetrics::CONTENT_MAX_WIDTH)
+                .mt(8.0)
+                .child(text(description).font(TextStyles::BODY).color(pal.text).wrap()),
+        );
+    }
+
+    let mut page = col().key("db-page").w_full().h_full();
+    if let Some(cover) = &cover {
+        let position = notion_editor::cover_position(&block_format);
+        page = page.child(db_cover(s, block_id, cover, position, pal, viewport_w, notion_editor::cover_height(viewport_h)));
+    }
+    page
+        .child(header)
+        .child(crate::db::view::db_view(s, block_id, pal).grow(1.0))
+}
+
+/// Plain text from a Notion rich-text array (or a plain string).
+fn rich_text(value: &serde_json::Value) -> Option<String> {
+    let text = match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(segments) => segments
+            .iter()
+            .filter_map(|segment| {
+                segment.as_str().or_else(|| segment.get(0).and_then(serde_json::Value::as_str))
+            })
+            .collect::<String>(),
+        _ => String::new(),
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The 78 pt database page icon, emoji or Notion image/icon, like a regular page header.
+fn db_page_icon(s: &AppState, icon: &str, block_id: &str, pal: &'static Pal) -> El {
+    const SIZE: f32 = 78.0;
+    let emoji = !icon.starts_with("https://")
+        && !icon.starts_with("http://")
+        && !icon.starts_with("/icons/")
+        && !icon.starts_with("attachment:");
+    let content = if emoji {
+        text(icon.to_owned())
+            .font(rune::TextStyle::new(SIZE, 400.0).lh(SIZE * 1.1))
+            .color(pal.text)
+    } else {
+        crate::icon_view::page(s, Some(icon), block_id, pal, SIZE)
+    };
+    row().key("db-page-icon").size(SIZE, SIZE).center().child(content)
+}
+
+/// The full-width database page cover, cropped like a regular page cover.
+fn db_cover(
+    s: &AppState,
+    block_id: &str,
+    source: &str,
+    position: f32,
+    pal: &'static Pal,
+    width: f32,
+    height: f32,
+) -> El {
+    let width = width.max(1.0);
+    let side = ((width / 256.0).ceil() * 256.0).clamp(256.0, 1440.0);
+    let picture = crate::covers::editor_cover(s, block_id, source, side);
+    let frame = el().key("db-page-cover-image").size(width, height);
+    let frame = match picture {
+        notion_editor::HostImage::Ready(image) => {
+            let [iw, ih] = image
+                .intrinsic_size()
+                .filter(|[w, h]| *w > 0.0 && *h > 0.0)
+                .unwrap_or([16.0, 9.0]);
+            let scale = (width / iw).max(height / ih);
+            let (dw, dh) = (iw * scale, ih * scale);
+            let rect = [(width - dw) * 0.5, (height - dh) * (1.0 - position), dw, dh];
+            frame.pixels_wrap(image.pixels(), rect, rune::PixelsWrap::Extend).clip_soft(0.0)
+        }
+        notion_editor::HostImage::Loading | notion_editor::HostImage::Failed => frame.fill(pal.hover),
+    };
+    col().key("db-page-cover").w_full().child(frame)
+}
+
 /// Database title like Notion: the database icon and collection name (database blocks
 /// carry no title of their own; a custom block title wins when present).
 fn db_title(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
+    db_title_with_icon(s, block_id, pal, size, true)
+}
+
+/// A database title without the inline icon, for full-page headers that already show a
+/// dedicated page icon above the title.
+fn db_title_without_icon(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
+    db_title_with_icon(s, block_id, pal, size, false)
+}
+
+fn db_title_with_icon(s: &AppState, block_id: &str, pal: &'static Pal, size: f32, show_icon: bool) -> El {
     let name = s.records.display_title(block_id);
     let name = if name.is_empty() { "New page".to_owned() } else { name };
-    let icon = crate::db::collection_icon(&s.records, block_id);
+    let icon = crate::db::collection_icon(&s.records, block_id).filter(|_| show_icon);
     let icon = icon.map(|icon| {
         let emoji = icon.chars().any(|c| (c as u32) >= 0x2000) && !icon.chars().any(char::is_whitespace);
         if emoji {
@@ -597,3 +733,70 @@ fn loading_row(pal: &'static Pal) -> El {
 }
 
 
+
+
+#[cfg(test)]
+mod page_header_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn db_scene() -> rune::Runtime<AppState> {
+        let mut s = AppState::default();
+        crate::db::views_scene::install(&mut s, "timeline", false);
+        s.records
+            .apply_operations(&[
+                notion_model::Operation::update(
+                    notion_model::Pointer::new("block", "db-pt", None),
+                    json!({
+                        "type": "collection_view_page",
+                        "format": {
+                            "page_icon": "🗺️",
+                            "page_cover": "/images/page-cover/gradients_2.png",
+                            "page_cover_position": 0.5
+                        }
+                    }),
+                ),
+                notion_model::Operation::update(
+                    notion_model::Pointer::new("collection", "col-pt", None),
+                    json!({
+                        "description": [["Alle Projekte der Gipfel-App – von der Idee bis zum Launch."]]
+                    }),
+                ),
+            ])
+            .unwrap();
+        crate::flows::set_tab_location(&mut s, Location::Db("db-pt".into()));
+        let mut rt = rune::Runtime::new(s, crate::shell::root_view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(0.05);
+        }
+        rt
+    }
+
+    #[test]
+    fn full_page_database_header_shows_cover_icon_and_description() {
+        let rt = db_scene();
+        assert!(rt.find("db-page-cover").is_some(), "database page shows its cover");
+        assert!(rt.find("db-page-icon").is_some(), "database page shows its icon");
+        assert!(rt.find("db-description").is_some(), "database page shows its description");
+        let elements = rt.elements();
+        assert!(elements.iter().any(|element| element.text.as_deref() == Some("🗺️")));
+        assert!(elements.iter().any(|element| {
+            element.text.as_deref() == Some("Alle Projekte der Gipfel-App – von der Idee bis zum Launch.")
+        }));
+    }
+
+    #[test]
+    fn database_page_without_header_extras_renders_only_the_title() {
+        let mut s = AppState::default();
+        crate::db::views_scene::install(&mut s, "timeline", false);
+        crate::flows::set_tab_location(&mut s, Location::Db("db-pt".into()));
+        let mut rt = rune::Runtime::new(s, crate::shell::root_view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(0.05);
+        }
+        assert!(rt.find("db-page-cover").is_none());
+        assert!(rt.find("db-page-icon").is_none());
+        assert!(rt.find("db-description").is_none());
+        assert!(rt.elements().iter().any(|element| element.text.as_deref() == Some("Project Tracker")));
+    }
+}
