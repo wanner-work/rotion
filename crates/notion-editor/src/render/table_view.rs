@@ -30,6 +30,8 @@ const ZONE: f32 = 14.0;
 #[derive(Clone, Debug)]
 pub(super) struct Table {
     pub(super) columns: Vec<(String, f32)>,
+    /// Per-column format colour names aligned with `columns`.
+    colors: Vec<String>,
     pub(super) rows: Vec<(String, Vec<Vec<Segment>>) >,
     column_header: bool,
     row_header: bool,
@@ -57,6 +59,15 @@ pub(super) fn data(block: Block<'_>, records: &RecordMap) -> Option<Table> {
             )
         })
         .collect();
+    let colors: Vec<String> = columns
+        .iter()
+        .map(|(id, _)| {
+            format["table_block_column_format"][id]["color"]
+                .as_str()
+                .unwrap_or("default")
+                .to_owned()
+        })
+        .collect();
     let rows = block
         .content_ids()
         .filter_map(|id| records.block(id))
@@ -67,6 +78,7 @@ pub(super) fn data(block: Block<'_>, records: &RecordMap) -> Option<Table> {
         .collect();
     Some(Table {
         columns,
+        colors,
         rows,
         column_header: format["table_block_column_header"]
             .as_bool()
@@ -104,13 +116,13 @@ struct Ctx<'a, S: 'static> {
     ui: &'a Ui,
     rows: Vec<String>,
     cols: Vec<String>,
-    /// Drawn column widths (live resize applied, the last one stretched to the frame).
+    /// Drawn column widths (the stored widths, with any live resize applied).
     widths: Vec<f32>,
     /// Left edge of each column and the right edge of the last, from the table's left.
     xs: Vec<f32>,
     frame: f32,
     focused: bool,
-    /// Drawn points per stored width point.
+    /// Drawn points per stored width point (1:1; kept for resize math).
     factor: f32,
     group: String,
     scroller: String,
@@ -139,19 +151,17 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
     let Some(table) = table else { return el(); };
     let rows: Vec<String> = table.rows.iter().map(|r| r.0.clone()).collect();
     let cols: Vec<String> = table.columns.iter().map(|c| c.0.clone()).collect();
-    // Tables always fill the page width: stored widths only set the proportions.
-    let stored: f32 = table.columns.iter().map(|c| c.1).sum();
-    let factor = if stored > 0.0 { content_width / stored } else { 1.0 };
-    let mut widths: Vec<f32> = table.columns.iter().map(|(_, w)| (w * factor).max(MIN_COL)).collect();
+    // Notion keeps the stored column widths: narrow tables stay narrow, wide tables
+    // extend past the text column and scroll horizontally.
+    let factor = 1.0;
+    let mut widths: Vec<f32> = table.columns.iter().map(|(_, w)| *w).collect();
     if let Some(r) = ui.resize.as_ref().filter(|r| r.table == id) {
         if let Some(j) = cols.iter().position(|c| *c == r.col).filter(|j| j + 1 < widths.len()) {
             let dx = r.dx.clamp(MIN_COL - widths[j], widths[j + 1] - MIN_COL);
             widths[j] += dx; widths[j + 1] -= dx;
         }
     }
-    let total: f32 = widths.iter().sum();
-    let frame = total.max(content_width);
-    if let Some(last) = widths.last_mut() { *last += frame - total; }
+    let frame: f32 = widths.iter().sum();
     let mut xs = vec![0.0];
     for w in &widths { xs.push(xs.last().unwrap() + w); }
     let range = ui.range.as_ref().filter(|r| r.table == id).and_then(|r| crate::table::range_bounds(r, &rows, &cols));
@@ -167,26 +177,13 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
         group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, outline, doomed, find };
 
     let has_header = table.column_header && !table.rows.is_empty();
-    // Borders take no layout room: header cells start at the frame's edge, body rows under
-    // a header sit in an inner card 2pt in.
-    let body_inset = if has_header { 2.0 } else { 0.0 };
-    let mut outer = col().w(frame).radius(10.0).border(1.0, p.table_frame_border).fill(p.table_frame_bg);
-    if has_header {
-        outer = outer.child(table_row(&cx, 0, 0.0, true, (0.0, SEG_GAP)));
+    // Notion's simple table is a square full grid: every cell has borders and there is
+    // no rounded frame or inner card.
+    let mut outer = col().key(format!("table-grid-{id}")).w(frame).radius(0.0)
+        .border(1.0, p.table_card_border).fill(p.table_card_bg);
+    for i in 0..table.rows.len() {
+        outer = outer.child(table_row(&cx, i, 0.0, has_header && i == 0, (0.0, 0.0)));
     }
-    let mut body = col().w_full().radius(8.0).border(1.0, p.table_card_border).fill(p.table_card_bg).shadow(1.0, 1.0, p.table_card_shadow);
-    for i in usize::from(has_header)..table.rows.len() {
-        // Rail segment ends: flush with the table's outer edge at the ends, an even
-        // gap between rows (a header's card border and padding taken into account).
-        let first = i == usize::from(has_header);
-        let top = if !first || has_header { SEG_GAP } else { 0.0 };
-        let bottom = if i + 1 < table.rows.len() { SEG_GAP } else if has_header { -2.0 } else { 0.0 };
-        let mut item = table_row(&cx, i, body_inset, false, (top, bottom));
-        if i > usize::from(has_header) { item = item.border_sides([1.0, 0.0, 0.0, 0.0], p.table_row_divider); }
-        body = body.child(item);
-    }
-    if has_header { outer = outer.child(col().w_full().px(2.0).pb(2.0).child(body)); }
-    else { outer = body.w(frame); }
 
     if block_selected {
         outer = outer.child(gutter_view::highlight(0.0, 0.0, p).key(format!("table-block-halo-{id}")));
@@ -370,6 +367,30 @@ fn rail_drag<S: 'static>(lens: fn(&mut S) -> EditorMut<'_>, s: &mut S, ev: &mut 
     }
 }
 
+fn column_color(table: &Table, j: usize) -> &str {
+    table.colors.get(j).map(String::as_str).unwrap_or("default")
+}
+/// Notion's cell background: the column's colour tint when set, otherwise the grey
+/// of a header row or header column.
+fn cell_background(table: &Table, p: &Pal, header: bool, j: usize) -> Option<rune::Color> {
+    let color = column_color(table, j);
+    if color != "default" && color != "default_background" && color.ends_with("_background") {
+        Some(p.notion_color(color))
+    } else if header || (table.row_header && j == 0) {
+        Some(p.table_frame_bg)
+    } else {
+        None
+    }
+}
+/// A column's text colour, or the normal text ink.
+fn cell_ink(table: &Table, p: &Pal, j: usize) -> rune::Color {
+    let color = column_color(table, j);
+    if color != "default" && color != "default_background" && !color.ends_with("_background") {
+        p.notion_color(color)
+    } else {
+        p.text
+    }
+}
 fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool, pins: (f32, f32)) -> El {
     let (table, id, p, lens, read_only) = (cx.t, cx.id, cx.p, cx.lens, cx.read_only);
     let (row_id, cells) = &table.rows[index];
@@ -381,13 +402,17 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
         let col_id = &table.columns[j].0;
         let width = cx.widths[j];
         let active = cx.ui.cell.as_ref().filter(|a| a.table==id && a.row==*row_id && a.col==*col_id);
-        let mut item = col().key(format!("table-cell-{row_id}-{col_id}")).w(width).min_h(min_h).px(12.0).py(if header {4.0} else {6.0});
-        if table.row_header && j == 0 && !header {item=item.fill(p.hover);}
+        let ink = cell_ink(table, p, j);
+        let right_border = if j + 1 < cells.len() { 1.0 } else { 0.0 };
+        let bottom_border = if index + 1 < table.rows.len() { 1.0 } else { 0.0 };
+        let mut item = col().key(format!("table-cell-{row_id}-{col_id}")).w(width).min_h(min_h).px(12.0).py(if header {4.0} else {6.0})
+            .border_sides([0.0, right_border, bottom_border, 0.0], p.table_card_border);
+        if let Some(fill) = cell_background(table, p, header, j) { item = item.fill(fill); }
         let moving_col = cx.ui.moving.as_ref().is_some_and(|m| m.table == id && !m.row && m.id == *col_id);
         if moving_col { item = item.fill(p.hover); }
         if cx.doomed(index, j) {item=item.fill(p.danger.alpha(0.14));}
         if let Some(cell_state) = active {
-            let mut input = cell_input(cell_state, row_id, col_id, p, lens);
+            let mut input = cell_input(cell_state, row_id, col_id, ink, p, lens);
             if cx.range.is_some_and(|((r0, r1), (c0, c1))| r0 != r1 || c0 != c1) {
                 // The input handles its own presses, bypassing the surrounding cell's drag.
                 // Clear the range even if the click lands at the current caret offset.
@@ -406,7 +431,7 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
             let marks: Vec<(usize, usize, bool)> = cx.find.iter()
                 .filter(|m| m.cell.as_ref().is_some_and(|(r, c)| r == row_id && c == col_id))
                 .map(|m| (m.start, m.end, m.current)).collect();
-            item = item.child(cell_lines(cell, p, header, &marks));
+            item = item.child(cell_lines(cell, p, ink, &marks));
             if !read_only { item = item.cursor(rune::Cursor::Text); }
         }
         if !read_only {
@@ -540,10 +565,10 @@ fn cell_drag<S: 'static>(lens: fn(&mut S) -> EditorMut<'_>, s: &mut S, ev: &mut 
     }
 }
 
-fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id: &str, ink: rune::Color, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
     rune::text_input(&cell_state.edit, T::BODY)
         .key(format!("table-input-{row_id}-{col_id}"))
-        .w_full().color(p.text).caret(p.caret,p.text_selection)
+        .w_full().color(ink).caret(p.caret,p.text_selection)
         .on_edit(move |s: &mut S| &mut lens(s).editor.table_cell.as_mut().expect("active table cell").edit)
         .on_input_change(move |s: &mut S,tx| { lens(s).editor.table_range = None; crate::table::commit(lens(s),tx.clock()); tx.instant(); })
         .on_input_copy(move |s: &mut S,_cut,_tx| crate::table::copy(lens(s)))
@@ -581,7 +606,7 @@ fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id:
 /// A cell for reading: its segments split at newline boundaries into
 /// lines -- Notion keeps soft breaks in a cell as "\n" inside the segment
 /// text -- so each line lays out (and wraps) on its own like in the browser.
-fn cell_lines(cell: &[Segment], p: &Pal, header: bool, marks: &[(usize, usize, bool)]) -> El {
+fn cell_lines(cell: &[Segment], p: &Pal, ink: rune::Color, marks: &[(usize, usize, bool)]) -> El {
     let mut lines: Vec<Vec<Segment>> = vec![Vec::new()];
     for part in cell {
         let mut pieces = part.text.split('\n');
@@ -607,7 +632,7 @@ fn cell_lines(cell: &[Segment], p: &Pal, header: bool, marks: &[(usize, usize, b
             (start < end).then(|| super::find::highlight(start - at..end - at, current, p))
         }));
         at += len + 1;
-        stack = stack.child(if header { content.color(p.text_muted) } else { content });
+        stack = stack.child(content.color(ink));
     }
     stack
 }

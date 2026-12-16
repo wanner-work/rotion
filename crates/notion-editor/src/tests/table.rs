@@ -277,6 +277,125 @@ fn adding_a_column_keeps_the_table_width() {
     assert_eq!(cols(&rt).len(), 3);
     assert!((total(&rt) - 480.0).abs() <= 1.0, "{}", total(&rt));
 }
+fn table_with_format(rows: &[(&str, &[&str])], cols: &[&str], format: serde_json::Value) -> State {
+    let mut s = grid_state(rows, cols, false);
+    let mut t = s.records.block("table").unwrap().value().clone();
+    for (key, value) in format.as_object().unwrap() {
+        t["format"][key] = value.clone();
+    }
+    s.records.insert(Pointer::block("table", "space"), notion_model::Record::new(t, None));
+    s
+}
+
+fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element {key}"))
+}
+
+#[test]
+fn stored_column_widths_stay_narrow_and_wide_tables_scroll() {
+    let narrow = table_with_format(
+        &[("r1", &["A", "B"]), ("r2", &["C", "D"])],
+        &["ca", "cb"],
+        json!({"table_block_column_format":{"ca":{"width":120},"cb":{"width":180}}}),
+    );
+    let mut rt = Runtime::new(narrow, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let cell = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+    assert_eq!(cell("table-cell-r1-ca")[2], 120.0);
+    assert_eq!(cell("table-cell-r1-cb")[2], 180.0);
+    assert_eq!(cell("table-grid-table")[2], 300.0);
+
+    let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let values: Vec<&str> = (0..12).map(|_| "x").collect();
+    let formats: serde_json::Map<String, serde_json::Value> = names.iter().map(|c| (c.clone(), json!({"width":120}))).collect();
+    let wide = table_with_format(&[("r1", values.as_slice())], &refs, json!({"table_block_column_header":true,"table_block_column_format":formats}));
+    let mut rt = Runtime::new(wide, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let cell = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+    assert_eq!(cell("table-cell-r1-c0").rect[2], 120.0);
+    assert_eq!(cell("table-cell-r1-c11").rect[2], 120.0);
+    assert_eq!(cell("table-grid-table").rect[2], 1440.0);
+    let scroller = cell("table-table");
+    assert_eq!(scroller.scroll_axes[0], true);
+    assert!(cell("table-cell-r1-c11").rect[0] + 120.0 > scroller.rect[0] + scroller.rect[2]);
+
+    // A header word stays on one line instead of breaking inside the word.
+    let narrow_header = table_with_format(
+        &[("r1", &["Spalte"])],
+        &["ca"],
+        json!({"table_block_column_header":true,"table_block_column_format":{"ca":{"width":60}}}),
+    );
+    let mut rt = Runtime::new(narrow_header, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let cell = elements.iter().find(|e| e.key.as_deref() == Some("table-cell-r1-ca")).unwrap();
+    assert_eq!(cell.rect[2], 60.0);
+    let heading = elements.iter().find(|e| e.text.as_deref() == Some("Spalte")).unwrap();
+    assert!(heading.text_size.unwrap()[1] < 30.0, "header wrapped inside the word: {:?}", heading.text_size);
+}
+
+#[test]
+fn table_draws_a_square_grid_with_grey_headers_and_normal_text() {
+    let s = table_with_format(
+        &[("r1", &["H1", "H2"]), ("r2", &["A", "B"])],
+        &["ca", "cb"],
+        json!({
+            "table_block_column_header": true,
+            "table_block_row_header": true,
+            "table_block_column_format": {"ca":{"width":200},"cb":{"width":200}},
+        }),
+    );
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let p = notion_ui::Pal::new(false);
+    let grid = element(&rt, "table-grid-table");
+    assert_eq!(grid.radius, 0.0);
+    assert_eq!(grid.fill, p.table_card_bg);
+    assert_eq!(grid.border_color, Some(p.table_card_border));
+    let cell = |key: &str| element(&rt, key);
+    assert_eq!(cell("table-cell-r1-ca").fill, p.table_frame_bg);
+    assert_eq!(cell("table-cell-r1-cb").fill, p.table_frame_bg);
+    assert_eq!(cell("table-cell-r2-ca").fill, p.table_frame_bg);
+    assert_eq!(cell("table-cell-r2-cb").fill.a, 0.0);
+    assert_eq!(cell("table-cell-r1-ca").border_color, Some(p.table_card_border));
+    assert_eq!(cell("table-cell-r1-cb").border_color, Some(p.table_card_border));
+    let elements = rt.elements();
+    let heading = elements.iter().find(|e| e.text.as_deref() == Some("H1")).unwrap();
+    assert_eq!(heading.text_color, Some(p.text));
+    let style = heading.text_style.as_ref().expect("text style");
+    assert_eq!(style.weight, 400.0);
+    let body = elements.iter().find(|e| e.text.as_deref() == Some("B")).unwrap();
+    assert_eq!(body.text_color, Some(p.text));
+    assert_eq!(body.text_style.as_ref().unwrap().weight, 400.0);
+}
+
+#[test]
+fn column_format_colors_tint_cells_and_text() {
+    let s = table_with_format(
+        &[("r1", &["A", "B"])],
+        &["ca", "cb"],
+        json!({
+            "table_block_column_header": true,
+            "table_block_column_format": {
+                "ca": {"width": 200, "color": "red_background"},
+                "cb": {"width": 200, "color": "blue"},
+            },
+        }),
+    );
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let p = notion_ui::Pal::new(false);
+    assert_eq!(element(&rt, "table-cell-r1-ca").fill, p.notion_color("red_background"));
+    let elements = rt.elements();
+    let ink = elements.iter().find(|e| e.text.as_deref() == Some("B")).unwrap();
+    assert_eq!(ink.text_color, Some(p.notion_color("blue")));
+    let tinted = elements.iter().find(|e| e.text.as_deref() == Some("A")).unwrap();
+    assert_eq!(tinted.text_color, Some(p.text));
+}
+
 #[test]
 fn header_toolbar_toggles_header_row_and_column() {
     let mut rt = abc();
