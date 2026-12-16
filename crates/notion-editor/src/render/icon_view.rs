@@ -8,6 +8,8 @@ use notion_ui::icons;
 pub(super) const TITLE_ICON: f32 = 78.0;
 /// The icon in a page link row.
 const LINK_ICON: f32 = 20.0;
+/// Space between the page icon and the title (Notion: about 58 pt including leading).
+const ICON_TITLE_GAP: f32 = 35.0;
 const PICKER_W: f32 = 408.0;
 const PICKER_H: f32 = 356.0;
 const CELL: f32 = 32.0;
@@ -115,7 +117,7 @@ pub(super) fn title_header<S: 'static>(
     } else {
         header = header.pt(icon_top(r));
     }
-    header = header.child(button).child(el().h(10.0));
+    header = header.child(button).child(el().h(ICON_TITLE_GAP));
     if !r.cover && !read_only {
         let cover_id = r.id.clone();
         let mut add_cover = row()

@@ -163,6 +163,8 @@ pub(crate) struct CoverModel {
     pub source: String,
     pub stored_position: f32,
     pub viewport: [f32; 4],
+    /// Notion sizes the cover from the whole window (30% of the window height).
+    pub window_height: f32,
     pub picker: Option<CoverPicker>,
     pub reposition: Option<CoverReposition>,
     pub hint: bool,
@@ -176,6 +178,7 @@ impl CoverModel {
             source,
             stored_position: cover_position(page.format()),
             viewport: editor.viewport,
+            window_height: editor.viewport[3],
             picker: editor.cover_picker.clone(),
             reposition: editor.cover_reposition.clone(),
             hint: editor.cover_hint,
@@ -625,7 +628,7 @@ pub(crate) fn page_cover<S: 'static>(
     hook: Option<CoverHook<S>>,
     root: &str,
 ) -> El {
-    let height = cover_height(model.viewport[3]);
+    let height = cover_height(model.window_height);
     let width = if model.viewport[2] > 1.0 { model.viewport[2] } else { 900.0 };
     let reposition = (!read_only).then_some(model.reposition.as_ref()).flatten();
     let shown = reposition.and_then(|r| r.current).unwrap_or(model.stored_position);
@@ -1015,6 +1018,26 @@ mod tests {
         // 0 shows the bottom of the picture, 1 the top.
         assert_eq!(cover_geometry([1000.0, 300.0], [1600.0, 900.0], 0.0).rect[1], 300.0 - 562.5);
         assert_eq!(cover_geometry([1000.0, 300.0], [1600.0, 900.0], 1.0).rect[1], 0.0);
+    }
+
+    #[test]
+    fn cover_height_is_thirty_percent_of_the_window_not_only_the_page_panel() {
+        // Like the app shell: a 48 pt header above the editor, inside a 900 pt window.
+        fn window_view(s: &State, cx: &mut rune::Cx<State>) -> El {
+            col()
+                .key("root")
+                .w_full()
+                .h_full()
+                .child(el().w_full().h(48.0))
+                .child(col().grow(1.0).min_h(0.0).child(view(s, cx)))
+        }
+        let state = page_with(json!({"page_cover": "/images/page-cover/solid_red.png"}));
+        let mut rt = rune::Runtime::new(state, window_view, (1000.0, 900.0), Env::new(false, 1.0));
+        for _ in 0..3 {
+            rt.frame(0.02);
+        }
+        let rect = rt.presented("page-cover-image").expect("cover mounted").0;
+        assert!((rect[3] - 270.0).abs() < 0.5, "cover height {} should be 30% of the 900 pt window", rect[3]);
     }
 
     #[test]

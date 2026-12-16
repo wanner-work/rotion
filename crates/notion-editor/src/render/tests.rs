@@ -105,6 +105,64 @@ fn number_style_follows_numbered_nesting_and_list_format() {
     assert_eq!((style("letters"), style("letters2")), (1, 1));
 }
 #[test]
+fn numbered_list_format_change_keeps_counting_and_switches_style() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"page","type":"page","content":["a","b","c","d","e","f"]}),
+        json!({"id":"a","type":"numbered_list","format":{"list_format":"letters"}}),
+        json!({"id":"b","type":"numbered_list"}),
+        json!({"id":"c","type":"numbered_list"}),
+        json!({"id":"d","type":"numbered_list","format":{"list_format":"roman"}}),
+        json!({"id":"e","type":"numbered_list"}),
+        json!({"id":"f","type":"numbered_list"}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        records.insert(Pointer::block(id, "space"), Record::new(value, None));
+    }
+    let rows = flatten(&records, "page", &FxHashSet::default());
+    let items: Vec<_> = rows.iter().skip(1).collect();
+    assert_eq!(items.iter().map(|r| r.number).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(items.iter().map(|r| r.number_style).collect::<Vec<_>>(), [1, 1, 1, 2, 2, 2]);
+    assert_eq!(
+        items.iter().map(|r| number_label(r.number, r.number_style)).collect::<Vec<_>>(),
+        ["a.", "b.", "c.", "iv.", "v.", "vi."]
+    );
+}
+#[test]
+fn page_typography_reads_font_and_small_text() {
+    let dflt = PageTypography::from_format(&json!({}));
+    assert_eq!(dflt, PageTypography { font: PageFont::Sans, small: false });
+    assert_eq!(dflt.style("text").size, 16.0);
+    assert_eq!(dflt.style("page_title").size, 40.0);
+
+    let serif = PageTypography::from_format(&json!({"page_font": "serif"}));
+    assert_eq!(serif.font, PageFont::Serif);
+    assert_eq!(serif.style("text").family, rune::Family::Named("Georgia".into()));
+    assert_eq!(serif.style("page_title").family, rune::Family::Named("Georgia".into()));
+    assert_eq!(serif.style("code").family, T::CODE.family, "code keeps its monospace face");
+
+    let mono = PageTypography::from_format(&json!({"page_font": "mono"}));
+    assert_eq!(mono.style("text").family, rune::Family::SystemMono);
+    assert_eq!(mono.style("sub_header").family, rune::Family::SystemMono);
+
+    let small = PageTypography::from_format(&json!({"page_small_text": true, "page_font": "serif"}));
+    assert!(small.small);
+    assert_eq!(small.style("text").size, 14.0);
+    assert_eq!(small.style("text").line_height, 21.0);
+    assert_eq!(small.style("page_title").size, 30.0);
+    assert_eq!(small.style("header").size, 26.25);
+    assert_eq!(small.style("text").family, rune::Family::Named("Georgia".into()));
+}
+#[test]
+fn placeholders_are_only_for_editable_blocks() {
+    assert_eq!(placeholder_for("page_title", false, true), "Untitled");
+    assert_eq!(placeholder_for("callout", false, true), "Type something…");
+    assert_eq!(placeholder_for("text", false, true), " ");
+    assert_eq!(placeholder_for("text", true, true), "Press / to insert blocks");
+    assert_eq!(placeholder_for("callout", true, false), " ");
+    assert_eq!(placeholder_for("page_title", true, false), " ");
+}
+#[test]
 fn labels_follow_notion_depth() {
     assert_eq!(number_label(1, 0), "1.");
     assert_eq!(number_label(27, 1), "aa.");

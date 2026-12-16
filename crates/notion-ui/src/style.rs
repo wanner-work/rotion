@@ -78,8 +78,9 @@ impl EditorMetrics {
     /// Text column on a standard Notion page, excluding the outside gutters.
     pub const CONTENT_MAX_WIDTH: f32 = 708.0;
     pub const SIDE_PADDING: f32 = 96.0;
-    /// Whitespace before a title on a page without a cover.
-    pub const TITLE_TOP_PADDING: f32 = 80.0;
+    /// Whitespace before a title on a page without a cover (Notion: about 115 pt
+    /// from the top bar to the icon, which is 108 pt above the 78 pt icon plus glyph inset).
+    pub const TITLE_TOP_PADDING: f32 = 132.0;
     /// Padding above and below every text line (Notion: 2 px).
     pub const BLOCK_PADDING_Y: f32 = 2.0;
     pub const BLOCK_MARGIN_Y: f32 = 1.0;

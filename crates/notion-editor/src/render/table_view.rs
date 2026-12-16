@@ -111,6 +111,7 @@ struct Ctx<'a, S: 'static> {
     t: &'a Table,
     id: &'a str,
     p: &'a Pal,
+    typography: PageTypography,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
     ui: &'a Ui,
@@ -147,7 +148,7 @@ impl<S: 'static> Ctx<'_, S> {
     }
 }
 
-pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, block_selected: bool, content_width: f32, find: &[super::find::Mark]) -> El {
+pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, typography: PageTypography, lens: fn(&mut S) -> EditorMut<'_>, read_only: bool, ui: &Ui, block_selected: bool, content_width: f32, find: &[super::find::Mark]) -> El {
     let Some(table) = table else { return el(); };
     let rows: Vec<String> = table.rows.iter().map(|r| r.0.clone()).collect();
     let cols: Vec<String> = table.columns.iter().map(|c| c.0.clone()).collect();
@@ -173,7 +174,7 @@ pub(super) fn view<S: 'static>(table: Option<&Table>, id: &str, p: &Pal, lens: f
     let menu = ui.menu.as_ref().filter(|m| m.table == id);
     let doomed = menu.and_then(|m| doomed(m, range, &rows, &cols));
     let focused = ui.cell.as_ref().is_some_and(|c| c.table == id) || menu.is_some() || ui.moving.as_ref().is_some_and(|m| m.table == id);
-    let cx = Ctx { t: table, id, p, lens, read_only, ui, rows, cols, widths, xs, frame, focused, factor,
+    let cx = Ctx { t: table, id, p, typography, lens, read_only, ui, rows, cols, widths, xs, frame, focused, factor,
         group: format!("table-hover-{id}"), scroller: format!("table-{id}"), range, outline, doomed, find };
 
     let has_header = table.column_header && !table.rows.is_empty();
@@ -412,7 +413,7 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
         if moving_col { item = item.fill(p.hover); }
         if cx.doomed(index, j) {item=item.fill(p.danger.alpha(0.14));}
         if let Some(cell_state) = active {
-            let mut input = cell_input(cell_state, row_id, col_id, ink, p, lens);
+            let mut input = cell_input(cell_state, row_id, col_id, ink, p, cx.typography, lens);
             if cx.range.is_some_and(|((r0, r1), (c0, c1))| r0 != r1 || c0 != c1) {
                 // The input handles its own presses, bypassing the surrounding cell's drag.
                 // Clear the range even if the click lands at the current caret offset.
@@ -431,7 +432,7 @@ fn table_row<S: 'static>(cx: &Ctx<'_, S>, index: usize, inset: f32, header: bool
             let marks: Vec<(usize, usize, bool)> = cx.find.iter()
                 .filter(|m| m.cell.as_ref().is_some_and(|(r, c)| r == row_id && c == col_id))
                 .map(|m| (m.start, m.end, m.current)).collect();
-            item = item.child(cell_lines(cell, p, ink, &marks));
+            item = item.child(cell_lines(cell, p, ink, cx.typography, &marks));
             if !read_only { item = item.cursor(rune::Cursor::Text); }
         }
         if !read_only {
@@ -565,8 +566,8 @@ fn cell_drag<S: 'static>(lens: fn(&mut S) -> EditorMut<'_>, s: &mut S, ev: &mut 
     }
 }
 
-fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id: &str, ink: rune::Color, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
-    rune::text_input(&cell_state.edit, T::BODY)
+fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id: &str, ink: rune::Color, p: &Pal, typography: PageTypography, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+    rune::text_input(&cell_state.edit, typography.style("text"))
         .key(format!("table-input-{row_id}-{col_id}"))
         .w_full().color(ink).caret(p.caret,p.text_selection)
         .on_edit(move |s: &mut S| &mut lens(s).editor.table_cell.as_mut().expect("active table cell").edit)
@@ -606,7 +607,7 @@ fn cell_input<S: 'static>(cell_state: &crate::table::Cell, row_id: &str, col_id:
 /// A cell for reading: its segments split at newline boundaries into
 /// lines -- Notion keeps soft breaks in a cell as "\n" inside the segment
 /// text -- so each line lays out (and wraps) on its own like in the browser.
-fn cell_lines(cell: &[Segment], p: &Pal, ink: rune::Color, marks: &[(usize, usize, bool)]) -> El {
+fn cell_lines(cell: &[Segment], p: &Pal, ink: rune::Color, typography: PageTypography, marks: &[(usize, usize, bool)]) -> El {
     let mut lines: Vec<Vec<Segment>> = vec![Vec::new()];
     for part in cell {
         let mut pieces = part.text.split('\n');
@@ -627,7 +628,7 @@ fn cell_lines(cell: &[Segment], p: &Pal, ink: rune::Color, marks: &[(usize, usiz
     let mut at = 0;
     for line in &lines {
         let len: usize = line.iter().map(|s| s.text.len()).sum();
-        let content = rich_text(line, " ", T::BODY, p).text_highlights(marks.iter().filter_map(|&(start, end, current)| {
+        let content = rich_text(line, " ", typography.style("text"), p).text_highlights(marks.iter().filter_map(|&(start, end, current)| {
             let (start, end) = (start.max(at), end.min(at + len));
             (start < end).then(|| super::find::highlight(start - at..end - at, current, p))
         }));

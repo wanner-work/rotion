@@ -47,9 +47,56 @@ fn style_for(kind: &str) -> rune::TextStyle {
         _ => T::BODY,
     }
 }
-fn placeholder_for(kind: &str, focused: bool) -> &'static str {
+/// The page-level typography chosen in the page menu: default/serif/mono and small text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PageFont {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageTypography {
+    pub font: PageFont,
+    pub small: bool,
+}
+impl PageTypography {
+    pub(crate) fn from_format(format: &serde_json::Value) -> Self {
+        let font = match format["page_font"].as_str() {
+            Some("serif") => PageFont::Serif,
+            Some("mono") => PageFont::Mono,
+            _ => PageFont::Sans,
+        };
+        Self { font, small: format["page_small_text"].as_bool().unwrap_or(false) }
+    }
+    /// Applies the page's typeface and small-text scale to an editor text style.
+    pub(crate) fn apply(self, mut style: rune::TextStyle) -> rune::TextStyle {
+        if self.small {
+            let factor = if style.size >= 40.0 { 0.75 } else { 0.875 };
+            style.size *= factor;
+            style.line_height *= factor;
+        }
+        match self.font {
+            PageFont::Sans => {}
+            PageFont::Serif => style.family = rune::Family::Named("Georgia".into()),
+            PageFont::Mono => style.family = rune::Family::SystemMono,
+        }
+        style
+    }
+    pub(crate) fn style(self, kind: &str) -> rune::TextStyle {
+        // Code and equations keep their own monospace / math faces.
+        if matches!(kind, "code" | "equation") {
+            return style_for(kind);
+        }
+        self.apply(style_for(kind))
+    }
+}
+fn placeholder_for(kind: &str, focused: bool, editable: bool) -> &'static str {
+    if !editable {
+        return " ";
+    }
     match kind {
-        "page_title" => "New page",
+        "page_title" => "Untitled",
         "header" => "Heading 1",
         "sub_header" => "Heading 2",
         "sub_sub_header" => "Heading 3",
@@ -58,11 +105,22 @@ fn placeholder_for(kind: &str, focused: bool) -> &'static str {
         "toggle" => "Toggle",
         "quote" => "Empty quote",
         "equation" => "Add a TeX equation",
-        "callout" if focused => "Type something…",
+        "callout" => "Type something…",
         "text" if focused => "Press / to insert blocks",
         "to_do" if focused => "Type @ to assign or add a due date",
         _ => " ",
     }
+}
+/// Placeholder for a row: the first line of a v2 callout is a text row, but an empty
+/// callout shows Notion's "Type something…" rather than the paragraph hint.
+fn placeholder_for_row(row: &Row, focused: bool, editable: bool) -> &'static str {
+    if !editable {
+        return " ";
+    }
+    if row.kind == "text" && row.handle_for.is_some() {
+        return "Type something…";
+    }
+    placeholder_for(&row.kind, focused, editable)
 }
 
 #[derive(Clone, Debug)]
@@ -643,8 +701,10 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
             } else {
                 0
             };
-            if number == 1 {
-                style = list_style(block).unwrap_or(level[0] % 3);
+            if let Some(explicit) = list_style(block) {
+                style = explicit;
+            } else if number == 1 {
+                style = level[0] % 3;
             }
             let open = all_open || toggles.contains(id);
             let start = out.len();
@@ -1113,7 +1173,7 @@ fn rich_text_wrapped(
         .font(style)
         .color(if empty { p.text_faint } else { p.text });
     if wrap {
-        text.wrap().grow(1.0).shrink()
+        text.wrap_anywhere().grow(1.0).shrink()
     } else {
         text.nowrap()
     }
@@ -1192,6 +1252,10 @@ pub(crate) fn view<S: 'static>(
     editor.viewport[2].to_bits().hash(&mut hash);
     let version = hash.finish();
     let scale = cx.env().scale;
+    let page_typography = records
+        .block(editor.page_id())
+        .map(|b| PageTypography::from_format(b.format()))
+        .unwrap_or_default();
     let active_id = match &editor.selection {
         Some(Selection::Text { block, .. }) => Some(block.clone()),
         Some(Selection::Cross { focus_block, .. }) => Some(focus_block.clone()),
@@ -1212,10 +1276,10 @@ pub(crate) fn view<S: 'static>(
             let epoch = rune::text::measure::with_text_system(|ts| ts.layout_epoch());
             let mut cache = editor.layouts.borrow_mut();
             for r in &data[index.saturating_sub(1)..(index + 2).min(data.len())] {
-                let style = style_for(&r.kind);
+                let style = page_typography.style(&r.kind);
                 let (content, spans, _) = text_data(
                     &r.segments,
-                    placeholder_for(&r.kind, editor.focused && &r.id == block),
+                    placeholder_for_row(r, editor.focused && &r.id == block, !env.read_only),
                     pal,
                 );
                 let width = cx
@@ -1243,7 +1307,7 @@ pub(crate) fn view<S: 'static>(
                                 style,
                                 scale,
                                 wrap_width,
-                                rune::text::RichLayoutOptions::new(),
+                                rune::text::RichLayoutOptions::new().wrap_anywhere(),
                             )
                         }),
                     );
@@ -1344,14 +1408,22 @@ pub(crate) fn view<S: 'static>(
     // Before the editor's own layout callback has run (a freshly opened tab), the scroller's
     // previous layout size stands in, so the cover doesn't start 120 pt tall and then jump.
     let measured = cx.layout_size(&format!("editor-scroll-{}", editor.page_id()));
+    // Notion's cover is 30% of the window, not just of the page panel below the titlebar
+    // and breadcrumb header. The host's root element spans the whole window.
+    let window_height = cx
+        .layout_size("root")
+        .map(|size| size[1])
+        .filter(|h| h.is_finite() && *h > 1.0)
+        .unwrap_or_else(|| measured.map_or(editor.viewport[3], |size| size[1]));
     let cover_model = cover_view::CoverModel::of(editor, records).map(|mut model| {
+        model.window_height = window_height;
         if let Some([w, h]) = measured.filter(|_| model.viewport[3] <= 1.0) {
             model.viewport[2] = w;
             model.viewport[3] = h;
         }
         model
     });
-    let cover_height = cover_view::cover_height(cover_model.as_ref().map_or(editor.viewport[3], |m| m.viewport[3]));
+    let cover_height = cover_view::cover_height(window_height);
     let cover_row = cover_model.map(|model| {
         let root = root_key.clone();
         col()
@@ -1493,11 +1565,21 @@ pub(crate) fn view<S: 'static>(
                         }
                         if i == build.len() {
                             let root = root_key.clone();
-                            return rune::el().key("editor-bottom-space").w_full().h(bottom_height).on_background_press_tx(move |s: &mut S, tx| {
+                            let mut bottom = rune::el().key("editor-bottom-space").w_full().h(bottom_height).on_background_press_tx(move |s: &mut S, tx| {
                                 crate::input::click_below(lens(s), tx.clock());
                                 tx.focus(root.clone(), false);
                                 tx.instant();
                             });
+                            if build.len() == 1 && !read_only {
+                                bottom = bottom.child(
+                                    row().key("empty-page-placeholder").w_full().inert().child(
+                                        text("Press Enter to continue…")
+                                            .font(page_typography.style("text"))
+                                            .color(p.text_faint),
+                                    ),
+                                );
+                            }
+                            return bottom;
                         }
                         let row_selection = selection_for_row(&selection, &build, i);
                         let layout = if active_id.as_ref() == Some(&build[i].id) {
@@ -1591,7 +1673,7 @@ pub(crate) fn view<S: 'static>(
                             build.get(i + 1).map(|r| r.kind.as_str()),
                         );
                         let row_version = (
-                            format!("{:?}{:?}", build[i], space),
+                            format!("{:?}{:?}{:?}", build[i], space, page_typography),
                             format!("{:?}", row_selection),
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
@@ -1611,6 +1693,7 @@ pub(crate) fn view<S: 'static>(
                                     &build[i],
                                     space,
                                     p,
+                                    page_typography,
                                     lens,
                                     read_only,
                                     &row_selection,

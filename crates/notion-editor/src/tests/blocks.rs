@@ -53,6 +53,20 @@ fn shift(rt: &mut Runtime<State>, key: Key) {
 }
 
 #[test]
+fn empty_page_shows_a_placeholder_only_when_editable() {
+    let mut s = state();
+    s.records.insert(Pointer::block("page", "space"), editable("page", "page", "", &[]));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.find("empty-page-placeholder").is_some(), "editable empty page shows a hint");
+    let a11y = rt.accessibility_json().to_string();
+    assert!(a11y.contains("Press Enter to continue…"), "placeholder text is rendered: {a11y}");
+    rt.update(|s, tx| { s.env.read_only = true; tx.instant(); });
+    rt.frame(0.02);
+    assert!(rt.find("empty-page-placeholder").is_none(), "read-only empty page has no placeholder");
+}
+
+#[test]
 fn code_tab_indents_and_enter_keeps_indentation() {
     let mut rt = page(&[("code", "code", "page", "fn main() {", &[], json!({}))], &["code"], "code");
     press(&mut rt, Key::End);

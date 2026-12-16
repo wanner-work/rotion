@@ -28,10 +28,18 @@ pub(super) fn spacing(prev: Option<&str>, kind: &str, next: Option<&str>) -> (f3
     }
 }
 
+/// Notion's toggle chevron: a filled right-pointing triangle (rotated 90° when open).
+static TOGGLE_TRIANGLE: rune::Icon = rune::Icon {
+    name: "toggle-triangle",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M8 5.5v13a.5.5 0 0 0 .76.43l10.5-6.5a.5.5 0 0 0 0-.86L8.76 5.07A.5.5 0 0 0 8 5.5z"/>"#,
+};
+
 pub(super) fn block_view<S: 'static>(
     r: &Row,
     space: (f32, f32),
     p: &Pal,
+    page_typography: PageTypography,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
     selection: &Option<Selection>,
@@ -55,13 +63,13 @@ pub(super) fn block_view<S: 'static>(
     embed_icon: Option<&crate::HostImage>,
     toc_headings: &[super::toc_view::Heading],
 ) -> El {
-    let style = super::style_for(&r.kind);
+    let style = page_typography.style(&r.kind);
     if r.kind == "page_title" {
         let header = super::icon_view::title_header(r, p, lens, read_only, image, document_key);
         let active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id);
         return header.child(editable_text(
             r,
-            if active { "New page" } else { "" },
+            if active { placeholder_for("page_title", true, !read_only) } else { "" },
             style,
             p,
             lens,
@@ -84,7 +92,7 @@ pub(super) fn block_view<S: 'static>(
     let is_active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id)
         && layout.is_some();
     let editing = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id);
-    let placeholder = placeholder_for(&r.kind, is_active);
+    let placeholder = super::placeholder_for_row(r, is_active, !read_only);
     let content = editable_text(
         r,
         placeholder,
@@ -121,7 +129,7 @@ pub(super) fn block_view<S: 'static>(
         }),
         "numbered_list" => Some(
             text(number_label(r.number, r.number_style))
-                .font(T::BODY)
+                .font(page_typography.style("text"))
                 .color(p.text),
         ),
         // Notion's checkbox: a 16 pt square outlined in the text colour, filled blue with a
@@ -133,7 +141,8 @@ pub(super) fn block_view<S: 'static>(
             el().size(M::CHECKBOX, M::CHECKBOX).radius(3.0).border(1.5, p.text.alpha(0.85))
         }),
         _ if r.kind == "toggle" || r.toggleable => Some(
-            icons::ic(&icons::CHEVRON_RIGHT, 14.0, p.text_muted)
+            rune::icon(&TOGGLE_TRIANGLE, 12.0)
+                .color(p.text_muted)
                 .rotate(if r.open { std::f32::consts::FRAC_PI_2 } else { 0.0 }),
         ),
         _ => None,
@@ -197,7 +206,7 @@ pub(super) fn block_view<S: 'static>(
         "embed" => line.child(embed_card(r, p, lens, embed_icon)),
         "table" => {
             let selected = matches!(selection, Some(Selection::Blocks(ids)) if ids.contains(&r.id));
-            line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, selected, (content_width - indent).max(0.0), &r.find))
+            line.child(table_view::view(r.table.as_ref(), &r.id, p, page_typography, lens, read_only, table_ui, selected, (content_width - indent).max(0.0), &r.find))
         }
         "image" if r.image.is_some() && picture.is_some() => {
             let (picture, resizing, caption) = picture.unwrap_or((&crate::HostImage::Loading, None, None));
@@ -265,6 +274,9 @@ pub(super) fn block_view<S: 'static>(
                     )
                     .child(
                         row()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
                             .border_sides(
                                 [0.0, 0.0, 1.0, 0.0],
                                 p.text.alpha(if p.dark { 0.10 } else { 0.16 }),
@@ -272,9 +284,9 @@ pub(super) fn block_view<S: 'static>(
                             .child(rich_text(
                                 &r.segments,
                                 "Untitled",
-                                rune::TextStyle::new(16.0, 500.0).lh(24.0),
+                                page_typography.apply(rune::TextStyle::new(16.0, 500.0).lh(24.0)),
                                 p,
-                            ).text_highlights(super::find::marks(r, None, p))),
+                            ).truncate().text_highlights(super::find::marks(r, None, p))),
                     )
                     .cursor(rune::Cursor::Pointer).on_press_tx({
                         let id = id.clone();
