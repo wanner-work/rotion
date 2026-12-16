@@ -263,6 +263,23 @@ impl AppState {
         self.wq.is_read_only() || self.wq.needs_login()
     }
 
+    /// A Notion page can be locked (format.block_locked): viewable, not editable.
+    pub fn page_locked(&self, page_id: &str) -> bool {
+        self.records.get("block", page_id).is_some_and(|record| {
+            record.value["format"]["block_locked"].as_bool() == Some(true)
+        })
+    }
+
+    /// Editing an open page is disabled by the kill switch/dead session or a lock.
+    pub fn editor_read_only(&self) -> bool {
+        self.read_only()
+            || self
+                .tabs
+                .active_tab()
+                .and_then(|tab| tab.current())
+                .is_some_and(|entry| self.page_locked(entry.location.page_id()))
+    }
+
     /// True when the session expires within 14 days (spec 3.5).
     pub fn session_expiring(&self) -> bool {
         self.session
@@ -284,7 +301,7 @@ impl AppState {
         let env = EditorEnvOwned {
             ctx,
             toggles_open: s.toggles_open.clone(),
-            read_only: s.read_only(),
+            read_only: s.editor_read_only(),
         };
         let records = &mut *s.records;
         let editor = match s.tabs.active_tab_mut() {

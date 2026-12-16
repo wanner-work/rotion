@@ -150,6 +150,24 @@ fn panel_header(s: &AppState, pal: &'static Pal) -> El {
         .child(breadcrumbs(s, pal).grow(1.0).shrink().min_w(0.0));
     // A blank tab (e.g. after closing every tab) shows no sync state or title.
     let blank = s.tabs.active_tab().and_then(|tab| tab.current()).is_none();
+    if s.tabs
+        .active_tab()
+        .and_then(|tab| tab.current())
+        .is_some_and(|entry| s.page_locked(entry.location.page_id()))
+    {
+        header = header.child(
+            row()
+                .key("page-locked")
+                .h(28.0)
+                .px(6.0)
+                .gap(6.0)
+                .center_y()
+                .role("img")
+                .label("Locked")
+                .child(icons::ic(&icons::LOCK, 14.0, pal.text_muted))
+                .child(text("Locked").font(T::CHROME).color(pal.text_muted)),
+        );
+    }
     if !blank {
         header = header.child(sync_button(s, pal));
     }
@@ -228,8 +246,50 @@ pub(crate) fn containing_page(s: &AppState, id: &str) -> Option<String> {
 
 /// Match a context page to the collection at any level of a nested breadcrumb.
 pub(crate) fn page_embeds_collection(s: &AppState, page: &str, collection: &str) -> bool {
-    crate::sidebar_tree::inline_dbs(&s.records, page).iter()
-        .any(|id| crate::db::collection_id(&s.records, id).as_deref() == Some(collection))
+    inline_db_block(s, page, collection).is_some()
+}
+
+/// The inline database block in `page` showing `collection`, if any.
+fn inline_db_block(s: &AppState, page: &str, collection: &str) -> Option<String> {
+    crate::sidebar_tree::inline_dbs(&s.records, page)
+        .into_iter()
+        .find(|id| crate::db::collection_id(&s.records, id).as_deref() == Some(collection))
+}
+
+/// The teamspace owning a page, walking up its parent chain or matching the
+/// team's top-level pages (older caches may omit block.parent_id).
+pub(crate) fn owning_team(s: &AppState, block_id: &str) -> Option<String> {
+    let mut current = Some(block_id.to_owned());
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = current {
+        if !visited.insert(id.clone()) || visited.len() > 20 {
+            break;
+        }
+        let Some(record) = s.records.get("block", &id) else { break };
+        let parent_table = record.value["parent_table"].as_str();
+        let parent_id = record.value["parent_id"].as_str();
+        if parent_table == Some("team")
+            && parent_id.is_some_and(|team| s.records.team(team).is_some())
+        {
+            return parent_id.map(str::to_owned);
+        }
+        if let Some(team) = s.records.table("team").find_map(|(team_id, record)| {
+            notion_model::Team(record)
+                .pages()
+                .any(|page| page == id)
+                .then(|| team_id.to_owned())
+        }) {
+            return Some(team);
+        }
+        current = match parent_table {
+            Some("collection") => parent_id
+                .and_then(|collection| s.records.get("collection", collection))
+                .and_then(|collection| collection.value["parent_id"].as_str().map(str::to_owned)),
+            None | Some("block") => parent_id.map(str::to_owned),
+            _ => None,
+        };
+    }
+    None
 }
 
 /// Follow database rows through their collection back to the owning database block.
@@ -247,26 +307,44 @@ fn breadcrumb_chain_with_origin(s: &AppState, id: &str, origin: Option<&str>) ->
     while let Some(block_id) = current {
         if !visited.insert(block_id.clone()) || visited.len() > 20 { break; }
         let Some(record) = s.records.get("block", &block_id) else { break };
-        if record.value["type"] == "collection_view"
-            && let Some(page) = containing_page(s, &block_id)
-        {
-            current = Some(page);
-            continue;
-        }
-        let title = s.records.display_title(&block_id);
+        let kind = record.value["type"].as_str().unwrap_or_default().to_owned();
+        let title = if matches!(kind.as_str(), "collection_view" | "collection_view_page") {
+            crate::db::collection_id(&s.records, &block_id)
+                .and_then(|collection| s.records.get("collection", &collection))
+                .map(|collection| notion_model::Collection(collection).name())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| s.records.display_title(&block_id))
+        } else {
+            s.records.display_title(&block_id)
+        };
         chain.push((block_id.clone(), if title.is_empty() { "New page".into() } else { title }));
+        let parent_table = record.value["parent_table"].as_str();
         let parent = record.value["parent_id"].as_str();
-        current = if record.value["parent_table"] == "collection" {
-            origin.filter(|page| parent.is_some_and(|collection| page_embeds_collection(s, page, collection))).map(str::to_owned).or_else(|| parent.and_then(|id| {
-                s.records.get("collection", id)
-                    .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned))
-                    // Older caches can omit collection parent metadata. Use a known DB
-                    // reference until the background collection fetch fills it in.
-                    .or_else(|| s.records.iter().find_map(|(table, block, _)| {
-                        (table == "block" && crate::db::collection_id(&s.records, block).as_deref() == Some(id)).then(|| block.to_owned())
-                    }))
-            }))
-        } else if record.value["parent_table"].as_str().is_none_or(|t| t == "block") {
+        current = if parent_table == Some("collection") {
+            // A row opened from an inline view belongs under the embedding page, with
+            // the database block itself between them (Notion: Page / Database / Row).
+            origin
+                .filter(|page| parent.is_some_and(|collection| page_embeds_collection(s, page, collection)))
+                .and_then(|page| parent.and_then(|collection| inline_db_block(s, page, collection)))
+                .or_else(|| parent.and_then(|id| {
+                    s.records.get("collection", id)
+                        .and_then(|c| c.value["parent_id"].as_str().map(str::to_owned))
+                        // Older caches can omit collection parent metadata. Use a known DB
+                        // reference until the background collection fetch fills it in.
+                        .or_else(|| s.records.iter().find_map(|(table, block, _)| {
+                            (table == "block" && crate::db::collection_id(&s.records, block).as_deref() == Some(id)).then(|| block.to_owned())
+                        }))
+                }))
+        } else if kind == "collection_view" {
+            // An inline database sits in its page's content tree (possibly inside
+            // columns, toggles, callouts): jump straight to the containing page.
+            containing_page(s, &block_id)
+                .or_else(|| origin.filter(|page| {
+                    crate::db::collection_id(&s.records, &block_id)
+                        .is_some_and(|collection| page_embeds_collection(s, page, &collection))
+                }).map(str::to_owned))
+                .or_else(|| parent_table.is_none_or(|t| t == "block").then(|| parent.map(str::to_owned)).flatten())
+        } else if parent_table.is_none_or(|t| t == "block") {
             parent.map(str::to_owned)
         } else { None };
     }
@@ -286,8 +364,30 @@ fn breadcrumbs(s: &AppState, pal: &'static Pal) -> El {
     let mut crumbs = row().key("breadcrumbs").min_w(0.0).h(30.0).center_y();
     let mut first = true;
 
-    // Workspace: rounded avatar + muted name (like the reference: "[N] notion / … / [icon] Current").
-    if let Some(space) = s.spaces.iter().find(|space| Some(&space.id) == s.active_space.as_ref()) {
+    // Root crumb: the owning teamspace (Notion shows "Alpenglow HQ / …") or the
+    // workspace for pages outside a teamspace; rounded avatar + muted name.
+    if let Some(team_id) = chain.first().and_then(|(block_id, _)| owning_team(s, block_id)) {
+        let (team_name, team_icon) = s
+            .records
+            .team(&team_id)
+            .map(|team| (team.name(), team.icon().map(str::to_owned)))
+            .unwrap_or_default();
+        let name = if team_name.is_empty() { "Teamspace".to_owned() } else { team_name };
+        crumbs = crumbs.child(
+            row()
+                .key(format!("crumb-team-{team_id}"))
+                .h(28.0)
+                .px(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(6.0)
+                .shrink()
+                .min_w(0.0)
+                .child(crate::icon_view::team(s, team_icon.as_deref(), &name, &team_id, pal, 18.0))
+                .child(text(name).font(T::CHROME).color(pal.text_muted).truncate().max_w(160.0)),
+        );
+        first = false;
+    } else if let Some(space) = s.spaces.iter().find(|space| Some(&space.id) == s.active_space.as_ref()) {
         crumbs = crumbs.child(
             row()
                 .key("crumb-workspace")
@@ -375,18 +475,34 @@ enum SyncShown {
     Error,
 }
 
+/// Whether the active page is loading content it does not have yet. Background checks
+/// (polls, stale-while-revalidate reloads) keep a complete page visually synced.
+pub(crate) fn sync_syncing(s: &AppState) -> bool {
+    let Some(entry) = s.tabs.active_tab().and_then(|tab| tab.current()) else {
+        return false;
+    };
+    let id = entry.location.page_id();
+    if s.records.get("block", id).is_none() {
+        return false;
+    }
+    let incomplete = crate::sidebar_tree::needs_fetch(&s.records, id)
+        || crate::sidebar_tree::page_tree_incomplete(&s.records, id);
+    s.sync.jobs.values().any(|job| match job {
+        crate::sync::JobKind::RebuildPage(page) => page == id,
+        crate::sync::JobKind::LoadPage(page) => page == id && incomplete,
+        crate::sync::JobKind::QueryDb { block_id, .. } => block_id == id,
+        _ => false,
+    })
+}
+
 fn sync_shown(s: &AppState) -> SyncShown {
-    let refreshing = s.tabs.active_tab().and_then(|tab| tab.current()).is_some_and(|entry| {
-        let id = entry.location.page_id();
-        s.records.get("block", id).is_some() && s.sync.refreshing_page(id)
-    });
     if s.wq.is_read_only() {
         SyncShown::Error
     } else if s.wq.needs_login() {
         SyncShown::LoggedOut
     } else if s.wq.is_offline() {
         SyncShown::Offline
-    } else if s.wq.pending > 0 || refreshing {
+    } else if s.wq.pending > 0 || sync_syncing(s) {
         SyncShown::Syncing
     } else {
         SyncShown::Synced

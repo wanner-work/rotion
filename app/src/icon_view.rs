@@ -405,6 +405,37 @@ pub fn workspace(
     pal: &'static Pal,
     size: f32,
 ) -> El {
+    badge(s, icon, name, "space", space_id, space_id, pal, size)
+}
+
+/// A teamspace badge in a breadcrumb: its emoji/image icon, or its initial.
+pub fn team(
+    s: &AppState,
+    icon: Option<&str>,
+    name: &str,
+    team_id: &str,
+    pal: &'static Pal,
+    size: f32,
+) -> El {
+    let space_id = s
+        .records
+        .get("team", team_id)
+        .and_then(|record| record.space_id())
+        .or(s.active_space.as_deref())
+        .unwrap_or_default();
+    badge(s, icon, name, "team", team_id, space_id, pal, size)
+}
+
+fn badge(
+    s: &AppState,
+    icon: Option<&str>,
+    name: &str,
+    table: &str,
+    id: &str,
+    space_id: &str,
+    pal: &'static Pal,
+    size: f32,
+) -> El {
     let fallback = || {
         text(
             name.chars()
@@ -421,8 +452,8 @@ pub fn workspace(
         IconKind::Url | IconKind::Builtin | IconKind::Attachment => rendered(
             s,
             icon.unwrap_or_default(),
-            "space",
-            space_id,
+            table,
+            id,
             space_id,
             size,
         )

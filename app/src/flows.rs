@@ -474,6 +474,11 @@ impl AppState {
                         self.notify_editor_records_changed();
                     }
                 }
+                // The page record may have arrived here before its loadPageChunk answer:
+                // a database page must still show its database view.
+                if self.resolve_active_location() {
+                    self.open_current_page(tx);
+                }
                 self.fetch_missing_sidebar_records();
                 // The private placeholder can arrive after the joined teams.
                 if self.current_page().is_some_and(|id| blocks.iter().any(|block| block == id)) {
@@ -507,6 +512,9 @@ impl AppState {
                     self.ensure_inline_dbs(&page_id);
                 }
                 self.fetch_missing_sidebar_records();
+                // A tab opened before this page record was cached may still point at a
+                // Page; once the record says it is a database, switch it to the DB view.
+                self.resolve_active_location();
                 // A database tab whose block just loaded can mount now.
                 if let Some(Location::Db(block_id)) = self.active_location() {
                     if block_id == page_id && !self.db.contains_key(&block_id) {
@@ -534,6 +542,9 @@ impl AppState {
                     if let Some(page_id) = self.current_page().map(str::to_owned) {
                         self.ensure_inline_dbs(&page_id);
                     }
+                }
+                if self.resolve_active_location() {
+                    self.open_current_page(tx);
                 }
                 true
             }
@@ -632,10 +643,11 @@ impl AppState {
         {
             self.sync.submit_joined_teams(&space_id);
         }
+        // Teamspaces are renamed or get a new icon in Notion while the cache keeps
+        // the old record. Ask with the cached version once per session, like a page refresh.
         for team in self.sidebar.teams(view) {
-            if self.records.team(team).is_none() {
-                missing.push(("team", team.to_owned()));
-            }
+            let version = team_record_version(&self.records, team);
+            missing.push(("team", team.to_owned(), version));
         }
         for kind in [
             crate::sidebar_tree::SectionKind::Favorites,
@@ -646,13 +658,13 @@ impl AppState {
                 crate::sidebar_tree::section_rows(&self.records, kind, Some(&view), &self.sidebar)
             {
                 if !row.is_team && self.records.block(&row.page_id).is_none() {
-                    missing.push(("block", row.page_id));
+                    missing.push(("block", row.page_id, -1));
                 }
             }
         }
         let requests: Vec<_> = missing
             .into_iter()
-            .filter_map(|(table, id)| {
+            .filter_map(|(table, id, version)| {
                 if !self
                     .sidebar_requested
                     .insert(format!("{space_id}:{table}:{id}"))
@@ -663,7 +675,7 @@ impl AppState {
                     table,
                     id,
                     Some(space_id.clone()),
-                    -1,
+                    version,
                 ))
             })
             .collect();
@@ -743,21 +755,34 @@ impl AppState {
     /// A page that is actually a database opens the database view.
     fn resolved_location(&self, location: Location) -> Location {
         match &location {
-            Location::Page(id) => {
-                let is_db = self.records.get("block", id).is_some_and(|record| {
-                    matches!(
-                        record.value["type"].as_str(),
-                        Some("collection_view_page" | "collection_view")
-                    )
-                });
-                if is_db {
-                    Location::Db(id.clone())
-                } else {
-                    location
-                }
+            Location::Page(id) if is_database_block(&self.records, id) => {
+                Location::Db(id.clone())
             }
-            Location::Db(_) => location,
+            _ => location,
         }
+    }
+
+    /// Correct the active tab's location once its page record has loaded: a tab that
+    /// was opened as a Page (record not cached yet) must become the database view when
+    /// the record turns out to be a collection_view_page / collection_view.
+    /// Returns whether the active tab's location changed.
+    pub(crate) fn resolve_active_location(&mut self) -> bool {
+        let records = &self.records;
+        let Some(tab) = self.tabs.active_tab_mut() else {
+            return false;
+        };
+        let Some(entry) = tab.entries.get_mut(tab.cursor) else {
+            return false;
+        };
+        let Location::Page(id) = &entry.location else {
+            return false;
+        };
+        if !is_database_block(records, id) {
+            return false;
+        }
+        let id = id.clone();
+        entry.location = Location::Db(id);
+        true
     }
 
     /// Rebuild the cache of the open page and all its subpages: reload each from Notion
@@ -994,6 +1019,7 @@ impl AppState {
     /// Makes sure the active tab's location is loaded (stale-while-
     /// revalidate) and the db state exists.
     pub fn open_current_page(&mut self, tx: &mut Tx) {
+        self.resolve_active_location();
         let Some(tab) = self.tabs.active_tab() else {
             return;
         };
@@ -1400,6 +1426,20 @@ impl AppState {
     // The write path lives in writes.rs.
 }
 
+fn is_database_block(records: &notion_model::RecordMap, id: &str) -> bool {
+    records.get("block", id).is_some_and(|record| {
+        matches!(
+            record.value["type"].as_str(),
+            Some("collection_view_page" | "collection_view")
+        )
+    })
+}
+
+/// Version of a cached team record, or -1 when it is not loaded yet.
+fn team_record_version(records: &notion_model::RecordMap, id: &str) -> i64 {
+    records.team(id).map_or(-1, |team| team.0.version as i64)
+}
+
 /// A location for the activity log: its kind and the end of its id, never its title.
 fn describe(location: &Location) -> String {
     match location {
@@ -1611,5 +1651,49 @@ mod poll_tests {
         state.merge_records(&deep(1, "old"));
         assert_eq!(state.merge_records_changed(&deep(1, "old")).1, Vec::<String>::new());
         assert_eq!(state.merge_records_changed(&deep(2, "new")).1, ["deep"]);
+    }
+
+    /// A tab opened as a Page before its database record was cached switches to the
+    /// database view as soon as the loaded record turns out to be collection_view_page.
+    #[test]
+    fn database_page_upgrades_to_database_view_after_load() {
+        let mut state = AppState::default();
+        crate::flows::set_tab_location(&mut state, crate::tabs::Location::Page("db".into()));
+        assert_eq!(state.active_location(), Some(crate::tabs::Location::Page("db".into())));
+        state.apply_job(
+            crate::sync::JobKind::LoadPage("db".into()),
+            Ok(json!({"recordMap": {"block": {"db": {"value": {"value": {
+                "id": "db", "type": "collection_view_page", "version": 1,
+                "space_id": "space", "view_ids": ["v1"]
+            }}}}}})),
+            &mut rune::Tx::default(),
+        );
+        assert_eq!(state.active_location(), Some(crate::tabs::Location::Db("db".into())));
+        assert!(state.db.contains_key("db"));
+    }
+
+    /// Cached teamspaces are re-requested with their version once per session, so a
+    /// rename or new icon in Notion replaces the stale cache (missing teams use -1).
+    #[test]
+    fn cached_teamspaces_are_refreshed_with_their_version() {
+        let mut state = AppState::default();
+        state.merge_records(&json!({"recordMap": {
+            "space": {"space-1": {"value": {"value": {"id": "space-1", "version": 1, "name": [["Lab"]]}}}},
+            "user_root": {"u": {"value": {"value": {"id": "u", "version": 1, "space_view_pointers": [{"id": "sv", "spaceId": "space-1"}]}}}},
+            "space_view": {"sv": {"value": {"value": {
+                "id": "sv", "version": 1, "space_id": "space-1", "joined": true,
+                "joined_teams": ["team-old", "team-new"], "private_pages": [], "bookmarked_pages": []
+            }}}},
+            "team": {"team-old": {"value": {"value": {
+                "id": "team-old", "version": 7, "space_id": "space-1",
+                "name": [["Website"]], "team_pages": []
+            }}}}
+        }}));
+        state.refresh_spaces();
+        assert_eq!(crate::flows::team_record_version(&state.records, "team-old"), 7);
+        assert_eq!(crate::flows::team_record_version(&state.records, "team-new"), -1);
+        state.fetch_missing_sidebar_records();
+        assert!(state.sidebar_requested.contains("space-1:team:team-old"));
+        assert!(state.sidebar_requested.contains("space-1:team:team-new"));
     }
 }

@@ -663,7 +663,10 @@ fn database_row_breadcrumb_uses_embedding_page_in_all_tab_modes() {
         assert_eq!(entry.database_origin.as_deref(), Some("page-home"));
         let chain = shell::breadcrumb_chain(&rt.state, "row-1");
         assert_eq!(chain[0], ("page-home".into(), "Home".into()));
-        assert_eq!(chain.len(), 2);
+        assert_eq!(
+            chain.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            ["page-home", "b-inline-db", "row-1"]
+        );
         assert_eq!(crate::titlebar::page_icon(&rt.state, &Location::Page(chain[0].0.clone())).as_deref(), Some("🏠"));
 
         // The origin survives persistence and back/forward navigation.
@@ -702,7 +705,7 @@ fn database_row_breadcrumb_does_not_use_unrelated_current_page() {
 }
 
 #[test]
-fn database_row_breadcrumb_skips_owned_inline_database_and_layout() {
+fn database_row_breadcrumb_includes_owned_inline_database_and_skips_layout() {
     let mut s = AppState::new();
     scene::install_world(&mut s);
     s.records.apply_operations(&[
@@ -712,7 +715,8 @@ fn database_row_breadcrumb_skips_owned_inline_database_and_layout() {
     ]).unwrap();
     let chain = shell::breadcrumb_chain(&s, "row-1");
     assert_eq!(chain[0], ("page-home".into(), "Home".into()));
-    assert_eq!(chain.len(), 2);
+    assert_eq!(chain.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["page-home", "b-inline-db", "row-1"]);
+    assert_eq!(chain[1].1, "Tasks");
 }
 
 #[test]
@@ -736,7 +740,7 @@ fn database_row_breadcrumb_keeps_embedding_context_on_nested_pages() {
         let entry = rt.state.tabs.active_tab().unwrap().current().unwrap();
         assert_eq!(entry.database_origin.as_deref(), Some("page-home"));
         let chain = shell::breadcrumb_chain(&rt.state, "b-child");
-        assert_eq!(chain.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["page-home", "row-1", "b-child"]);
+        assert_eq!(chain.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["page-home", "b-inline-db", "row-1", "b-child"]);
         assert_eq!(chain[0].1, "Home");
         let (x, y) = {
             rt.frame(0.1);
@@ -771,4 +775,103 @@ fn uploads_wait_until_their_new_block_is_saved() {
     });
     assert!(rt.state.waiting_uploads.is_empty());
     assert_eq!(rt.state.records.block(&block).unwrap().format()["rotion_upload_status"], "failed");
+}
+#[test]
+fn teamspace_is_the_first_breadcrumb_for_its_pages() {
+    use crate::tabs::Location;
+    let mut rt = runtime();
+    rt.update(|s, tx| s.open_location(Location::Page("page-team".into()), false, tx));
+    rt.frame(0.1);
+    assert_eq!(shell::owning_team(&rt.state, "page-team").as_deref(), Some("team-1"));
+    assert!(rt.find("crumb-team-team-1").is_some());
+    assert_eq!(rt.state.tabs.active_tab().unwrap().current().unwrap().location, Location::Page("page-team".into()));
+    // A private page outside every teamspace still starts with the workspace.
+    rt.update(|s, tx| s.open_location(Location::Page("page-home".into()), false, tx));
+    rt.frame(0.2);
+    assert!(rt.find("crumb-workspace").is_some());
+    assert!(rt.find("crumb-team-team-1").is_none());
+}
+
+#[test]
+fn teamspace_name_and_icon_refresh_from_sync() {
+    use crate::sidebar_tree::{SectionKind, section_rows};
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.apply_job(
+            crate::sync::JobKind::SidebarRecords(vec![("team".into(), "team-1".into())]),
+            Ok(serde_json::json!({"recordMap": {"team": {"team-1": {"value": {"value": {
+                "id": "team-1", "space_id": "space-1", "version": 2,
+                "name": [["Engineering"]], "icon": "</>", "team_pages": ["page-team"]
+            }}}}}})),
+            tx,
+        );
+    });
+    rt.frame(0.1);
+    let view = rt.state.records.space_view("sv-1").unwrap();
+    let rows = section_rows(&rt.state.records, SectionKind::Teamspaces, Some(&view), &rt.state.sidebar);
+    assert_eq!(rows[0].title, "Engineering");
+    assert_eq!(rows[0].icon.as_deref(), Some("</>"));
+}
+
+#[test]
+fn locked_page_shows_indicator_and_is_read_only() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        let format = serde_json::json!({"block_locked": true, "page_icon": "🏠"});
+        s.records.apply_operations(&[notion_model::Operation::update(
+            notion_model::Pointer::new("block", "page-home", Some("space-1".into())),
+            serde_json::json!({"format": format}),
+        )]).unwrap();
+    });
+    rt.frame(0.1);
+    assert!(rt.find("page-locked").is_some());
+    assert!(rt.state.page_locked("page-home"));
+    assert!(rt.state.editor_read_only());
+    // A private unlocked page is editable and has no lock badge.
+    rt.update(|s, tx| s.open_location(crate::tabs::Location::Page("page-notes".into()), false, tx));
+    rt.frame(0.2);
+    assert!(rt.find("page-locked").is_none());
+    assert!(!rt.state.editor_read_only());
+}
+
+#[test]
+fn background_polls_and_cached_reloads_do_not_spin_the_sync_icon() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.sync.jobs.insert(900, crate::sync::JobKind::SyncRecords(vec!["page-home".into()]));
+        s.sync.jobs.insert(901, crate::sync::JobKind::LoadPage("page-home".into()));
+    });
+    assert!(!shell::sync_syncing(&rt.state), "complete cached page stays synced");
+    // A page whose content is actually missing still shows syncing while it loads.
+    rt.update(|s, _| {
+        s.records.remove("block", "b-intro");
+    });
+    assert!(shell::sync_syncing(&rt.state));
+}
+#[test]
+fn locked_page_editor_ignores_paste() {
+    let mut state = AppState::new();
+    scene::install_world(&mut state);
+    let mut crdt = notion_model::CrdtText::empty();
+    crdt.insert_text(&notion_model::ClientId::new(), 0, "Hello").unwrap();
+    state.records.insert(notion_model::Pointer::block("b-intro", "space-1"), notion_model::Record::new(serde_json::json!({
+        "id": "b-intro", "type": "text", "alive": true, "version": 100,
+        "space_id": "space-1", "parent_id": "page-home", "parent_table": "block",
+        "properties": { "title": [["Hello"]] },
+        "crdt_data": crdt.to_data(), "crdt_format_version": 1
+    }), None));
+    state.records.apply_operations(&[notion_model::Operation::update(
+        notion_model::Pointer::new("block", "page-home", Some("space-1".into())),
+        serde_json::json!({"format": {"block_locked": true}}),
+    )]).unwrap();
+    let mut rt = Runtime::new(state, shell::root_view, (1280.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("text-b-intro").expect("visible editor block");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    rt.paste(" pasted");
+    rt.frame(0.1);
+    let text = rt.state.records.block("b-intro").unwrap().crdt().unwrap().visible_text();
+    assert_eq!(text, "Hello", "a locked page ignores edits");
 }

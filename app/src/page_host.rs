@@ -49,7 +49,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                 let env = notion_editor::EditorEnv {
                     ctx: &ctx,
                     toggles_open: &s.toggles_open,
-                    read_only: s.read_only(),
+                    read_only: s.editor_read_only(),
                 };
                 INLINE_PAL.with(|cell| cell.set(Some(pal)));
                 tab.editor.view_with_hooks(records, &env, pal, cx, AppState::editor_lens, notion_editor::EditorHooks {
