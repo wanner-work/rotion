@@ -344,6 +344,13 @@ fn segments(block: Block<'_>, records: &RecordMap) -> (Vec<Segment>, Vec<usize>)
         {
             part.text = label;
         }
+        let equation = part.marks.iter().find_map(|mark| match mark {
+            Mark::Equation(latex) => Some(latex.clone()),
+            _ => None,
+        });
+        if let Some(latex) = equation {
+            part.text = equation::pretty(&latex);
+        }
         if part.marks.iter().any(Mark::is_mention) {
             part.text = part.text.replace(' ', "\u{00a0}");
         }
@@ -810,11 +817,14 @@ fn selection_for_row(sel: &Option<Selection>, rows: &[Rc<Row>], index: usize) ->
         focus,
     })
 }
+fn atomic_part(part: &Segment) -> bool {
+    part.marks.iter().any(|mark| mark.is_mention() || matches!(mark, Mark::Equation(_)))
+}
 fn model_to_display(row: &Row, index: usize) -> usize {
     let (mut source, mut display) = (0, 0);
     for (part, len) in row.segments.iter().zip(&row.source_lengths) {
         if index <= source + len {
-            if part.marks.iter().any(Mark::is_mention) {
+            if atomic_part(part) {
                 return display
                     + if index.saturating_sub(source) * 2 >= *len {
                         part.text.len()
@@ -833,7 +843,7 @@ fn display_to_model(row: &Row, index: usize) -> usize {
     let (mut source, mut display) = (0, 0);
     for (part, len) in row.segments.iter().zip(&row.source_lengths) {
         if index <= display + part.text.len() {
-            if part.marks.iter().any(Mark::is_mention) {
+            if atomic_part(part) {
                 return source
                     + if index.saturating_sub(display) * 2 >= part.text.len() {
                         *len

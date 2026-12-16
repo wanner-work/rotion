@@ -406,12 +406,7 @@ fn equation<S: 'static>(
             .child(text("√x").font(rune::TextStyle::new(16.0, 400.0).family(rune::Family::Named("STIX Two Math".into())).lh(24.0)).color(p.text_muted))
             .child(text("Add a TeX equation").font(T::BODY).color(p.text_muted))
     } else {
-        row().child(
-            text(super::equation::pretty(&source))
-                .font(rune::TextStyle::new(20.0, 400.0).family(rune::Family::Named("STIX Two Math".into())).lh(30.0))
-                .color(p.text)
-                .wrap(),
-        )
+        row().child(super::equation::view(&source, p))
     };
     let mut panel = row()
         .key(format!("equation-{}", r.id))

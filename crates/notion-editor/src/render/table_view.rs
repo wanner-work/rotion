@@ -82,6 +82,13 @@ fn display_cell(value: &serde_json::Value, records: &RecordMap) -> Vec<Segment> 
         {
             part.text = label.replace(' ', "\u{00a0}");
         }
+        let equation=part.marks.iter().find_map(|mark| match mark {
+            Mark::Equation(latex)=>Some(latex.clone()),
+            _=>None,
+        });
+        if let Some(latex)=equation {
+            part.text=super::equation::pretty(&latex);
+        }
     }
     super::normalize_mention_spacing(&mut parts);
     parts
@@ -725,4 +732,14 @@ fn header_toolbar<S: 'static>(cx: &Ctx<'_, S>) -> El {
         }));
     }
     bar
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn equation_cells_show_their_latex_inline() {
+        let value = serde_json::json!([["⁍", [["e", "\\Delta t < 30\\,\\text{s}"]]]]);
+        let cell = super::display_cell(&value, &notion_model::RecordMap::new());
+        assert_eq!(cell[0].text, "Δt < 30 s");
+    }
 }

@@ -46,6 +46,25 @@ fn flatten_respects_toggle_and_cycles_and_numbering() {
     assert_eq!(open[4].depth, 1);
 }
 #[test]
+fn inline_equations_render_readable_text_but_keep_model_offsets() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"page","type":"page","content":["eq"]}),
+        json!({"id":"eq","type":"text","properties":{"title":[["⁍",[["e","E = mc^2"]]]]}}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        records.insert(Pointer::block(id, "space"), Record::new(value, None));
+    }
+    let rows = flatten(&records, "page", &FxHashSet::default());
+    let row = rows.iter().find(|r| r.id == "eq").unwrap();
+    assert_eq!(row.segments[0].text, "E = mc²");
+    assert_eq!(row.source_lengths[0], "⁍".len());
+    assert_eq!(model_to_display(row, 0), 0);
+    assert_eq!(model_to_display(row, "⁍".len()), "E = mc²".len());
+    assert_eq!(display_to_model(row, "E = mc²".len()), "⁍".len());
+}
+
+#[test]
 fn number_style_follows_numbered_nesting_and_list_format() {
     let mut records = RecordMap::new();
     for value in [
