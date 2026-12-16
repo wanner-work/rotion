@@ -132,6 +132,9 @@ struct Row {
     image: Option<image_view::ImageBlock>,
     /// A PDF or file block's file (name, kind, size).
     file: Option<file_view::FileBlock>,
+    /// A web bookmark's favicon and cover picture URLs (`format.bookmark_icon` / `bookmark_cover`).
+    bookmark_icon: Option<String>,
+    bookmark_cover: Option<String>,
     /// Enclosing columns from outermost to innermost, for per-row available width.
     columns: Vec<ColumnShare>,
     /// A column block row's own share of its column_list.
@@ -462,6 +465,11 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
     let url = ["source", "link", "url"]
         .iter()
         .find_map(|name| block.properties()[name][0][0].as_str())
+        .or_else(|| {
+            (block.block_type() == "embed")
+                .then(|| block.format()["display_source"].as_str())
+                .flatten()
+        })
         .map(str::to_owned);
     if segments.is_empty() && block.block_type() == "bookmark" {
         if let Some(title) = block.properties()["title"][0][0].as_str().filter(|t| !t.is_empty()) {
@@ -543,6 +551,16 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         find: Vec::new(),
         image: image_view::ImageBlock::of(block),
         file: file_view::FileBlock::of(block),
+        bookmark_icon: (block.block_type() == "bookmark")
+            .then(|| block.format()["bookmark_icon"].as_str())
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        bookmark_cover: (block.block_type() == "bookmark")
+            .then(|| block.format()["bookmark_cover"].as_str())
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
         columns: Vec::new(),
         column_ratio: 0.0,
     }
@@ -1545,6 +1563,28 @@ pub(crate) fn view<S: 'static>(
                             let source = file.preview_source()?;
                             image_hook.map(|f| f(state, &build[i].id, source, content_width))
                         });
+                        // A web bookmark's favicon and cover picture, and a generic embed's
+                        // site favicon, through the same host image loader as pictures.
+                        let bookmark_icon = build[i].bookmark_icon.as_deref().and_then(|source| {
+                            let owner = format!("{}:bookmark-icon", build[i].id);
+                            image_hook.map(|f| f(state, &owner, source, 20.0))
+                        });
+                        let bookmark_cover = build[i].bookmark_cover.as_deref().and_then(|source| {
+                            let owner = format!("{}:bookmark-cover", build[i].id);
+                            image_hook.map(|f| f(state, &owner, source, 200.0))
+                        });
+                        let embed_icon = (build[i].kind == "embed")
+                            .then(|| build[i].url.as_deref().and_then(blocks::favicon_url))
+                            .flatten()
+                            .and_then(|source| {
+                                let owner = format!("{}:embed-icon", build[i].id);
+                                image_hook.map(|f| f(state, &owner, &source, 20.0))
+                            });
+                        let link_state = (
+                            bookmark_icon.as_ref().map(image_view::state_key),
+                            bookmark_cover.as_ref().map(image_view::state_key),
+                            embed_icon.as_ref().map(image_view::state_key),
+                        );
                         let space = blocks::spacing(
                             i.checked_sub(1).map(|j| build[j].kind.as_str()),
                             &build[i].kind,
@@ -1556,7 +1596,7 @@ pub(crate) fn view<S: 'static>(
                             format!("{:?}{}", row_menu, code_menu.as_deref() == Some(build[i].id.as_str())),
                             format!("{:?}{:?}", gutter_menu, row_drag),
                             format!("{:?}{}", row_link, toolbar_color && layout.is_some()),
-                            format!("{:?}{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, crumb_icons, picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key)),
+                            format!("{:?}{:?}{:?}{:?}{:?}{:?}{:?}", row_mention, image_ready, crumb_icons, picture_state, file_state.as_ref().map(file_view::state_key), first_page.as_ref().map(image_view::state_key), link_state),
                             format!("{:?}", table_cell.as_ref().filter(|c| c.table == build[i].id)),
                             table_ui.version(&build[i].id),
                             read_only,
@@ -1585,6 +1625,9 @@ pub(crate) fn view<S: 'static>(
                                     &image,
                                     picture.as_ref().map(|picture| (picture, resizing, captioning)),
                                     file_state.as_ref().map(|state| (state, first_page.as_ref())),
+                                    bookmark_icon.as_ref(),
+                                    bookmark_cover.as_ref(),
+                                    embed_icon.as_ref(),
                                     row_headings.as_slice(),
                                 );
                                 let content = toolbar_view::wrap(

@@ -7,8 +7,9 @@ use super::*;
 use crate::HostFile;
 use notion_ui::icons;
 
-/// How much of a page or slide preview shows: its top, at most this tall.
-const PREVIEW_HEIGHT: f32 = 240.0;
+/// How much of a page or slide preview shows: its top, at most this tall. Around Notion's
+/// compact file block rather than a full page so several attachments stay readable at once.
+const PREVIEW_HEIGHT: f32 = 120.0;
 /// The line with the name and size.
 const LINE_HEIGHT: f32 = 36.0;
 /// File cards and the audio player.
@@ -38,6 +39,18 @@ pub(crate) enum Media {
     Audio,
 }
 
+/// A YouTube video embedded in a `video` block (an external source instead of an uploaded file).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct YoutubeVideo {
+    pub id: String,
+    /// The page opened on click (the stored URL, else the canonical watch URL).
+    pub watch_url: String,
+    /// YouTube's preview frame, `https://img.youtube.com/vi/<id>/hqdefault.jpg`.
+    pub thumbnail: String,
+    /// The video title when Notion stored a real one (not the URL or id).
+    pub title: Option<String>,
+}
+
 /// What a `pdf`, `file`, `video` or `audio` block shows and where its file comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FileBlock {
@@ -55,6 +68,8 @@ pub(crate) struct FileBlock {
     pub width: Option<f32>,
     /// Whether a `file` block's type has a useful Quick Look preview (no document icon).
     pub previewable: bool,
+    /// An external YouTube source, shown with its thumbnail and an "Open on YouTube" action.
+    pub youtube: Option<YoutubeVideo>,
 }
 impl FileBlock {
     pub(crate) fn of(block: notion_model::Block<'_>) -> Option<Self> {
@@ -76,7 +91,15 @@ impl FileBlock {
             .as_array()
             .map(|parts| parts.iter().filter_map(|p| p[0].as_str()).collect::<String>())
             .unwrap_or_default();
-        let name = if title.trim().is_empty() { name_of(&source) } else { title.trim().to_owned() };
+        let title = title.trim().to_owned();
+        let youtube = (media == Media::Video).then(|| youtube_video(&source, &title)).flatten();
+        let name = if let Some(youtube) = &youtube {
+            youtube.title.clone().unwrap_or_else(|| "YouTube".to_owned())
+        } else if title.is_empty() {
+            name_of(&source)
+        } else {
+            title
+        };
         let fallback = match media {
             Media::Pdf => "PDF",
             Media::File => "File",
@@ -99,6 +122,7 @@ impl FileBlock {
             width,
             source,
             name,
+            youtube,
         })
     }
 
@@ -107,10 +131,84 @@ impl FileBlock {
         match self.media {
             Media::Pdf => Some(&self.source),
             Media::File if self.previewable => Some(&self.source),
-            Media::Video => Some(self.thumbnail.as_deref().unwrap_or(&self.source)),
+            Media::Video => Some(
+                self.youtube
+                    .as_ref()
+                    .map(|video| video.thumbnail.as_str())
+                    .or(self.thumbnail.as_deref())
+                    .unwrap_or(&self.source),
+            ),
             _ => None,
         }
     }
+}
+
+/// The YouTube video id of an external video source (`watch?v=`, `embed/`, `shorts/`,
+/// `youtu.be/`, `youtube-nocookie.com/embed/`, or a bare 11-character id Notion kept).
+fn youtube_id(source: &str) -> Option<String> {
+    let source = source.trim();
+    let valid = |id: &str| -> Option<String> {
+        let id = id.trim_matches('/');
+        (!id.is_empty()
+            && id.len() <= 64
+            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .then(|| id.to_owned())
+    };
+    let rest = match source.strip_prefix("https://").or_else(|| source.strip_prefix("http://")) {
+        Some(rest) => rest,
+        None => {
+            return (source.len() == 11 && !source.contains(['/', ':', '?', '#', ' ']))
+                .then(|| valid(source))
+                .flatten();
+        }
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let raw_host = &rest[..host_end];
+    let raw_host = raw_host.rsplit_once('@').map_or(raw_host, |(_, host)| host);
+    let raw_host = raw_host.split(':').next().unwrap_or(raw_host);
+    let host = raw_host.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+    let tail = &rest[host_end..];
+    let (path, query) = match tail.split_once('?') {
+        Some((path, query)) => (path, query.split('#').next().unwrap_or(query)),
+        None => (tail.split('#').next().unwrap_or(tail), ""),
+    };
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if host == "youtu.be" {
+        return segments.first().and_then(|id| valid(id));
+    }
+    let youtube = host == "youtube.com"
+        || host.ends_with(".youtube.com")
+        || host == "youtube-nocookie.com"
+        || host.ends_with(".youtube-nocookie.com");
+    if !youtube {
+        return None;
+    }
+    if segments.first() == Some(&"watch") {
+        return query
+            .split('&')
+            .find_map(|part| part.strip_prefix("v="))
+            .and_then(valid);
+    }
+    match segments.first().copied() {
+        Some("embed" | "shorts" | "live" | "v") => segments.get(1).and_then(|id| valid(id)),
+        _ => None,
+    }
+}
+
+fn youtube_video(source: &str, title: &str) -> Option<YoutubeVideo> {
+    let id = youtube_id(source)?;
+    let thumbnail = format!("https://img.youtube.com/vi/{id}/hqdefault.jpg");
+    let watch_url = if source.starts_with("https://") || source.starts_with("http://") {
+        source.to_owned()
+    } else {
+        format!("https://www.youtube.com/watch?v={id}")
+    };
+    let title = title.trim();
+    let looks_like_url = title.starts_with("https://") || title.starts_with("http://") || title.eq_ignore_ascii_case(source);
+    let generic = title.eq_ignore_ascii_case("youtube");
+    let title = (!title.is_empty() && !looks_like_url && !generic && title != id).then(|| title.to_owned());
+    Some(YoutubeVideo { id, watch_url, thumbnail, title })
 }
 
 /// The short upper-case extension of a file name (`PDF`, `DOCX`).
@@ -213,6 +311,7 @@ pub(super) fn view<S: 'static>(
 ) -> El {
     let Some(file) = r.file.as_ref() else { return el() };
     match file.media {
+        Media::Video if file.youtube.is_some() => youtube_view(r, file, preview, p, lens, avail),
         Media::Video => video_view(r, file, state, preview, p, lens, avail),
         Media::Audio => audio_view(r, file, state, p, lens),
         Media::Pdf | Media::File => card_view(r, file, state, preview, p, lens),
@@ -311,6 +410,71 @@ fn video_view<S: 'static>(
     if let Some(bar) = download_bar(state, p) {
         card = card.child(bar);
     }
+    row().w_full().child(card)
+}
+
+/// A YouTube video block: its 16:9 preview thumbnail with a play glyph, the title when
+/// known and an "Open on YouTube" action; clicking opens the video in the browser.
+fn youtube_view<S: 'static>(
+    r: &Row,
+    file: &FileBlock,
+    frame_image: Option<&crate::HostImage>,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    avail: f32,
+) -> El {
+    let width = file.width.map_or(avail, |w| w.min(avail)).max(1.0);
+    let height = width / VIDEO_ASPECT;
+    let mut frame = col()
+        .key(format!("video-frame-{}", r.id))
+        .w(width)
+        .h(height)
+        .fill(p.hover)
+        .clip_rounded(0.0);
+    if let Some(crate::HostImage::Ready(image)) = frame_image {
+        frame = frame.child(
+            el()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fill),
+        );
+    }
+    frame = frame.child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(play_glyph()));
+    let title = file
+        .youtube
+        .as_ref()
+        .and_then(|video| video.title.clone())
+        .unwrap_or_else(|| "YouTube".to_owned());
+    let watch_url = file.youtube.as_ref().map(|video| video.watch_url.clone()).unwrap_or_default();
+    let line = row()
+        .w_full()
+        .h(LINE_HEIGHT)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(text(title.clone()).font(NAME).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(
+            row()
+                .key(format!("youtube-open-{}", r.id))
+                .gap(4.0)
+                .center_y()
+                .child(text("Open on YouTube").font(META).color(p.text_muted))
+                .child(icons::ic(&icons::ARROW_UP_RIGHT, 12.0, p.text_muted)),
+        );
+    let mut card = col()
+        .key(format!("file-{}", r.id))
+        .w(width)
+        .radius(VIDEO_RADIUS)
+        .clip_soft(VIDEO_RADIUS)
+        .hover_fill(p.hover)
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label("Open on YouTube")
+        .help(title)
+        .child(frame)
+        .child(line)
+        .on_press(move |s: &mut S| lens(s).editor.effects.push(EditorEffect::OpenUrl(watch_url.clone())));
+    card = card.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(VIDEO_RADIUS).border(1.0, p.border));
     row().w_full().child(card)
 }
 
@@ -438,5 +602,60 @@ mod tests {
         assert_eq!(extension_of("Meeting Notes.docx").as_deref(), Some("DOCX"));
         assert_eq!(extension_of("no extension"), None);
         assert_eq!(extension_of("a.toolongext"), None);
+    }
+
+    #[test]
+    fn youtube_sources_parse_to_a_thumbnail_and_watch_url() {
+        for (source, id) in [
+            ("https://www.youtube.com/watch?v=aqz-KE-bpKQ", "aqz-KE-bpKQ"),
+            ("https://youtube.com/watch?feature=share&v=aqz-KE-bpKQ&t=4", "aqz-KE-bpKQ"),
+            ("https://www.youtube.com/embed/aqz-KE-bpKQ?rel=0", "aqz-KE-bpKQ"),
+            ("https://www.youtube.com/shorts/aqz-KE-bpKQ", "aqz-KE-bpKQ"),
+            ("https://youtu.be/aqz-KE-bpKQ?si=abc", "aqz-KE-bpKQ"),
+            ("https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ", "aqz-KE-bpKQ"),
+            ("aqz-KE-bpKQ", "aqz-KE-bpKQ"),
+        ] {
+            assert_eq!(youtube_id(source).as_deref(), Some(id), "{source}");
+            let video = youtube_video(source, "").expect("youtube video");
+            assert_eq!(video.thumbnail, format!("https://img.youtube.com/vi/{id}/hqdefault.jpg"));
+        }
+        // Non-YouTube URLs and uploaded video files stay ordinary files.
+        assert_eq!(youtube_id("attachment:file-1:Product Demo.mp4"), None);
+        assert_eq!(youtube_id("https://example.com/watch?v=aqz-KE-bpKQ"), None);
+        assert_eq!(youtube_id("https://vimeo.com/12345"), None);
+        // The stored URL is kept for opening; a bare id gets the canonical watch URL.
+        assert_eq!(
+            youtube_video("https://youtu.be/aqz-KE-bpKQ?si=abc", "Demo").unwrap().watch_url,
+            "https://youtu.be/aqz-KE-bpKQ?si=abc"
+        );
+        assert_eq!(
+            youtube_video("aqz-KE-bpKQ", "").unwrap().watch_url,
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+        );
+        // Titles that are really the URL, the id or the generic service name are ignored.
+        assert_eq!(youtube_video("https://youtu.be/aqz-KE-bpKQ", "https://youtu.be/aqz-KE-bpKQ").unwrap().title, None);
+        assert_eq!(youtube_video("https://youtu.be/aqz-KE-bpKQ", "aqz-KE-bpKQ").unwrap().title, None);
+        assert_eq!(youtube_video("https://youtu.be/aqz-KE-bpKQ", "Product Demo").unwrap().title.as_deref(), Some("Product Demo"));
+    }
+
+    #[test]
+    fn youtube_preview_source_uses_the_youtube_thumbnail() {
+        let mut records = notion_model::RecordMap::new();
+        let value = serde_json::json!({
+            "id": "vid", "type": "video", "version": 1, "alive": true, "space_id": "space",
+            "parent_id": "page", "parent_table": "block",
+            "properties": {"source": [["https://www.youtube.com/watch?v=aqz-KE-bpKQ"]], "title": [["Product Demo"]]},
+            "format": {"block_width": 500},
+        });
+        records.insert(notion_model::Pointer::block("vid", "space"), notion_model::Record::new(value, None));
+        let file = FileBlock::of(records.block("vid").unwrap()).unwrap();
+        let youtube = file.youtube.as_ref().expect("youtube video");
+        assert_eq!(youtube.title.as_deref(), Some("Product Demo"));
+        assert_eq!(
+            file.preview_source(),
+            Some("https://img.youtube.com/vi/aqz-KE-bpKQ/hqdefault.jpg")
+        );
+        assert_eq!(file.name, "Product Demo");
+        assert_eq!(file.width, Some(500.0));
     }
 }

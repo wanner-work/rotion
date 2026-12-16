@@ -253,6 +253,64 @@ fn equation_keeps_tex_and_enter_continues_below() {
 }
 
 #[test]
+fn youtube_embed_and_bookmark_cards_render_and_open_links() {
+    let mut s = state();
+    s.records.insert(
+        Pointer::block("page", "space"),
+        editable("page", "page", "Title", &["yt", "em", "bm"]),
+    );
+    let mut add = |id: &str, kind: &str, properties: serde_json::Value, format: serde_json::Value| {
+        s.records.insert(
+            Pointer::block(id, "space"),
+            Record::new(
+                json!({"id":id,"type":kind,"space_id":"space","parent_id":"page","parent_table":"block","alive":true,
+                    "properties":properties,"format":format}),
+                None,
+            ),
+        );
+    };
+    add(
+        "yt",
+        "video",
+        json!({"source": [["https://youtu.be/aqz-KE-bpKQ"]], "title": [["Product Demo"]]}),
+        json!({"display_source": "https://youtu.be/aqz-KE-bpKQ", "block_width": 500}),
+    );
+    add("em", "embed", json!({"source": [["https://www.openstreetmap.org/export/embed.html"]]}), json!({}));
+    add(
+        "bm",
+        "bookmark",
+        json!({"link": [["https://www.rust-lang.org"]], "title": [["Rust Programming Language"]], "description": [["A language empowering everyone."]]}),
+        json!({"bookmark_icon": "https://www.rust-lang.org/favicon.ico", "bookmark_cover": "https://www.rust-lang.org/cover.png"}),
+    );
+    let mut rt = Runtime::new(s, view, (1000.0, 900.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    for key in ["file-yt", "youtube-open-yt", "embed-em", "embed-open-em", "bookmark-bm"] {
+        assert!(elements.iter().any(|e| e.key.as_deref() == Some(key)), "missing {key}");
+    }
+    let text_values: Vec<String> = elements.iter().filter_map(|e| e.text.clone()).collect();
+    assert!(text_values.iter().any(|t| t == "Product Demo"), "youtube title: {text_values:?}");
+    assert!(text_values.iter().any(|t| t == "Open on YouTube"), "youtube action: {text_values:?}");
+    assert!(text_values.iter().any(|t| t == "openstreetmap.org"), "embed domain: {text_values:?}");
+    assert!(text_values.iter().any(|t| t == "Open"), "embed open button: {text_values:?}");
+    assert!(text_values.iter().any(|t| t == "Rust Programming Language"), "bookmark title: {text_values:?}");
+    // Clicking the YouTube card and the embed card opens their URLs in the browser.
+    for (key, expected) in [
+        ("file-yt", "https://youtu.be/aqz-KE-bpKQ"),
+        ("embed-em", "https://www.openstreetmap.org/export/embed.html"),
+    ] {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.state.editor.effects.iter().any(|e| matches!(e, EditorEffect::OpenUrl(url) if url == expected)),
+            "{key} opens {expected}"
+        );
+    }
+}
+
+#[test]
 fn slash_menu_offers_every_block_kind_it_lists() {
     for kind in ["quote", "code", "callout", "divider", "equation", "toggle_header"] {
         assert!(menus::matches("").iter().any(|c| c.kind == kind), "{kind}");

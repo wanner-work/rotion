@@ -49,6 +49,10 @@ pub(super) fn block_view<S: 'static>(
     // A PDF or file block's download state from the host (`EditorHooks::file`).
     // and, for a PDF, its first page (`EditorHooks::image`).
     file: Option<(&crate::HostFile, Option<&crate::HostImage>)>,
+    // A web bookmark's favicon and cover, and a generic embed's site favicon.
+    bookmark_icon: Option<&crate::HostImage>,
+    bookmark_cover: Option<&crate::HostImage>,
+    embed_icon: Option<&crate::HostImage>,
     toc_headings: &[super::toc_view::Heading],
 ) -> El {
     let style = super::style_for(&r.kind);
@@ -189,7 +193,8 @@ pub(super) fn block_view<S: 'static>(
         "image" | "file" | "pdf" | "video" | "audio" if r.image.is_none() && r.file.is_none() => {
             line.child(super::attachment_view::placeholder(r, p, lens, read_only))
         }
-        "bookmark" => line.child(bookmark(r, p, lens)),
+        "bookmark" => line.child(bookmark(r, p, lens, bookmark_icon, bookmark_cover)),
+        "embed" => line.child(embed_card(r, p, lens, embed_icon)),
         "table" => {
             let selected = matches!(selection, Some(Selection::Blocks(ids)) if ids.contains(&r.id));
             line.child(table_view::view(r.table.as_ref(), &r.id, p, lens, read_only, table_ui, selected, (content_width - indent).max(0.0), &r.find))
@@ -209,7 +214,7 @@ pub(super) fn block_view<S: 'static>(
                 (content_width - indent).max(0.0),
             ))
         }
-        "embed" | "file" | "pdf" | "video" | "audio" | "image" => {
+        "file" | "pdf" | "video" | "audio" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
                 .segments
@@ -470,9 +475,17 @@ fn breadcrumb<S: 'static>(
     path
 }
 
-/// Notion's web bookmark: a bordered card with the page title, two lines of
-/// description and the URL; the whole card opens the link.
-fn bookmark<S: 'static>(r: &Row, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> El {
+/// Notion's web bookmark: a bordered card with the page title, two lines of description,
+/// the site favicon and URL, and the site's cover picture on the right; the whole card opens
+/// the link. The favicon and cover come from `format.bookmark_icon` / `format.bookmark_cover`
+/// through the host's image hook.
+fn bookmark<S: 'static>(
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    icon: Option<&crate::HostImage>,
+    cover: Option<&crate::HostImage>,
+) -> El {
     use notion_ui::icons;
     let title: String = r.segments.iter().map(|s| s.text.as_str()).collect();
     let Some(url) = r.url.clone() else {
@@ -481,9 +494,10 @@ fn bookmark<S: 'static>(r: &Row, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> 
             .child(icons::ic(&icons::BOOKMARK, 18.0, p.text_muted))
             .child(text("Add a web bookmark").font(T::BODY).color(p.text_muted));
     };
-    let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_owned();
+    let host = host_of(&url);
+    let display_title = if title.trim().is_empty() { host } else { title };
     let mut info = col().grow(1.0).min_w(0.0).gap(4.0).child(
-        text(if title.is_empty() { host.clone() } else { title })
+        text(display_title)
             .font(rune::TextStyle::new(14.0, 500.0).lh(20.0))
             .color(p.text)
             .truncate(),
@@ -499,16 +513,163 @@ fn bookmark<S: 'static>(r: &Row, p: &Pal, lens: fn(&mut S) -> EditorMut<'_>) -> 
     }
     info = info.child(
         row().gap(6.0).pt(4.0).center_y()
-            .child(icons::ic(&icons::GLOBE, 12.0, p.text_muted))
+            .child(site_icon(format!("bookmark-icon-{}", r.id), icon, 16.0, p))
             .child(text(url.clone()).font(rune::TextStyle::new(12.0, 400.0).lh(16.0)).color(p.text).truncate()),
     );
+    let cover_el = match cover {
+        Some(crate::HostImage::Ready(image)) => Some(
+            el()
+                .key(format!("bookmark-cover-{}", r.id))
+                .w(BOOKMARK_COVER_WIDTH)
+                .h(BOOKMARK_COVER_HEIGHT)
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fill),
+        ),
+        Some(crate::HostImage::Loading) => Some(
+            el()
+                .key(format!("bookmark-cover-{}", r.id))
+                .w(BOOKMARK_COVER_WIDTH)
+                .h(BOOKMARK_COVER_HEIGHT)
+                .fill(p.hover),
+        ),
+        Some(crate::HostImage::Failed) | None => None,
+    };
     row()
+        .key(format!("bookmark-{}", r.id))
         .w_full()
-        .padding(14.0)
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .cursor(rune::Cursor::Pointer)
+        .child(col().grow(1.0).min_w(0.0).px(14.0).py(12.0).child(info))
+        .children(cover_el)
+        .on_press(move |s: &mut S| lens(s).editor.effects.push(EditorEffect::OpenUrl(url.clone())))
+}
+
+/// Width and height of a web bookmark's cover preview on the right of its card.
+const BOOKMARK_COVER_WIDTH: f32 = 190.0;
+const BOOKMARK_COVER_HEIGHT: f32 = 112.0;
+
+/// A site favicon in a square box, falling back to the generic globe while it loads,
+/// fails, or the block has no icon.
+fn site_icon(key: String, image: Option<&crate::HostImage>, size: f32, p: &Pal) -> El {
+    use notion_ui::icons;
+    let content = match image {
+        Some(crate::HostImage::Ready(image)) => el()
+            .key(key)
+            .size(size, size)
+            .radius(2.0)
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+        _ => icons::ic(&icons::GLOBE, (size - 3.0).max(10.0), p.text_muted),
+    };
+    row().size(size, size).center().child(content)
+}
+
+/// A generic embed block (an iframe like OpenStreetMap): a tidy card with the site's
+/// favicon, its domain or title, the URL and an Open button; clicking opens the link.
+fn embed_card<S: 'static>(
+    r: &Row,
+    p: &Pal,
+    lens: fn(&mut S) -> EditorMut<'_>,
+    icon: Option<&crate::HostImage>,
+) -> El {
+    use notion_ui::icons;
+    let Some(url) = r.url.clone() else {
+        return row()
+            .key(format!("embed-{}", r.id))
+            .w_full()
+            .h(48.0)
+            .px(12.0)
+            .gap(10.0)
+            .center_y()
+            .radius(8.0)
+            .fill(p.text.alpha(0.04))
+            .child(icons::ic(&icons::GLOBE, 18.0, p.text_muted))
+            .child(text("Paste a link to embed").font(T::BODY).color(p.text_muted));
+    };
+    let host = host_of(&url);
+    let stored_title: String = r.segments.iter().map(|s| s.text.as_str()).collect();
+    let title = if stored_title.trim().is_empty() { host } else { stored_title };
+    row()
+        .key(format!("embed-{}", r.id))
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .gap(12.0)
+        .center_y()
         .radius(8.0)
         .border(1.0, p.border)
         .hover_fill(p.hover)
         .cursor(rune::Cursor::Pointer)
-        .child(info)
+        .child(site_icon(format!("embed-icon-{}", r.id), icon, 20.0, p))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(title)
+                        .font(rune::TextStyle::new(14.0, 500.0).lh(20.0))
+                        .color(p.text)
+                        .truncate(),
+                )
+                .child(
+                    text(url.clone())
+                        .font(rune::TextStyle::new(12.0, 400.0).lh(16.0))
+                        .color(p.text_muted)
+                        .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .key(format!("embed-open-{}", r.id))
+                .h(28.0)
+                .px(10.0)
+                .gap(5.0)
+                .center_y()
+                .radius(6.0)
+                .fill(p.bg)
+                .border(1.0, p.border)
+                .child(text("Open").font(T::CHROME_SMALL).color(p.text))
+                .child(icons::ic(&icons::ARROW_UP_RIGHT, 12.0, p.text_muted)),
+        )
         .on_press(move |s: &mut S| lens(s).editor.effects.push(EditorEffect::OpenUrl(url.clone())))
+}
+
+/// The host name of a URL without a scheme, user info, port or leading `www.`.
+fn host_name(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next()?.trim();
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = host.split(':').next().unwrap_or(host);
+    let host = host.trim().trim_start_matches("www.").to_ascii_lowercase();
+    (!host.is_empty() && host.contains('.')).then_some(host)
+}
+
+fn host_of(url: &str) -> String {
+    host_name(url).unwrap_or_else(|| url.to_owned())
+}
+
+/// The favicon URL for a generic embed block's site: the host's favicon through Google's
+/// public favicon service (which returns a small icon for most sites).
+pub(crate) fn favicon_url(url: &str) -> Option<String> {
+    let host = host_name(url)?;
+    Some(format!("https://www.google.com/s2/favicons?domain={host}&sz=64"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_names_and_favicons_follow_embed_urls() {
+        assert_eq!(host_of("https://www.openstreetmap.org/export/embed.html?bbox=1"), "openstreetmap.org");
+        assert_eq!(host_of("https://example.com:8080/a?b=c"), "example.com");
+        assert_eq!(host_of("http://user@sub.example.ch/path"), "sub.example.ch");
+        assert_eq!(
+            favicon_url("https://www.openstreetmap.org/export/embed.html"),
+            Some("https://www.google.com/s2/favicons?domain=openstreetmap.org&sz=64".to_owned())
+        );
+        assert_eq!(favicon_url("not a url"), None);
+    }
 }

@@ -52,3 +52,36 @@ pub fn fixture() -> Value {
     let map: serde_json::Map<String, Value> = blocks.into_iter().collect();
     json!({"recordMap": {"block": map}})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_layouts_stay_inside_the_text_column_and_respect_ratios() {
+        let mut s = AppState::default();
+        install(&mut s);
+        let mut rt = rune::Runtime::new(s, crate::shell::root_view, (1280.0, 1200.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let rect = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        // Two equal columns inside Notion's 708 pt text column with a 46 pt gutter.
+        let c1 = rect("column-col-c1");
+        let c2 = rect("column-col-c2");
+        assert!((c1[2] - 331.0).abs() < 1.0, "left column width {}", c1[2]);
+        assert!((c2[2] - 331.0).abs() < 1.0, "right column width {}", c2[2]);
+        assert!((c2[0] - (c1[0] + c1[2] + 46.0)).abs() < 1.0, "46 pt gutter between columns");
+        assert!((c1[2] + 46.0 + c2[2] - 708.0).abs() < 1.0, "columns fill the text column, not more");
+        // 0.5 / 0.25 / 0.25 shares of a three-column layout.
+        let (a, b, c) = (rect("column-col-c3a"), rect("column-col-c3b"), rect("column-col-c3c"));
+        assert!((a[2] - 308.0).abs() < 1.0, "half column {}", a[2]);
+        assert!((b[2] - 154.0).abs() < 1.0, "quarter column {}", b[2]);
+        assert!((c[2] - 154.0).abs() < 1.0, "quarter column {}", c[2]);
+        assert!((a[2] + b[2] + c[2] + 92.0 - 708.0).abs() < 1.0, "three columns fill the text column");
+    }
+}

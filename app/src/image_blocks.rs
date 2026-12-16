@@ -363,11 +363,40 @@ fn page_decode(width: f32, aspect: Option<f32>) -> Decode {
 
 pub(crate) fn space_of(s: &AppState, block_id: &str) -> String {
     s.records
-        .get("block", block_id)
+        .get("block", base_block_id(block_id))
         .and_then(|record| record.space_id())
         .or(s.active_space.as_deref())
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The real block id behind a picture role id: a web bookmark loads its favicon and cover,
+/// and a generic embed its favicon, under `<block>:<role>` keys so their disk-cache entries
+/// replace independently instead of deleting each other.
+pub(crate) fn base_block_id(block_id: &str) -> &str {
+    block_id
+        .strip_suffix(":bookmark-icon")
+        .or_else(|| block_id.strip_suffix(":bookmark-cover"))
+        .or_else(|| block_id.strip_suffix(":embed-icon"))
+        .unwrap_or(block_id)
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn picture_roles_use_the_real_block_for_space_and_signing() {
+        assert_eq!(base_block_id("block-1:bookmark-icon"), "block-1");
+        assert_eq!(base_block_id("block-1:bookmark-cover"), "block-1");
+        assert_eq!(base_block_id("block-1:embed-icon"), "block-1");
+        assert_eq!(base_block_id("block-1"), "block-1");
+        // The role stays part of the cache key, so the icon and cover never replace each other.
+        assert_ne!(
+            disk_key("block-1:bookmark-icon", "https://example.com/icon.png"),
+            disk_key("block-1:bookmark-cover", "https://example.com/cover.png")
+        );
+    }
 }
 
 /// The part of a source that names the file, without a signature or other query: Notion's
@@ -449,7 +478,7 @@ fn load(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
     }
     let url = if crate::icon_view::needs_signature(&task.source) {
         let client = task.client.as_ref()?;
-        let request = notion_api::bodies::signed_file_url_request(&task.source, "block", &task.block_id, &task.space);
+        let request = notion_api::bodies::signed_file_url_request(&task.source, "block", base_block_id(&task.block_id), &task.space);
         let response = client.get_signed_file_urls_for_space(&task.space, &[request]).ok()?;
         crate::icon_view::signed_url(&response)?.to_owned()
     } else if task.source.starts_with("https://") || task.source.starts_with("http://") {
@@ -578,9 +607,19 @@ fn preview_decode(width: f32) -> Decode {
 }
 
 /// The image hook (`notion_editor::EditorHooks::image`): an image block's picture, a PDF
-/// block's first page, a Quick Look preview of a file block, or a video block's thumbnail.
+/// block's first page, a Quick Look preview of a file block, a video block's thumbnail or a
+/// web bookmark's favicon/cover or generic embed's favicon.
 pub fn editor_image(s: &AppState, block_id: &str, source: &str, width: f32) -> HostImage {
-    let block = s.records.block(block_id);
+    let bookmark_role = block_id
+        .strip_suffix(":bookmark-icon")
+        .map(|_| "bookmark-icon")
+        .or_else(|| block_id.strip_suffix(":bookmark-cover").map(|_| "bookmark-cover"))
+        .or_else(|| block_id.strip_suffix(":embed-icon").map(|_| "embed-icon"));
+    if matches!(bookmark_role, Some("bookmark-icon" | "embed-icon")) {
+        // Favicons are drawn at 16–20 pt: a small decode keeps the cache light.
+        return s.images.picture(s, block_id, source, Decode::Page(64), PreviewKind::Image);
+    }
+    let block = s.records.block(base_block_id(block_id));
     match block.map(|b| b.block_type()) {
         Some("pdf") => {
             // A page is at most 1.6 times as tall as wide (`preview`); `width` is the column's.
@@ -593,7 +632,10 @@ pub fn editor_image(s: &AppState, block_id: &str, source: &str, width: f32) -> H
             let has_thumbnail = block.is_some_and(|b| {
                 b.format()["video_thumbnail"].as_str().is_some_and(|s| !s.is_empty())
             });
-            if !has_thumbnail {
+            // A YouTube external video has no stored thumbnail but its preview source is
+            // YouTube's hqdefault.jpg; both are ordinary picture URLs.
+            let youtube_thumbnail = source.contains("img.youtube.com/vi/");
+            if !has_thumbnail && !youtube_thumbnail {
                 // No stored thumbnail: Quick Look's frame of the downloaded video.
                 return s.images.picture(s, block_id, source, preview_decode(width), PreviewKind::QuickLook);
             }
@@ -601,7 +643,17 @@ pub fn editor_image(s: &AppState, block_id: &str, source: &str, width: f32) -> H
         }
         _ => {}
     }
-    let aspect = block.and_then(|block| block.format()["block_aspect_ratio"].as_f64()).map(|a| a as f32);
+    let aspect = block.and_then(|block| {
+        let format = block.format();
+        format["block_aspect_ratio"]
+            .as_f64()
+            .map(|a| a as f32)
+            .or_else(|| {
+                let width = format["block_width"].as_f64()?;
+                let height = format["block_height"].as_f64()?;
+                (width > 0.0).then(|| (height / width) as f32)
+            })
+    });
     s.images.picture(s, block_id, source, image_decode(width, aspect), PreviewKind::Image)
 }
 
@@ -1001,6 +1053,39 @@ mod tests {
         assert_eq!(page_decode(700.0, Some(0.5)), Decode::Page(768));
         assert_eq!(page_decode(700.0, Some(2.0)), Decode::Page(1536));
         assert_eq!(page_decode(700.0, Some(40.0)), Decode::Page(3072));
+    }
+
+    #[test]
+    fn wide_scene_respects_widths_stored_aspects_and_caption_edges() {
+        let mut s = AppState::default();
+        scene::wide(&mut s);
+        let mut rt = rune::Runtime::new(s, crate::shell::root_view, (1280.0, 1400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let rect = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        // block_width 360 with its stored aspect 0.18, not the column's 708.
+        let normal = rect("image-wide-normal");
+        assert!((normal[2] - 360.0).abs() < 1.0, "normal width {}", normal[2]);
+        assert!((normal[3] - 65.0).abs() < 1.5, "normal height {} from stored aspect", normal[3]);
+        let normal_caption = rect("image-caption-text-wide-normal");
+        assert!((normal_caption[0] - normal[0]).abs() < 1.0, "caption starts at the image's left edge");
+        // A full-width image is Notion's full page width (wider than the 708 pt column) and
+        // its caption aligns with the image edge, not the text column.
+        let full = rect("image-wide-full");
+        assert!(full[2] > 708.0, "full width {} wider than the column", full[2]);
+        assert!(full[2] < 1016.0 - 100.0, "full width {} stays inside the page padding", full[2]);
+        let full_caption = rect("image-caption-text-wide-full");
+        assert!((full_caption[0] - full[0]).abs() < 1.0, "full caption left {} vs image {}", full_caption[0], full[0]);
+        // Left alignment puts a narrow image at the text column's left edge, left of a
+        // centred one.
+        let left = rect("image-wide-left");
+        assert!((left[2] - 180.0).abs() < 1.0, "left width {}", left[2]);
+        assert!(left[0] < normal[0] - 100.0, "left-aligned image at the column edge");
     }
 
     #[test]
