@@ -130,7 +130,9 @@ pub(crate) fn overlay<S: 'static>(
                 tx.instant();
             }
         })
-        .raise();
+        // Above the page, but inside the editor's layers: the page menu and other app
+        // popovers must still cover it (`raise` would paint it over them).
+        .paint_order(1);
 
     if hover {
         let card = card(&entries, current, p, lens, card_h);
@@ -240,6 +242,5 @@ fn card<S: 'static>(
         .pt(CARD_PAD)
         .px(CARD_PAD)
         .pb(CARD_PAD)
-        .raise()
         .child(list)
 }
