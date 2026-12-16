@@ -1762,11 +1762,13 @@ fn page_label(records: &RecordMap, id: &str) -> Option<String> {
 }
 
 pub(super) fn relation_cell(records: &RecordMap, row_id: &str, property_id: &str) -> Cell {
-    let labels: Vec<String> = relation_ids(records, row_id, property_id)
+    let relations = relation_ids(records, row_id, property_id)
         .into_iter()
-        .filter_map(|id| page_label(records, &id))
+        .filter_map(|id| {
+            page_label(records, &id).map(|title| super::RelationValue { id, title })
+        })
         .collect();
-    Cell::Text(labels.join(", "))
+    Cell::Relations(relations)
 }
 
 fn formula_value_cell(records: &RecordMap, value: FormulaValue, result_type: Option<&str>) -> Cell {
@@ -2117,8 +2119,14 @@ mod tests {
     #[test]
     fn relations_resolve_titles_and_emoji_icons_and_missing_targets_stay_empty() {
         let records = records();
-        assert_eq!(relation_cell(&records, "row", "rel"), Cell::Text("Erste, 📖 Zweite".into()));
-        assert_eq!(relation_cell(&records, "empty", "rel"), Cell::Text(String::new()));
+        assert_eq!(
+            relation_cell(&records, "row", "rel"),
+            Cell::Relations(vec![
+                crate::db::RelationValue { id: "task-1".into(), title: "Erste".into() },
+                crate::db::RelationValue { id: "task-2".into(), title: "📖 Zweite".into() },
+            ])
+        );
+        assert_eq!(relation_cell(&records, "empty", "rel"), Cell::Relations(Vec::new()));
         let missing = missing_value_records(&records, &["row".into()]);
         assert!(missing.is_empty());
     }

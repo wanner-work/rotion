@@ -7,7 +7,7 @@
 
 use crate::state::AppState;
 use crate::tabs::Location;
-use notion_ui::{EditorMetrics, Pal, TextStyles, icons};
+use notion_ui::{EditorMetrics, Pal, TextStyles, icons, widgets};
 use rune::{Color, Cx, El, Span, col, el, rich, row, text};
 
 /// Use the real notion-editor page view. The editor crate is being built in
@@ -344,15 +344,7 @@ fn block_view(s: &AppState, block: &FlatBlock, pal: &'static Pal) -> El {
                 }
                 "to_do" => {
                     let checked = value["properties"]["checked"][0][0].as_str() == Some("Yes");
-                    marker_row(
-                        marker_box(icons::ic(
-                            if checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
-                            16.0,
-                            if checked { pal.text_faint } else { pal.text_muted },
-                        )),
-                        value,
-                        pal,
-                    )
+                    marker_row(marker_box(widgets::checkbox(pal, checked, 16.0)), value, pal)
                 }
                 "toggle" => marker_row(
                     marker_box(icons::ic(

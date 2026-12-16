@@ -54,9 +54,10 @@ pub(super) fn block_view<S: 'static>(
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
         let header = super::icon_view::title_header(r, p, lens, read_only, image, document_key);
+        let active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id);
         return header.child(editable_text(
             r,
-            "New page",
+            if active { "New page" } else { "" },
             style,
             p,
             lens,

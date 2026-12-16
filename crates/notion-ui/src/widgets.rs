@@ -77,6 +77,25 @@ pub fn floating(p: &Pal, body: El) -> El {
         .box_shadow(Shadow { y: 4.0, blur: 8.0, color: p.shadow.alpha(p.shadow.a * 0.65), ..Shadow::default() })
 }
 
+/// Notion's checkbox glyph: a filled blue square with a white check when checked, a quiet
+/// outlined square when not. Used by database cells, cards, property lists and to-dos.
+pub fn checkbox(p: &Pal, checked: bool, size: f32) -> El {
+    let radius = (size * 0.19).round();
+    if checked {
+        row()
+            .size(size, size)
+            .radius(radius)
+            .fill(p.accent)
+            .center()
+            .child(icons::ic(&icons::CHECK, (size * 0.75).round(), Color::WHITE))
+    } else {
+        row()
+            .size(size, size)
+            .radius(radius)
+            .border(1.25, p.text_muted.alpha(0.7))
+    }
+}
+
 pub fn pill(p: &Pal, label: &str, name: &str) -> El {
     let colors = p.color_pair(name);
     let bg = if colors.background.a == 0.0 {

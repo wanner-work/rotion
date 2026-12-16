@@ -138,7 +138,7 @@ fn control(ctx: &ViewCtx, column: &Column) -> El {
             .min_h(24.0)
             .gap(8.0)
             .center_y()
-            .child(icons::ic(&icons::SQUARE, 16.0, pal.text_faint))
+            .child(notion_ui::widgets::checkbox(pal, false, 16.0))
             .child(
                 text("Checkbox label (optional)")
                     .key(ctx.key(format!("form-q-checkbox-{}", column.id)))
@@ -152,9 +152,14 @@ fn control(ctx: &ViewCtx, column: &Column) -> El {
         ColumnKind::Date | ColumnKind::CreatedTime | ColumnKind::LastEditedTime => {
             input_box(ctx, column, "Pick a date", Some(icons::ic(&icons::CALENDAR, 14.0, pal.text_faint)))
         }
-        ColumnKind::Title | ColumnKind::Text | ColumnKind::Number | ColumnKind::Url | ColumnKind::Other => {
-            input_box(ctx, column, "Respondent's answer", None)
-        }
+        ColumnKind::Title
+        | ColumnKind::Text
+        | ColumnKind::Number
+        | ColumnKind::Url
+        | ColumnKind::Relation
+        | ColumnKind::Files
+        | ColumnKind::UniqueId
+        | ColumnKind::Other => input_box(ctx, column, "Respondent's answer", None),
     }
 }
 

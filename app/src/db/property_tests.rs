@@ -150,9 +150,15 @@ fn users_relations_multiselect_and_system_authors_resolve_without_invented_names
     raw["tags"] = json!([["Work,Home"]]);
     let properties = properties(value);
     let get = |id: &str| &properties.iter().find(|p| p.column.id == id).unwrap().value;
-    assert_eq!(get("assignee"), &Cell::Text("Alex Example".into()));
+    assert_eq!(get("assignee"), &Cell::Persons(vec!["Alex Example".into()]));
     assert_eq!(get("author"), &Cell::Text("Alex Example".into()));
-    assert_eq!(get("related"), &Cell::Text("L6 All Properties".into()));
+    assert_eq!(
+        get("related"),
+        &Cell::Relations(vec![super::super::RelationValue {
+            id: "property-page".into(),
+            title: "L6 All Properties".into()
+        }])
+    );
     assert_eq!(
         get("tags"),
         &Cell::Pills(vec![
@@ -191,7 +197,94 @@ fn formulas_rollups_and_relations_resolve_in_page_properties() {
     let get = |id: &str| &properties.iter().find(|p| p.column.id == id).unwrap().value;
     assert_eq!(get("doubled"), &Cell::Number("20".into()));
     assert_eq!(get("points"), &Cell::Number("7".into()));
-    assert_eq!(get("related"), &Cell::Text("Erste Aufgabe".into()));
+    assert_eq!(
+        get("related"),
+        &Cell::Relations(vec![super::super::RelationValue {
+            id: "task-a".into(),
+            title: "Erste Aufgabe".into()
+        }])
+    );
+}
+
+#[test]
+fn number_formats_parse_files_rich_text_and_unique_ids() {
+    let mut value = fixture();
+    let schema = &mut value["recordMap"]["collection"]["property-lab"]["value"]["schema"];
+    schema["amount"]["number_format"] = json!("swiss_franc");
+    schema["unique"] = json!({"name":"ID","type":"unique_id"});
+    schema["files"] = json!({"name":"Files","type":"file"});
+    let raw = &mut value["recordMap"]["block"]["property-page"]["value"]["properties"];
+    raw["amount"] = json!([["1000000"]]);
+    raw["notes"] = json!([["Formatierung", [["b"]]], [" normal"]]);
+    raw["files"] = json!([
+        ["notion-cover.jpg", [["a", "https://files.example/notion-cover.jpg"]]],
+        [","],
+        ["handbuch.pdf", [["a", "attachment:file-1:handbuch.pdf"]]]
+    ]);
+    raw["unique"] = json!([["PRJ-7"]]);
+    let props = properties(value);
+    let get = |id: &str| &props.iter().find(|p| p.column.id == id).unwrap().value;
+    assert_eq!(get("amount"), &Cell::Number("CHF 1,000,000.00".into()));
+    assert_eq!(
+        get("files"),
+        &Cell::Files(vec![
+            super::super::format::FileValue {
+                name: "notion-cover.jpg".into(),
+                source: "https://files.example/notion-cover.jpg".into()
+            },
+            super::super::format::FileValue {
+                name: "handbuch.pdf".into(),
+                source: "attachment:file-1:handbuch.pdf".into()
+            }
+        ])
+    );
+    assert_eq!(get("unique"), &Cell::UniqueId("PRJ-7".into()));
+    match get("notes") {
+        Cell::RichText(segments) => {
+            assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<String>(), "Formatierung normal");
+            assert!(segments[0].marks.contains(&notion_model::Mark::Bold));
+        }
+        other => panic!("expected rich text, got {other:?}"),
+    }
+}
+
+#[test]
+fn long_row_page_property_text_wraps_within_the_page_width() {
+    let mut state = AppState::new();
+    super::super::properties_scene::expanded(&mut state);
+    let long = "A long property value that keeps going and going so that it has to wrap onto several lines instead of running out of the window to the right. ".repeat(3);
+    state
+        .records
+        .apply_operations(&[notion_model::Operation::update(
+            notion_model::Pointer::new("block", "property-page", None),
+            json!({"properties": {"notes": [[long]]}}),
+        )])
+        .unwrap();
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::shell::root_view,
+        (1280.0, 900.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let list = rt.presented("page-properties-property-page").expect("property list").0;
+    let row = rt.presented("page-property-notes").expect("notes row").0;
+    assert!(row[3] > 34.5, "wrapped text grows the row: {row:?}");
+    assert!(row[0] + row[2] <= list[0] + list[2] + 0.5, "row stays inside the list: {row:?} {list:?}");
+}
+
+#[test]
+fn empty_row_titles_stay_empty_like_notion() {
+    let mut state = AppState::default();
+    super::super::properties_scene::install(&mut state);
+    state
+        .records
+        .apply_operations(&[notion_model::Operation::update(
+            notion_model::Pointer::new("block", "property-page", None),
+            json!({"properties": {"title": [], "notes": [["value"]]}}),
+        )])
+        .unwrap();
+    assert_eq!(chrome::row_title(&state, "property-page"), "");
 }
 
 #[test]

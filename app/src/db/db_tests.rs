@@ -126,6 +126,19 @@ fn cells_render_by_type() {
 }
 
 #[test]
+fn number_formats_apply_to_table_columns_and_cells() {
+    let records = db_records();
+    let mut score = columns(&records, "db-1", "view-1")[4].clone();
+    score.number_format = "percent".into();
+    assert_eq!(cell(&records, "row-2", &score), Cell::Number("700%".into()));
+    score.number_format = "swiss_franc".into();
+    assert_eq!(cell(&records, "row-1", &score), Cell::Number("CHF 42.00".into()));
+    let schema = json!({"name": "Amount", "type": "number", "number_format": "number_with_commas"});
+    assert_eq!(column_of("amount", &schema, 120.0).number_format, "number_with_commas");
+    assert!(ColumnKind::Number.is_number());
+}
+
+#[test]
 fn saved_sort_and_server_order() {
     let mut records = db_records();
     let mut state = DbState::default();

@@ -2,6 +2,7 @@
 
 pub mod view;
 pub mod edit;
+pub mod format;
 pub mod interactions;
 pub mod menu;
 pub mod properties;
@@ -38,6 +39,9 @@ pub struct Column {
     pub width: f32,
     /// Select/status options: (id, color, value).
     pub options: Vec<(String, String, String)>,
+    /// Notion number format for number properties (e.g. `number_with_commas`, `percent`,
+    /// `swiss_franc`); empty for other kinds.
+    pub number_format: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,28 +58,55 @@ pub enum ColumnKind {
     Checkbox,
     Url,
     Person,
+    Relation,
+    Files,
+    UniqueId,
     Other,
+}
+
+impl ColumnKind {
+    /// Whether Notion aligns values of this kind to the trailing edge of a table cell.
+    pub fn is_number(self) -> bool {
+        matches!(self, ColumnKind::Number)
+    }
+}
+
+/// A target page of a relation property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationValue {
+    pub id: String,
+    pub title: String,
 }
 
 /// A rendered cell value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
     Text(String),
+    /// Text property segments with Notion marks (bold, italic, links, colours, ...).
+    RichText(Vec<notion_model::Segment>),
     Checkbox(bool),
     /// (label, color-name) pills.
     Pills(Vec<(String, String)>),
     Date(String),
     Url(String),
     Number(String),
+    Files(Vec<format::FileValue>),
+    Persons(Vec<String>),
+    Relations(Vec<RelationValue>),
+    UniqueId(String),
 }
 
 impl Cell {
     /// The plain text used for sorting and fallback rendering.
     pub fn sort_text(&self) -> String {
         match self {
-            Cell::Text(s) | Cell::Number(s) | Cell::Date(s) | Cell::Url(s) => s.clone(),
+            Cell::Text(s) | Cell::Number(s) | Cell::Date(s) | Cell::Url(s) | Cell::UniqueId(s) => s.clone(),
+            Cell::RichText(segments) => segments.iter().map(|segment| segment.text.as_str()).collect(),
             Cell::Checkbox(checked) => if *checked { "1".into() } else { "0".into() },
             Cell::Pills(pills) => pills.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>().join(","),
+            Cell::Files(files) => files.iter().map(|file| file.name.clone()).collect::<Vec<_>>().join(","),
+            Cell::Persons(names) => names.join(", "),
+            Cell::Relations(relations) => relations.iter().map(|relation| relation.title.clone()).collect::<Vec<_>>().join(", "),
         }
     }
 }
@@ -213,6 +244,7 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
                 width: properties.iter().find(|p| p["property"] == id.as_str())
                     .and_then(|p| p["width"].as_f64()).unwrap_or(280.0).clamp(60.0, 2000.0) as f32,
                 options: Vec::new(),
+                number_format: String::new(),
             });
             seen.push(id.clone());
             break;
@@ -242,7 +274,7 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
 /// A column for one schema property.
 pub fn column_of(id: &str, spec: &Value, width: f32) -> Column {
     let kind = match spec["type"].as_str().unwrap_or_default() {
-        "text" => ColumnKind::Text,
+        "text" | "email" | "phone_number" => ColumnKind::Text,
         "number" => ColumnKind::Number,
         "select" => ColumnKind::Select,
         "multi_select" => ColumnKind::MultiSelect,
@@ -253,6 +285,9 @@ pub fn column_of(id: &str, spec: &Value, width: f32) -> Column {
         "checkbox" => ColumnKind::Checkbox,
         "url" => ColumnKind::Url,
         "person" => ColumnKind::Person,
+        "relation" => ColumnKind::Relation,
+        "file" | "files" => ColumnKind::Files,
+        "unique_id" => ColumnKind::UniqueId,
         "title" => ColumnKind::Title,
         _ => ColumnKind::Other,
     };
@@ -274,6 +309,7 @@ pub fn column_of(id: &str, spec: &Value, width: f32) -> Column {
         kind,
         width,
         options,
+        number_format: spec["number_format"].as_str().unwrap_or("number").to_owned(),
     }
 }
 
@@ -546,13 +582,14 @@ pub fn row_title(records: &RecordMap, row_id: &str) -> String {
 /// One row's cell for a column.
 pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
     let Some(row) = records.get("block", row_id) else { return Cell::Text(String::new()) };
+    let raw_value = &row.value["properties"][&column.id];
     if let Some(spec) = row_property_spec(records, row, &column.id) {
         match spec["type"].as_str() {
             Some("relation" | "formula" | "rollup") => return values::computed_cell(records, row_id, &column.id, spec),
             _ => {}
         }
     }
-    let segments = row.value["properties"][&column.id].as_array().cloned().unwrap_or_default();
+    let segments = raw_value.as_array().cloned().unwrap_or_default();
     match column.kind {
         ColumnKind::Checkbox => Cell::Checkbox(segments.iter().any(|s| s[0].as_str() == Some("Yes"))),
         ColumnKind::Select | ColumnKind::Status => {
@@ -599,26 +636,12 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
                 Cell::Url(url)
             }
         }
-        ColumnKind::Number => Cell::Number(plain_text(&segments)),
-        ColumnKind::Person => {
-            let mut names = Vec::new();
-            for segment in &segments {
-                for annotation in segment[1].as_array().into_iter().flatten() {
-                    if annotation[0].as_str() == Some("u")
-                        && let Some(user_id) = annotation[1].as_str()
-                    {
-                        let name = records
-                            .get("notion_user", user_id)
-                            .and_then(|user| {
-                                user.value["name"].as_str().map(str::to_owned)
-                            })
-                            .unwrap_or_else(|| "@member".to_owned());
-                        names.push((name, "default".to_owned()));
-                    }
-                }
-            }
-            Cell::Pills(names)
-        }
+        ColumnKind::Number => Cell::Number(format::format_number(&plain_text(&segments), &column.number_format)),
+        ColumnKind::Person => Cell::Persons(person_names(records, &segments)),
+        ColumnKind::Relation => Cell::Relations(relation_values(records, &segments)),
+        ColumnKind::Files => Cell::Files(format::parse_files(raw_value)),
+        ColumnKind::UniqueId => Cell::UniqueId(plain_text(&segments)),
+        ColumnKind::Text => text_cell(&segments),
         _ => Cell::Text(plain_text(&segments)),
     }
 }
@@ -626,6 +649,60 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
 fn row_property_spec<'a>(records: &'a RecordMap, row: &notion_model::Record, property: &str) -> Option<&'a Value> {
     let collection = row.value["parent_id"].as_str()?;
     records.get("collection", collection)?.value["schema"].get(property)
+}
+
+
+/// Rich text when the Notion segments carry formatting, plain text otherwise.
+fn text_cell(segments: &[Value]) -> Cell {
+    let parsed = notion_model::parse_segments(&Value::Array(segments.to_vec()));
+    let formatted = parsed.iter().any(|segment| {
+        segment.marks.iter().any(|mark| {
+            use notion_model::Mark;
+            match mark {
+                Mark::Bold | Mark::Italic | Mark::Underline | Mark::Strikethrough | Mark::Code | Mark::Link(_) => true,
+                Mark::Color(color) => color != "default",
+                _ => false,
+            }
+        })
+    });
+    if formatted {
+        Cell::RichText(parsed)
+    } else {
+        Cell::Text(plain_text(segments))
+    }
+}
+
+/// Resolve the users mentioned in a person property value.
+pub(super) fn person_names(records: &RecordMap, segments: &[Value]) -> Vec<String> {
+    let mut names = Vec::new();
+    for segment in segments {
+        for annotation in segment[1].as_array().into_iter().flatten() {
+            if annotation[0].as_str() == Some("u")
+                && let Some(user_id) = annotation[1].as_str()
+            {
+                names.push(
+                    properties::user_name(records, user_id).unwrap_or_else(|| "@member".to_owned()),
+                );
+            }
+        }
+    }
+    names
+}
+
+/// Resolve the target pages mentioned in a relation property value.
+pub(super) fn relation_values(records: &RecordMap, segments: &[Value]) -> Vec<RelationValue> {
+    let mut relations = Vec::new();
+    for segment in segments {
+        for annotation in segment[1].as_array().into_iter().flatten() {
+            if annotation[0].as_str() == Some("p")
+                && let Some(id) = annotation[1].as_str()
+                && records.get("block", id).is_some()
+            {
+                relations.push(RelationValue { id: id.to_owned(), title: records.display_title(id) });
+            }
+        }
+    }
+    relations
 }
 
 fn option_label(raw: &str, column: &Column) -> (String, String) {

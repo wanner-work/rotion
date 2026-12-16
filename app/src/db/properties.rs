@@ -1,6 +1,6 @@
 //! Database entry headers. Collection property_visibility is independent of the
 //! view's table_properties; values use the same editors as table cells.
-use super::{Cell, Column, ColumnKind};
+use super::{Cell, Column, ColumnKind, chrome};
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, Utc};
 use notion_model::RecordMap;
@@ -52,6 +52,9 @@ pub fn column_kind(kind: &str) -> ColumnKind {
         "checkbox" => ColumnKind::Checkbox,
         "url" => ColumnKind::Url,
         "person" => ColumnKind::Person,
+        "relation" => ColumnKind::Relation,
+        "file" | "files" => ColumnKind::Files,
+        "unique_id" => ColumnKind::UniqueId,
         _ => ColumnKind::Other,
     }
 }
@@ -74,6 +77,7 @@ fn column(id: &str, spec: &Value) -> Column {
                 )
             })
             .collect(),
+        number_format: spec["number_format"].as_str().unwrap_or("number").into(),
     }
 }
 
@@ -152,7 +156,7 @@ pub fn page_property_values(records: &RecordMap, page_id: &str) -> Option<Vec<Pa
     )
 }
 
-fn user_name(records: &RecordMap, id: &str) -> Option<String> {
+pub(super) fn user_name(records: &RecordMap, id: &str) -> Option<String> {
     let user = &records.get("notion_user", id)?.value;
     if let Some(name) = user["name"].as_str().filter(|n| !n.is_empty()) {
         return Some(name.into());
@@ -258,12 +262,11 @@ pub fn property_cell(records: &RecordMap, page_id: &str, column: &Column, spec: 
                 .map(|a| format_date(&a[1]))
                 .unwrap_or_default(),
         ),
-        "person" => Cell::Text(
+        "person" => Cell::Persons(
             annotations()
                 .filter(|a| a[0] == "u")
                 .filter_map(|a| a[1].as_str().and_then(|id| user_name(records, id)))
-                .collect::<Vec<_>>()
-                .join(", "),
+                .collect::<Vec<_>>(),
         ),
         "relation" => super::values::relation_cell(records, page_id, &column.id),
         "multi_select" => Cell::Pills(
@@ -282,20 +285,33 @@ pub fn property_cell(records: &RecordMap, page_id: &str, column: &Column, spec: 
     }
 }
 
-fn property_icon(kind: &str, pal: &Pal) -> El {
+/// The property-type glyph Notion shows beside a property name. `kind` is the schema type
+/// string (`text`, `email`, `rollup`, ...).
+pub fn property_icon(kind: &str, pal: &Pal) -> El {
     use notion_ui::property_icons as p;
+    if kind == "unique_id" {
+        return text("№")
+            .font(rune::TextStyle::new(14.0, 500.0).lh(16.0))
+            .color(pal.text_muted);
+    }
     let icon = match kind {
         "number" => &p::HASH,
-        "formula" | "rollup" => &p::SIGMA,
+        "formula" => &p::SIGMA,
+        "rollup" => &p::ROLLUP,
         "created_time" | "last_edited_time" => &p::CLOCK,
         "person" | "created_by" | "last_edited_by" => &icons::USERS,
         "select" => &p::CIRCLE_DOWN,
         "status" => &p::BURST,
-        "multi_select" => &icons::LIST,
+        "multi_select" => &p::MULTI_SELECT,
         "date" => &icons::CALENDAR,
         "checkbox" => &icons::SQUARE_CHECK,
-        "url" | "relation" => &icons::LINK,
-        "file" => &icons::FILE,
+        "url" => &icons::LINK,
+        "relation" => &p::RELATION,
+        "file" | "files" => &icons::FILE,
+        "email" => &icons::AT_SIGN,
+        "phone_number" | "phone" => &p::PHONE,
+        "title" => &icons::TYPE,
+        "text" => &p::TEXT_LINES,
         _ => &p::TEXT_LINES,
     };
     icons::ic(icon, 16.0, pal.text_muted)
@@ -314,17 +330,9 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
         .pb(18.0);
     for property in properties.iter().filter(|p| expanded || !p.hidden) {
         let value = match &property.value {
-            Cell::Checkbox(checked) => icons::ic(
-                if *checked {
-                    &icons::SQUARE_CHECK
-                } else {
-                    &icons::SQUARE
-                },
-                16.0,
-                pal.text_muted,
-            ),
+            Cell::Checkbox(checked) => widgets::checkbox(pal, *checked, 16.0),
             Cell::Pills(pills) if !pills.is_empty() => {
-                row().gap(5.0).children(pills.iter().map(|(label, color)| {
+                row().gap(5.0).flex_wrap().children(pills.iter().map(|(label, color)| {
                     let label = if property.property_type == "status" {
                         format!("● {label}")
                     } else {
@@ -333,6 +341,26 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
                     widgets::pill(pal, &label, color)
                 }))
             }
+            Cell::Files(files) if !files.is_empty() => chrome::files_el(s, page_id, files, pal, true),
+            Cell::Persons(names) if !names.is_empty() => {
+                chrome::persons_el(names, PROPERTY_TEXT, pal, pal.text, 20.0)
+            }
+            Cell::Relations(relations) if !relations.is_empty() => {
+                chrome::relations_el(s, relations, PROPERTY_TEXT, pal, pal.text, true)
+            }
+            Cell::Url(url) if !url.is_empty() => {
+                chrome::url_el(url, PROPERTY_TEXT, pal.text, pal.text_muted)
+            }
+            Cell::RichText(segments) => {
+                chrome::rich_text_el(segments, PROPERTY_TEXT, pal, pal.text, true)
+            }
+            Cell::UniqueId(id) if !id.is_empty() => text(id.clone())
+                .font(PROPERTY_TEXT)
+                .color(pal.text_muted)
+                .wrap()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
             value => {
                 let value = value.sort_text();
                 let color = if value.is_empty() {
@@ -350,13 +378,16 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
                 .font(PROPERTY_TEXT)
                 .color(color)
                 .wrap()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
             }
         };
         let page = page_id.to_owned();
         let column = property.column.clone();
         let anchor = format!("page-property-value-{}", property.column.id);
         let editable = super::edit::editable(column.kind) && !s.read_only();
-        let value_row = row().key(anchor.clone()).grow(1.0).min_w(0.0).min_h(30.0).center_y().radius(4.0)
+        let value_row = row().key(anchor.clone()).grow(1.0).min_w(0.0).min_h(34.0).py(7.0).items_start().radius(4.0)
             .child(value);
         let value_row = if editable {
             value_row.hover_fill(pal.hover).cursor(rune::Cursor::Pointer)
@@ -367,12 +398,13 @@ pub fn page_properties(s: &AppState, page_id: &str, pal: &'static Pal) -> Option
                 .key(format!("page-property-{}", property.column.id))
                 .w_full()
                 .min_h(34.0)
-                .center_y()
+                .items_start()
                 .gap(12.0)
                 .child(
                     row()
                         .w(160.0)
                         .min_w(160.0)
+                        .h(34.0)
                         .gap(9.0)
                         .center_y()
                         .child(property_icon(&property.property_type, pal))

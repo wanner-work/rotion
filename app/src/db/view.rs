@@ -360,29 +360,33 @@ fn title_cell(s: &AppState, page: &str, column: &super::Column, pal: &'static Pa
             move |s: &mut AppState, tx| s.open_location_background(Location::Page(open_page.clone()), tx)
         })
         .child(crate::icon_view::page(s, s.records.get("block", page).and_then(|r| r.value["format"]["page_icon"].as_str()), page, pal, 15.0))
-        .child(text(if title.is_empty() { "New page".to_owned() } else { title }).font(T::CHROME).color(pal.text).truncate())
+        .child(text(title).font(T::CHROME).color(pal.text).truncate())
 }
 
 /// One typed cell.
 fn cell_el(s: &AppState, row_id: &str, column: &super::Column, pal: &'static Pal) -> El {
     let value = super::cell(&s.records, row_id, column);
     let body = match (&value, column.kind) {
-        (Cell::Checkbox(checked), _) => icons::ic(
-            if *checked { &icons::SQUARE_CHECK } else { &icons::SQUARE },
-            16.0,
-            if *checked { pal.accent } else { pal.text_faint },
-        ),
+        (Cell::Checkbox(checked), _) => widgets::checkbox(pal, *checked, 16.0),
         (Cell::Pills(pills), _) => row().gap(4.0).children(
             pills
                 .iter()
                 .map(|(label, color)| widgets::pill(pal, label, color)),
         ),
-        (Cell::Url(url), _) => text(url)
-            .font(T::CHROME)
-            .color(pal.accent)
-            .truncate(),
+        (Cell::Url(url), _) => super::chrome::url_el(url, T::CHROME, pal.text, pal.text_muted),
         (Cell::Date(date), _) => text(date.clone()).font(T::CHROME).color(pal.text_muted).truncate(),
         (Cell::Number(number), _) => text(number.clone()).font(T::CHROME).color(pal.text).truncate(),
+        (Cell::RichText(segments), _) => {
+            super::chrome::rich_text_el(segments, T::CHROME, pal, pal.text_muted, false)
+        }
+        (Cell::Files(files), _) => super::chrome::files_el(s, row_id, files, pal, false),
+        (Cell::Persons(names), _) => {
+            super::chrome::persons_el(names, T::CHROME, pal, pal.text_muted, 18.0)
+        }
+        (Cell::Relations(relations), _) => {
+            super::chrome::relations_el(s, relations, T::CHROME, pal, pal.text_muted, false)
+        }
+        (Cell::UniqueId(id), _) => text(id.clone()).font(T::CHROME).color(pal.text_muted).truncate(),
         (Cell::Text(text_value), ColumnKind::Title) => {
             let shown = text_value.clone();
             text(shown).font(T::CHROME).color(pal.text).truncate()

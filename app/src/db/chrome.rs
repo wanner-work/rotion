@@ -9,7 +9,7 @@ use super::{Cell, Column, ColumnKind, ViewKind};
 use crate::state::AppState;
 use crate::tabs::Location;
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
-use rune::{Color, El, col, row, text};
+use rune::{Color, El, Span, col, rich, row, text};
 
 /// Height of one table row (header, rows, "New page", "Load more").
 pub const ROW_H: f32 = 36.0;
@@ -133,10 +133,11 @@ pub fn has_icon(s: &AppState, row_id: &str) -> bool {
         .is_some_and(|icon| !icon.is_empty())
 }
 
-/// A row's title, "New page" when empty (Notion's placeholder).
+/// A row's title; empty rows stay empty like Notion (the page editor shows its own
+/// placeholder while editing).
 pub fn row_title(s: &AppState, row_id: &str) -> String {
     let title = super::row_title(&s.records, row_id);
-    if title.trim().is_empty() { "New page".to_owned() } else { title }
+    if title.trim().is_empty() { String::new() } else { title }
 }
 
 /// Make `el` open the row's page: click opens it (⌘-click in a new tab), middle click in
@@ -164,23 +165,212 @@ pub fn row_menu(el: El, row_id: &str, block_id: &str) -> El {
     })
 }
 
+/// A URL as Notion shows it: scheme-less host in the primary colour and a dimmed path.
+pub fn url_el(url: &str, style: rune::TextStyle, host_color: Color, path_color: Color) -> El {
+    let short = super::format::shorten_url(url);
+    let mut line = row().min_w(0.0).gap(0.0).center_y();
+    if !short.host.is_empty() {
+        line = line.child(text(short.host).font(style).color(host_color).truncate());
+    }
+    if !short.path.is_empty() {
+        line = line.child(text(short.path).font(style).color(path_color).truncate());
+    }
+    line
+}
+
+/// Notion rich text segments rendered with their marks (bold, italic, code, colours, links).
+pub fn rich_text_el(
+    segments: &[notion_model::Segment],
+    style: rune::TextStyle,
+    pal: &'static Pal,
+    color: Color,
+    wrap: bool,
+) -> El {
+    let mut content = String::new();
+    let mut spans: Vec<Span> = Vec::new();
+    for segment in segments {
+        let start = content.len();
+        content.push_str(&segment.text);
+        let end = content.len();
+        if start == end {
+            continue;
+        }
+        let mut span = Span::new(start, end);
+        let mut text_color = None;
+        for mark in &segment.marks {
+            match mark {
+                notion_model::Mark::Bold => span.weight = Some(600.0),
+                notion_model::Mark::Italic => span.italic = true,
+                notion_model::Mark::Underline => span.underline = Some(color),
+                notion_model::Mark::Strikethrough => {}
+                notion_model::Mark::Code => {
+                    span.mono = true;
+                    span.bg = Some(pal.hover);
+                    span.bg_pad = 2.0;
+                }
+                notion_model::Mark::Color(name) => text_color = Some(pal.notion_color(name)),
+                notion_model::Mark::Link(_) => span.underline = Some(pal.accent),
+                _ => {}
+            }
+        }
+        span.color = text_color;
+        spans.push(span);
+    }
+    let base = if spans.is_empty() { text(content) } else { rich(content, spans) };
+    let styled = base.font(style).color(color);
+    if wrap { styled.wrap().grow(1.0).shrink().min_w(0.0) } else { styled.truncate() }
+}
+
+/// A round initial avatar for a person property.
+pub fn avatar(name: &str, pal: &'static Pal, size: f32) -> El {
+    let initial = name
+        .trim()
+        .chars()
+        .find(|ch| ch.is_alphanumeric())
+        .and_then(|ch| ch.to_uppercase().next())
+        .map(|ch| ch.to_string())
+        .unwrap_or_else(|| "?".to_owned());
+    let colors = pal.color_pair("gray");
+    row()
+        .size(size, size)
+        .min_w(size)
+        .center()
+        .radius(size / 2.0)
+        .fill(colors.background)
+        .child(text(initial).font(T::CHROME_SMALL).color(colors.text))
+}
+
+/// Person values as initial avatar + name, like Notion.
+pub fn persons_el(
+    names: &[String],
+    style: rune::TextStyle,
+    pal: &'static Pal,
+    color: Color,
+    avatar_size: f32,
+) -> El {
+    row().gap(10.0).flex_wrap().children(names.iter().map(|name| {
+        row()
+            .gap(5.0)
+            .center_y()
+            .child(avatar(name, pal, avatar_size))
+            .child(text(name.clone()).font(style).color(color).truncate())
+    }))
+}
+
+/// Relation values with the target page icon before each title.
+pub fn relations_el(
+    s: &AppState,
+    relations: &[super::RelationValue],
+    style: rune::TextStyle,
+    pal: &'static Pal,
+    color: Color,
+    wrap: bool,
+) -> El {
+    let mut line = row().gap(8.0).min_w(0.0);
+    if wrap {
+        line = line.flex_wrap();
+    }
+    line.children(relations.iter().map(|relation| {
+        row()
+            .gap(4.0)
+            .center_y()
+            .child(row_icon(s, &relation.id, 16.0, pal))
+            .child(text(relation.title.clone()).font(style).color(color).truncate())
+    }))
+}
+
+/// File-property chips: image thumbnail when available, otherwise a file-type icon + name.
+pub fn files_el(
+    s: &AppState,
+    row_id: &str,
+    files: &[super::format::FileValue],
+    pal: &'static Pal,
+    wrap: bool,
+) -> El {
+    let mut line = row().gap(6.0).center_y();
+    if wrap {
+        line = line.flex_wrap();
+    }
+    line.children(files.iter().map(|file| file_chip(s, row_id, file, pal)))
+}
+
+fn file_chip(
+    s: &AppState,
+    row_id: &str,
+    file: &super::format::FileValue,
+    pal: &'static Pal,
+) -> El {
+    let previewable = super::format::is_image_file(&file.name)
+        && (file.source.starts_with("http://")
+            || file.source.starts_with("https://")
+            || file.source.starts_with("attachment:"));
+    let preview = previewable
+        .then(|| crate::image_blocks::editor_image(s, row_id, &file.source, 20.0))
+        .and_then(|image| match image {
+            notion_editor::HostImage::Ready(image) => Some(
+                rune::el()
+                    .size(20.0, 20.0)
+                    .radius(3.0)
+                    .clip_rounded(3.0)
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fill),
+            ),
+            _ => None,
+        });
+    let icon = preview.unwrap_or_else(|| icons::ic(file_icon(&file.name), 15.0, pal.text_muted));
+    row()
+        .h(24.0)
+        .max_w(220.0)
+        .px(4.0)
+        .gap(6.0)
+        .center_y()
+        .radius(4.0)
+        .fill(pal.surface)
+        .border(1.0, pal.border)
+        .child(row().size(20.0, 20.0).center().child(icon))
+        .child(text(file.name.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate())
+}
+
+fn file_icon(name: &str) -> &'static rune::Icon {
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_uppercase()).unwrap_or_default();
+    match extension.as_str() {
+        "PPT" | "PPTX" | "KEY" | "ODP" => &icons::PRESENTATION,
+        "XLS" | "XLSX" | "CSV" | "TSV" | "NUMBERS" | "ODS" => &icons::SHEET,
+        "PNG" | "JPG" | "JPEG" | "GIF" | "WEBP" | "SVG" | "AVIF" | "BMP" | "TIF" | "TIFF" | "HEIC" | "HEIF" => &icons::IMAGE,
+        "MP4" | "MOV" | "M4V" | "WEBM" | "MKV" | "AVI" => &icons::FILE_VIDEO,
+        "MP3" | "M4A" | "WAV" | "AAC" | "OGG" | "FLAC" | "AIFF" => &icons::FILE_AUDIO,
+        "ZIP" | "RAR" | "7Z" | "GZ" | "TAR" | "BZ2" | "XZ" => &icons::FILE_ARCHIVE,
+        "PDF" | "DOC" | "DOCX" | "RTF" | "RTFD" | "PAGES" | "TXT" | "MD" | "MARKDOWN" | "HTML" | "HTM" | "ODT" | "EPUB" => &icons::FILE_TEXT,
+        _ => &icons::FILE,
+    }
+}
+
 /// The row's value of one property, compact (cards, list rows, feed): pills for
-/// select/status/multi-select/person, muted text for dates, a checkbox glyph, accent links.
-/// None when the value is empty (cards leave empty properties out, like Notion).
+/// select/status/multi-select, avatars for people, muted text for dates, a checkbox glyph,
+/// shortened links. None when the value is empty (cards leave empty properties out, like Notion).
 pub fn value_el(s: &AppState, row_id: &str, column: &Column, pal: &'static Pal) -> Option<El> {
     let value = super::cell(&s.records, row_id, column);
     Some(match (&value, column.kind) {
         (Cell::Checkbox(checked), _) => row().gap(6.0).center_y()
-            .child(icons::ic(if *checked { &icons::SQUARE_CHECK } else { &icons::SQUARE }, 14.0, if *checked { pal.accent } else { pal.text_faint }))
+            .child(widgets::checkbox(pal, *checked, 14.0))
             .child(text(column.name.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate()),
         (Cell::Pills(pills), _) if pills.is_empty() => return None,
         (Cell::Pills(pills), _) => row().gap(4.0).flex_wrap().children(pills.iter().map(|(label, color)| widgets::pill(pal, label, color))),
         (Cell::Url(url), _) if url.is_empty() => return None,
-        (Cell::Url(url), _) => text(url.trim_start_matches("https://").trim_start_matches("http://").to_owned()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
+        (Cell::Url(url), _) => url_el(url, T::CHROME_SMALL, pal.text_muted, pal.text_faint),
         (Cell::Date(date), _) if date.is_empty() => return None,
         (Cell::Date(date), _) => text(date.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
         (Cell::Number(number), _) if number.is_empty() => return None,
         (Cell::Number(number), _) => text(number.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
+        (Cell::RichText(segments), _) if segments.iter().all(|segment| segment.text.is_empty()) => return None,
+        (Cell::RichText(segments), _) => rich_text_el(segments, T::CHROME_SMALL, pal, pal.text_muted, false),
+        (Cell::Files(files), _) if files.is_empty() => return None,
+        (Cell::Files(files), _) => files_el(s, row_id, files, pal, true),
+        (Cell::Persons(names), _) if names.is_empty() => return None,
+        (Cell::Persons(names), _) => persons_el(names, T::CHROME_SMALL, pal, pal.text_muted, 18.0),
+        (Cell::Relations(relations), _) if relations.is_empty() => return None,
+        (Cell::Relations(relations), _) => relations_el(s, relations, T::CHROME_SMALL, pal, pal.text_muted, true),
+        (Cell::UniqueId(id), _) if id.is_empty() => return None,
+        (Cell::UniqueId(id), _) => text(id.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
         (Cell::Text(t), _) if t.is_empty() => return None,
         (Cell::Text(t), ColumnKind::Title) => text(t.clone()).font(T::CHROME).color(pal.text).truncate(),
         (Cell::Text(t), _) => text(t.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),

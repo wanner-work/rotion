@@ -195,7 +195,7 @@ fn aggregation_footer(
                 .px(CELL_PX)
                 .center_y();
             if let Some((_, aggregator)) = specs.iter().find(|(property, _)| property == &column.id)
-                && let Some(label) = aggregation_text(aggregator, &group.aggregations[column.id.as_str()])
+                && let Some(label) = aggregation_text(aggregator, column, &group.aggregations[column.id.as_str()])
             {
                 has_any = true;
                 cell = cell.child(
@@ -219,10 +219,21 @@ fn aggregation_footer(
 }
 
 /// "Sum 19" for a property aggregation result and its aggregator.
-fn aggregation_text(aggregator: &str, result: &Value) -> Option<String> {
+fn aggregation_text(aggregator: &str, column: &super::Column, result: &Value) -> Option<String> {
     let value = match &result["value"] {
         Value::Null => return None,
-        Value::Number(number) => format_number(number.as_f64()?),
+        Value::Number(number) => {
+            let number = number.as_f64()?;
+            let formatted_statistic = matches!(
+                aggregator,
+                "sum" | "average" | "average_with_empty" | "median" | "min" | "max" | "range"
+            );
+            if formatted_statistic && column.kind == super::ColumnKind::Number {
+                super::format::format_number_value(number, &column.number_format)
+            } else {
+                format_number(number)
+            }
+        }
         Value::String(text) => text.clone(),
         Value::Bool(flag) => if *flag { "Yes" } else { "No" }.to_owned(),
         other => other.to_string(),
@@ -276,6 +287,7 @@ fn format_number(value: f64) -> String {
 mod tests {
     use crate::state::AppState;
     use rune::{Env, Runtime};
+    use serde_json::json;
 
     fn runtime(view: &str, inline: bool) -> Runtime<AppState> {
         let mut s = AppState::default();
@@ -308,6 +320,31 @@ mod tests {
         assert!(sums.contains(&"Sum 19".to_owned()));
         assert!(sums.contains(&"Sum 10".to_owned()));
         assert!(sums.contains(&"Sum 3".to_owned()));
+    }
+
+    #[test]
+    fn aggregations_use_the_column_number_format() {
+        let mut column = super::super::Column {
+            id: "est~".into(),
+            name: "Estimate".into(),
+            kind: super::super::ColumnKind::Number,
+            width: 120.0,
+            options: Vec::new(),
+            number_format: "swiss_franc".into(),
+        };
+        assert_eq!(
+            super::aggregation_text("sum", &column, &json!({"value": 45000})),
+            Some("Sum CHF 45,000.00".to_owned())
+        );
+        column.number_format = "percent".into();
+        assert_eq!(
+            super::aggregation_text("average", &column, &json!({"value": 0.998})),
+            Some("Average 99.8%".to_owned())
+        );
+        assert_eq!(
+            super::aggregation_text("count", &column, &json!({"value": 6})),
+            Some("Count 6".to_owned())
+        );
     }
 
     #[test]

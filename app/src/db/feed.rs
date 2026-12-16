@@ -96,7 +96,7 @@ fn feed_card(
 
     let raw_title = super::row_title(&s.records, row_id);
     let empty_title = raw_title.trim().is_empty();
-    let title = if empty_title { "New page".to_owned() } else { raw_title };
+    let title = if empty_title { String::new() } else { raw_title };
     let title_row = row()
         .key(ctx.key(format!("feed-title-{row_id}")))
         .w_full()
