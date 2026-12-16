@@ -519,16 +519,11 @@ impl AppState {
                 // Page; once the record says it is a database, switch it to the DB view.
                 self.resolve_active_location();
                 // A database tab whose block just loaded can mount now.
-                if let Some(Location::Db(block_id)) = self.active_location() {
-                    if block_id == page_id && !self.db.contains_key(&block_id) {
-                        let view_id = crate::db::view_ids(&self.records, &block_id)
-                            .first()
-                            .cloned()
-                            .unwrap_or_default();
-                        if !view_id.is_empty() {
-                            self.start_db_query(&block_id, &view_id);
-                        }
-                    }
+                if let Some(Location::Db(block_id)) = self.active_location()
+                    && block_id == page_id
+                    && !self.db.contains_key(&block_id)
+                {
+                    self.begin_db_block(&block_id);
                 }
                 true
             }
@@ -874,6 +869,42 @@ impl AppState {
     }
 
     /// Queries every inline database on the page that has no state yet.
+    /// The remembered view of a database block when it still exists, else its first view:
+    /// (view index, view id).
+    pub fn preferred_db_view(&self, block_id: &str) -> Option<(usize, String)> {
+        let views = crate::db::view_ids(&self.records, block_id);
+        if views.is_empty() {
+            return None;
+        }
+        let index = self
+            .db_views
+            .get(block_id)
+            .and_then(|remembered| views.iter().position(|view| view == remembered))
+            .unwrap_or(0);
+        Some((index, views[index].clone()))
+    }
+
+    /// Persist the view selected for a database block locally (per block, not synced).
+    pub fn remember_db_view(&mut self, block_id: &str, view_id: &str) {
+        if self.db_views.get(block_id).is_some_and(|current| current == view_id) {
+            return;
+        }
+        self.db_views.insert(block_id.to_owned(), view_id.to_owned());
+        if let Some(store) = self.store.as_ref().map(|store| store.handle().clone()) {
+            store.kv_set("db_views", &serde_json::to_string(&self.db_views).unwrap_or_default());
+        }
+    }
+
+    /// Create the block's database state (if needed) on its remembered view and query it.
+    fn begin_db_block(&mut self, block_id: &str) -> bool {
+        let Some((index, view_id)) = self.preferred_db_view(block_id) else { return false };
+        if !self.db.contains_key(block_id) {
+            self.db.entry(block_id.to_owned()).or_default().view_index = index;
+        }
+        self.start_db_query(block_id, &view_id);
+        true
+    }
+
     /// Query a database view; its last known rows show at once (stale-while-revalidate).
     pub fn start_db_query(&mut self, block_id: &str, view_id: &str) {
         let cached = self.db_rows_cache.get(&format!("{block_id}:{view_id}")).cloned();
@@ -978,14 +1009,9 @@ impl AppState {
             self.sync.submit_sidebar_records(space_id, requests);
         }
         for block_id in crate::sidebar_tree::inline_dbs(&self.records, page_id) {
-            if self.db.contains_key(&block_id) {
-                continue;
+            if !self.db.contains_key(&block_id) {
+                self.begin_db_block(&block_id);
             }
-            let view_id = crate::db::view_ids(&self.records, &block_id).first().cloned().unwrap_or_default();
-            if view_id.is_empty() {
-                continue;
-            }
-            self.start_db_query(&block_id, &view_id);
         }
     }
 
@@ -1039,22 +1065,12 @@ impl AppState {
                 self.ensure_inline_dbs(&page_id);
             }
             Location::Db(block_id) => {
-                let view_id = self
-                    .records
-                    .get("block", block_id)
-                    .and_then(|record| record.value["view_ids"].as_array())
-                    .and_then(|views| views.first())
-                    .and_then(|view| view.as_str().map(str::to_owned))
-                    .unwrap_or_default();
-                if view_id.is_empty() {
+                if self.preferred_db_view(block_id).is_none() {
                     // The block's records are not loaded yet; the page load
                     // below brings them, and apply_job re-runs this.
                     self.sync.submit_load_page(block_id);
-                } else {
-                    if !self.db.contains_key(block_id) {
-                        let (block_id, view_id) = (block_id.clone(), view_id.clone());
-                        self.start_db_query(&block_id, &view_id);
-                    }
+                } else if !self.db.contains_key(block_id) {
+                    self.begin_db_block(block_id);
                 }
             }
         }

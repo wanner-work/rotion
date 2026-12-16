@@ -414,7 +414,13 @@ pub fn resize_database_column(
     if let Some(entry) = properties.iter_mut().find(|entry| entry["property"] == property) {
         entry["width"] = json!(width);
     } else {
-        properties.push(json!({"property":property, "visible":true, "width":width}));
+        let title = map.table("collection").any(|(_, collection)| collection.value["schema"][property]["type"] == "title");
+        let entry = json!({"property":property, "visible":true, "width":width});
+        if title {
+            properties.insert(0, entry);
+        } else {
+            properties.push(entry);
+        }
     }
     build(map, ctx, "CollectionView.resizeColumn", vec![
         Operation::new(pointer, &["format"], "update", json!({"table_properties":properties})),

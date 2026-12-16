@@ -881,10 +881,7 @@ fn tab_icon(s: &AppState, index: usize, pal: &'static Pal) -> Option<El> {
 }
 
 pub fn page_icon(s: &AppState, location: &Location) -> Option<String> {
-    s.records
-        .get("block", location.page_id())
-        .and_then(|record| record.value["format"]["page_icon"].as_str())
-        .map(str::to_owned)
+    crate::db::collection_icon(&s.records, location.page_id())
 }
 
 pub fn tab_title(s: &AppState, index: usize) -> String {

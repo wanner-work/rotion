@@ -886,3 +886,23 @@ fn covers_requires_every_item_marker_and_deletion() {
     assert!(deleted.covers(&new));
     assert!(!new.covers(&deleted), "a copy that still shows a deleted character is older");
 }
+
+#[test]
+fn linked_collection_views_use_the_collection_name_and_icon() {
+    let map = RecordMap::from_response(json!({"recordMap": {
+        "block": {
+            "db": {"value": {"value": {
+                "id": "db", "type": "collection_view", "version": 1,
+                "collection_id": "col", "view_ids": ["view"],
+            }}},
+        },
+        "collection": {
+            "col": {"value": {"value": {
+                "id": "col", "version": 1,
+                "name": [["Ankündigungen"]], "icon": "📣", "parent_id": "elsewhere",
+            }}},
+        },
+    }}));
+    assert_eq!(map.display_title("db"), "Ankündigungen");
+    assert_eq!(map.collection("col").and_then(|collection| collection.icon()), Some("📣"));
+}

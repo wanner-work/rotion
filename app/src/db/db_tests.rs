@@ -203,17 +203,20 @@ fn column_resize_preserves_view_settings_and_round_trips_undo() {
     let action = resize_database_column(&records, &ctx, "view-1", "title", 420.0).unwrap();
     assert_eq!(action.transaction.operations.len(), 1);
     action.apply(&mut records).unwrap();
-    assert_eq!(columns(&records, "db-1", "view-1")[0].width, 420.0);
+    let width_of = |records: &RecordMap, id: &str| {
+        columns(records, "db-1", "view-1").into_iter().find(|column| column.id == id).unwrap().width
+    };
+    assert_eq!(width_of(&records, "title"), 420.0);
     let properties = records.get("collection_view", "view-1").unwrap().value["format"]["table_properties"].as_array().unwrap();
     let old_properties = before["format"]["table_properties"].as_array().unwrap();
-    assert_eq!(&properties[..old_properties.len()], old_properties);
-    assert_eq!(properties.last().unwrap()["property"], "title");
+    assert_eq!(properties[0]["property"], "title");
+    assert_eq!(&properties[1..], old_properties);
     records.apply_operations(&action.inverse).unwrap();
     assert_eq!(records.get("collection_view", "view-1").unwrap().value, before);
 
     let action = resize_database_column(&records, &ctx, "view-1", "S:t", 220.0).unwrap();
     action.apply(&mut records).unwrap();
-    assert_eq!(columns(&records, "db-1", "view-1")[1].width, 220.0);
+    assert_eq!(width_of(&records, "S:t"), 220.0);
     let saved = records.get("collection_view", "view-1").unwrap().value["format"]["table_properties"].as_array().unwrap();
     assert_eq!(saved.len(), old_properties.len());
     assert_eq!(saved[1], old_properties[1]);
@@ -223,5 +226,43 @@ fn column_resize_preserves_view_settings_and_round_trips_undo() {
     }
     let action = resize_database_column(&records, &ctx, "view-1", "S:t", -10.0).unwrap();
     action.apply(&mut records).unwrap();
-    assert_eq!(columns(&records, "db-1", "view-1")[1].width, 60.0);
+    assert_eq!(width_of(&records, "S:t"), 60.0);
+}
+
+#[test]
+fn table_property_order_and_visibility_are_respected_including_title() {
+    let mut records = db_records();
+    records
+        .apply_operations(&[notion_model::Operation::new(
+            notion_model::Pointer::new("collection_view", "view-1", None),
+            &["format"],
+            "update",
+            json!({"table_properties": [
+                {"property": "n", "visible": true, "width": 100},
+                {"property": "S:t", "visible": false, "width": 140},
+                {"property": "title", "visible": true, "width": 300},
+                {"property": "d", "visible": true, "width": 120},
+            ]}),
+        )])
+        .unwrap();
+    let columns = columns(&records, "db-1", "view-1");
+    let ids: Vec<_> = columns.iter().map(|column| column.id.as_str()).collect();
+    assert_eq!(ids, ["n", "title", "d"]);
+    assert_eq!(columns[0].width, 100.0);
+    assert_eq!(columns[1].width, 300.0);
+    assert_eq!(columns[1].kind, ColumnKind::Title);
+    assert_eq!(columns[2].width, 120.0);
+}
+
+#[test]
+fn linked_view_title_is_the_collection_name_with_its_icon() {
+    let mut records = db_records();
+    records
+        .apply_operations(&[notion_model::Operation::update(
+            notion_model::Pointer::new("collection", "col-1", None),
+            json!({"icon": "📣"}),
+        )])
+        .unwrap();
+    assert_eq!(records.display_title("db-1"), "Tasks");
+    assert_eq!(collection_icon(&records, "db-1").as_deref(), Some("📣"));
 }

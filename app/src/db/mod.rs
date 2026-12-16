@@ -221,43 +221,53 @@ pub fn view_ids(records: &RecordMap, block_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The columns of one view: schema order filtered by the view's visible
-/// table_properties, title first.
+/// The columns of one view: the view's table_properties order and visibility, with the
+/// title property first only when the stored list does not mention it (older records).
 pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column> {
     let Some(collection_id) = collection_id(records, block_id) else { return Vec::new() };
     let Some(collection) = records.get("collection", &collection_id) else { return Vec::new() };
     let schema = collection.value["schema"].as_object().cloned().unwrap_or_default();
     let view = records.get("collection_view", view_id);
-    let properties = view
+    let stored = view
         .and_then(|view| view.value["format"]["table_properties"].as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut columns: Vec<Column> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    // The title property comes from the schema type, not table_properties.
-    for (id, spec) in &schema {
-        if spec["type"].as_str() == Some("title") {
-            columns.push(Column {
-                id: id.clone(),
-                name: spec["name"].as_str().unwrap_or("Name").to_owned(),
-                kind: ColumnKind::Title,
-                width: properties.iter().find(|p| p["property"] == id.as_str())
-                    .and_then(|p| p["width"].as_f64()).unwrap_or(280.0).clamp(60.0, 2000.0) as f32,
-                options: Vec::new(),
-                number_format: String::new(),
-            });
-            seen.push(id.clone());
-            break;
-        }
-    }
+        .cloned();
+    let title_id = schema
+        .iter()
+        .find(|(_, spec)| spec["type"].as_str() == Some("title"))
+        .map(|(id, _)| id.clone());
     // A view without a stored column list shows every property, sorted by name like Notion.
-    let properties = if view.is_some_and(|view| view.value["format"]["table_properties"].is_array()) {
-        properties
-    } else {
-        let mut all: Vec<(&String, &Value)> = schema.iter().filter(|(_, spec)| spec["type"].as_str() != Some("title")).collect();
-        all.sort_by_key(|(_, spec)| spec["name"].as_str().unwrap_or_default().to_lowercase());
-        all.into_iter().map(|(id, _)| serde_json::json!({"property": id, "visible": true})).collect()
+    let properties = match stored {
+        Some(properties) => properties,
+        None => {
+            let mut all: Vec<(&String, &Value)> =
+                schema.iter().filter(|(_, spec)| spec["type"].as_str() != Some("title")).collect();
+            all.sort_by_key(|(_, spec)| spec["name"].as_str().unwrap_or_default().to_lowercase());
+            all.into_iter().map(|(id, _)| serde_json::json!({"property": id, "visible": true})).collect()
+        }
     };
+    let title_listed = title_id.as_ref().is_some_and(|title| {
+        properties.iter().any(|property| property["property"].as_str() == Some(title.as_str()))
+    });
+    let width_of = |property: &Value, spec: &Value| {
+        let fallback = if spec["type"].as_str() == Some("title") { 280.0 } else { 180.0 };
+        property["width"].as_f64().unwrap_or(fallback).clamp(60.0, 2000.0) as f32
+    };
+    let mut columns = Vec::new();
+    let mut seen = Vec::new();
+    // Title columns always exist; only legacy views leave the title out of table_properties.
+    if let Some(title) = title_id.as_ref().filter(|_| !title_listed)
+        && let Some(spec) = schema.get(title)
+    {
+        columns.push(Column {
+            id: title.clone(),
+            name: spec["name"].as_str().unwrap_or("Name").to_owned(),
+            kind: ColumnKind::Title,
+            width: 280.0,
+            options: Vec::new(),
+            number_format: String::new(),
+        });
+        seen.push(title.clone());
+    }
     for property in &properties {
         let Some(id) = property["property"].as_str() else { continue };
         let visible = property["visible"].as_bool().unwrap_or(true);
@@ -265,10 +275,22 @@ pub fn columns(records: &RecordMap, block_id: &str, view_id: &str) -> Vec<Column
             continue;
         }
         let Some(spec) = schema.get(id) else { continue };
-        columns.push(column_of(id, spec, property["width"].as_f64().unwrap_or(180.0).clamp(60.0, 2000.0) as f32));
+        columns.push(column_of(id, spec, width_of(property, spec)));
         seen.push(id.to_owned());
     }
     columns
+}
+
+/// The database icon of a collection_view / collection_view_page block: the block's own
+/// page icon or the collection's icon.
+pub fn collection_icon(records: &RecordMap, block_id: &str) -> Option<String> {
+    let block = records.get("block", block_id)?;
+    let own = block.value["format"]["page_icon"].as_str().filter(|icon| !icon.is_empty());
+    own.map(str::to_owned).or_else(|| {
+        collection_id(records, block_id)
+            .and_then(|id| records.get("collection", &id))
+            .and_then(|collection| notion_model::Collection(collection).icon().map(str::to_owned))
+    })
 }
 
 /// A column for one schema property.

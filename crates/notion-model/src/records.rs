@@ -173,13 +173,7 @@ impl RecordMap {
                 })
             });
             if let Some(record) = collection_id.as_deref().and_then(|c| self.get("collection", c)) {
-                let name = Collection(record).name();
-                // A linked view (the collection lives elsewhere) is called "View of <name>" in Notion.
-                let owned_here = record.value["parent_id"].as_str() == Some(id);
-                if block.block_type() == "collection_view" && !owned_here && !name.is_empty() {
-                    return format!("View of {name}");
-                }
-                return name;
+                return Collection(record).name();
             }
         }
         own
@@ -267,6 +261,12 @@ pub struct Collection<'a>(pub &'a Record);
 impl<'a> Collection<'a> {
     pub fn schema(self) -> Option<&'a serde_json::Map<String, Value>> { self.0.value["schema"].as_object() }
     pub fn name(self) -> String { title(&self.0.value["name"]) }
+    pub fn icon(self) -> Option<&'a str> {
+        self.0.value["icon"]
+            .as_str()
+            .filter(|icon| !icon.is_empty())
+            .or_else(|| self.0.value["format"]["page_icon"].as_str().filter(|icon| !icon.is_empty()))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

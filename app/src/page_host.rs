@@ -85,32 +85,65 @@ pub fn entry_properties(s: &AppState, page_id: &str) -> Option<El> {
     crate::db::properties::page_properties(s, page_id, pal)
 }
 
-/// Database title like Notion: the collection's name (database blocks carry no title of their own).
+/// Database title like Notion: the database icon and collection name (database blocks
+/// carry no title of their own; a custom block title wins when present).
 fn db_title(s: &AppState, block_id: &str, pal: &'static Pal, size: f32) -> El {
     let name = s.records.display_title(block_id);
     let name = if name.is_empty() { "New page".to_owned() } else { name };
-    row().w_full().child(
-        text(name)
-            .font(rune::TextStyle::new(size, 700.0).lh(size * 1.25))
-            .color(pal.text),
-    )
+    let icon = crate::db::collection_icon(&s.records, block_id);
+    let icon = icon.map(|icon| {
+        let emoji = icon.chars().any(|c| (c as u32) >= 0x2000) && !icon.chars().any(char::is_whitespace);
+        if emoji {
+            text(icon)
+                .font(rune::TextStyle::new(size * 0.95, 400.0).lh(size * 1.25))
+                .color(pal.text)
+        } else {
+            crate::icon_view::page(s, Some(&icon), block_id, pal, size)
+        }
+    });
+    row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .children(icon)
+        .child(
+            text(name)
+                .font(rune::TextStyle::new(size, 700.0).lh(size * 1.25))
+                .color(pal.text),
+        )
 }
 
 /// Inline database (`collection_view` block inside a page): the same table view as a
-/// full-page database, with the database title above it, as in Notion.
+/// full-page database, with the database title above it, as in Notion. Top-level inline
+/// databases may use the page's full width (beyond the text column) and scroll sideways.
 fn inline_db(s: &AppState, block_id: &str) -> Option<El> {
     let pal = INLINE_PAL.with(|cell| cell.get())?;
     let hide_title = s
         .records
         .get("block", block_id)
         .is_some_and(|r| r.value["format"]["hide_inline_collection_name"].as_bool() == Some(true));
-    Some(
-        col()
-            .w_full()
-            .gap(6.0)
-            .children((!hide_title).then(|| db_title(s, block_id, pal, 20.0)))
-            .child(crate::db::view::db_view_inline(s, block_id, pal)),
-    )
+    let content = col()
+        .w_full()
+        .gap(6.0)
+        .children((!hide_title).then(|| db_title(s, block_id, pal, 20.0)))
+        .child(crate::db::view::db_view_inline(s, block_id, pal));
+    let page_id = s.current_page().unwrap_or_default();
+    let top_level = s.records.get("block", block_id).is_some_and(|record| {
+        record.value["parent_id"].as_str() == Some(page_id)
+            && record.value["parent_table"].as_str().is_none_or(|table| table == "block")
+    });
+    let viewport = s.tabs.active_tab().map_or(0.0, |tab| tab.editor.viewport_width());
+    if !top_level || viewport <= 0.0 {
+        return Some(content);
+    }
+    let column = notion_editor::page_content_width(&s.records, page_id, viewport);
+    let full = (viewport - 2.0 * EditorMetrics::SIDE_PADDING).max(column);
+    let extra = full - column;
+    if extra <= 0.5 {
+        Some(content)
+    } else {
+        Some(content.ml(-extra / 2.0).w(full).min_w(full))
+    }
 }
 
 fn loading(pal: &'static Pal) -> El {

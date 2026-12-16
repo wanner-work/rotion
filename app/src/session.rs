@@ -127,6 +127,7 @@ impl AppState {
         self.parked_tabs.clear();
         self.sidebar = crate::sidebar_tree::Sidebar::default();
         self.db.clear();
+        self.db_views.clear();
         self.wq.step(crate::sync::WqEvent::Logout);
         self.sync.disconnect();
         // Wipe keychain + store off the UI thread.
@@ -165,6 +166,11 @@ impl AppState {
             && let Ok(cache) = serde_json::from_str(&json)
         {
             self.db_rows_cache = cache;
+        }
+        if let Some(json) = data.db_views_json
+            && let Ok(views) = serde_json::from_str(&json)
+        {
+            self.db_views = views;
         }
         // Tabs: the last workspace comes back with its own strip, the others wait in
         // `parked_tabs`. A legacy strip is adopted by whichever workspace ends up active
@@ -518,6 +524,7 @@ fn load_startup(session: Session) -> AppEvent {
     let tabs_json = handle.kv_get("tabs").ok().flatten();
     let tabs_by_space_json = handle.kv_get(crate::state::TABS_BY_SPACE).ok().flatten();
     let db_rows_json = handle.kv_get("db_rows").ok().flatten();
+    let db_views_json = handle.kv_get("db_views").ok().flatten();
     let toggles = handle.toggle_all().unwrap_or_default();
     let pending = handle.pending_queue().unwrap_or_default().into_iter()
         .filter_map(|row| serde_json::from_str(&row.tx_json).ok()).collect();
@@ -535,6 +542,7 @@ fn load_startup(session: Session) -> AppEvent {
         tabs_by_space_json,
         active_space,
         db_rows_json,
+        db_views_json,
         toggles,
         pending,
     }))

@@ -52,6 +52,8 @@ pub struct StartupData {
     pub active_space: Option<String>,
     /// Cached database query results (row ids per view), see `db_rows_cache`.
     pub db_rows_json: Option<String>,
+    /// Last selected database view per block, see `db_views`.
+    pub db_views_json: Option<String>,
     pub toggles: Vec<notion_store::ToggleEntry>,
     pub pending: Vec<serde_json::Value>,
 }
@@ -182,6 +184,9 @@ pub struct AppState {
     /// Last known rows per database view ("block:view"), persisted, so a database shows its
     /// rows at once after a restart while the query refreshes them.
     pub db_rows_cache: FxHashMap<String, Vec<String>>,
+    /// Last selected view per database block (block id -> view id), persisted locally so
+    /// inline databases reopen on the view the user left them on.
+    pub db_views: FxHashMap<String, String>,
     /// Pages already prefetched from a sidebar hover this session.
     pub prefetched: FxHashSet<String>,
     /// App-clock time of each page's last full load (stale-while-revalidate on open).

@@ -110,6 +110,7 @@ pub(crate) fn select_view(s: &mut AppState, block_id: &str, view_id: &str, index
         state.rows.clear();
         state.reset_paging();
     }
+    s.remember_db_view(block_id, view_id);
     s.start_db_query(block_id, view_id);
     tx.instant();
 }
@@ -479,5 +480,24 @@ mod tests {
                 assert!(rect[0] + rect[2] <= new_left, "tab {i} stays left of New");
             }
         }
+    }
+
+    #[test]
+    fn selected_view_is_remembered_per_block_in_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = runtime();
+        rt.update(|s, _| s.store = Some(notion_store::Store::open(dir.path()).unwrap()));
+        tap(&mut rt, "db-view-more");
+        assert_eq!(rt.state.db_views.get("db-pt"), None);
+        tap(&mut rt, "db-view-menu-12");
+        assert_eq!(rt.state.db_views.get("db-pt").map(String::as_str), Some("v-table-grouped"));
+        let store = rt.state.store.as_ref().unwrap().handle().clone();
+        store.flush().unwrap();
+        let json = store.kv_get("db_views").unwrap().unwrap();
+        let saved: std::collections::BTreeMap<String, String> = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved.get("db-pt").map(String::as_str), Some("v-table-grouped"));
+        // Reopening the page without cached database state restores the remembered view.
+        rt.update(|s, _| s.db.clear());
+        assert_eq!(rt.state.preferred_db_view("db-pt"), Some((12, "v-table-grouped".to_owned())));
     }
 }
