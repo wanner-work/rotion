@@ -8,6 +8,7 @@ pub mod properties;
 pub mod properties_scene;
 pub mod resize;
 pub mod results;
+mod values;
 pub mod chrome;
 pub mod board;
 pub mod gallery;
@@ -483,6 +484,11 @@ pub fn set_today(date: chrono::NaiveDate) {
     TODAY_OVERRIDE.store(date_day(date), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether scenes or tests pinned today's date.
+pub(super) fn is_today_pinned() -> bool {
+    TODAY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) != i64::MIN
+}
+
 /// Days since 1970-01-01.
 pub fn date_day(date: chrono::NaiveDate) -> i64 {
     date.signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days()
@@ -540,6 +546,12 @@ pub fn row_title(records: &RecordMap, row_id: &str) -> String {
 /// One row's cell for a column.
 pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
     let Some(row) = records.get("block", row_id) else { return Cell::Text(String::new()) };
+    if let Some(spec) = row_property_spec(records, row, &column.id) {
+        match spec["type"].as_str() {
+            Some("relation" | "formula" | "rollup") => return values::computed_cell(records, row_id, &column.id, spec),
+            _ => {}
+        }
+    }
     let segments = row.value["properties"][&column.id].as_array().cloned().unwrap_or_default();
     match column.kind {
         ColumnKind::Checkbox => Cell::Checkbox(segments.iter().any(|s| s[0].as_str() == Some("Yes"))),
@@ -609,6 +621,11 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
         }
         _ => Cell::Text(plain_text(&segments)),
     }
+}
+
+fn row_property_spec<'a>(records: &'a RecordMap, row: &notion_model::Record, property: &str) -> Option<&'a Value> {
+    let collection = row.value["parent_id"].as_str()?;
+    records.get("collection", collection)?.value["schema"].get(property)
 }
 
 fn option_label(raw: &str, column: &Column) -> (String, String) {

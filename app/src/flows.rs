@@ -479,6 +479,9 @@ impl AppState {
                 if self.resolve_active_location() {
                     self.open_current_page(tx);
                 }
+                if merged > 0 {
+                    self.ensure_visible_db_value_records();
+                }
                 self.fetch_missing_sidebar_records();
                 // The private placeholder can arrive after the joined teams.
                 if self.current_page().is_some_and(|id| blocks.iter().any(|block| block == id)) {
@@ -542,6 +545,7 @@ impl AppState {
                     if let Some(page_id) = self.current_page().map(str::to_owned) {
                         self.ensure_inline_dbs(&page_id);
                     }
+                    self.ensure_visible_db_value_records();
                 }
                 if self.resolve_active_location() {
                     self.open_current_page(tx);
@@ -599,6 +603,7 @@ impl AppState {
                         self.remember_db_rows(&block_id, &view_id, rows);
                     }
                 }
+                self.ensure_db_value_records(&block_id);
                 merged > 0 || has_rows
             }
         }

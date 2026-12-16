@@ -163,6 +163,38 @@ fn users_relations_multiselect_and_system_authors_resolve_without_invented_names
 }
 
 #[test]
+fn formulas_rollups_and_relations_resolve_in_page_properties() {
+    let mut value = fixture();
+    let schema = &mut value["recordMap"]["collection"]["property-lab"]["value"]["schema"];
+    schema["amount"] = json!({"name":"Amount","type":"number"});
+    schema["related"] = json!({"name":"Related","type":"relation","collection_id":"tasks"});
+    schema["doubled"] = json!({"name":"Doubled","type":"formula","formula2":{"code":[
+        ["‣", [["fpp", {"collection":{"id":"property-lab"},"property":"amount"}]]],
+        [" * 2"]
+    ],"result_type":{"type":"number"}}});
+    schema["points"] = json!({"name":"Points","type":"rollup","aggregation":"sum","relation_property":"related","target_property":"est","target_property_type":"number"});
+    let visibility = &mut value["recordMap"]["collection"]["property-lab"]["value"]["format"]["property_visibility"];
+    visibility.as_array_mut().unwrap().push(json!({"property":"doubled","visibility":"show"}));
+    visibility.as_array_mut().unwrap().push(json!({"property":"points","visibility":"show"}));
+    value["recordMap"]["collection"]["tasks"] = json!({"value":{"id":"tasks","version":1,"schema":{
+        "title":{"name":"Name","type":"title"},
+        "est":{"name":"Estimate","type":"number"}
+    }}});
+    let raw = &mut value["recordMap"]["block"]["property-page"]["value"]["properties"];
+    raw["amount"] = json!([["10"]]);
+    raw["related"] = json!([["‣", [["p", "task-a"]]]]);
+    value["recordMap"]["block"]["task-a"] = json!({"value":{
+        "id":"task-a","type":"page","version":1,"parent_id":"tasks","parent_table":"collection",
+        "properties":{"title":[["Erste Aufgabe"]],"est":[["7"]]}
+    }});
+    let properties = properties(value);
+    let get = |id: &str| &properties.iter().find(|p| p.column.id == id).unwrap().value;
+    assert_eq!(get("doubled"), &Cell::Number("20".into()));
+    assert_eq!(get("points"), &Cell::Number("7".into()));
+    assert_eq!(get("related"), &Cell::Text("Erste Aufgabe".into()));
+}
+
+#[test]
 fn ordinary_pages_do_not_get_properties() {
     assert!(page_property_values(&RecordMap::from_response(fixture()), "property-body").is_none());
 }

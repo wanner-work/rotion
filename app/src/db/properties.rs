@@ -265,15 +265,7 @@ pub fn property_cell(records: &RecordMap, page_id: &str, column: &Column, spec: 
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
-        "relation" => Cell::Text(
-            annotations()
-                .filter(|a| a[0] == "p")
-                .filter_map(|a| a[1].as_str())
-                .filter(|id| records.get("block", id).is_some())
-                .map(|id| records.display_title(id))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
+        "relation" => super::values::relation_cell(records, page_id, &column.id),
         "multi_select" => Cell::Pills(
             raw.as_array()
                 .into_iter()
@@ -285,11 +277,7 @@ pub fn property_cell(records: &RecordMap, page_id: &str, column: &Column, spec: 
                 .collect(),
         ),
         "url" => Cell::Url(super::cell(records, page_id, column).sort_text()),
-        "formula" | "rollup" => {
-            // Only actual stored scalar results; no evaluation of schema expressions.
-            let plain = super::cell(records, page_id, column).sort_text();
-            Cell::Text(if plain == "‣" { String::new() } else { plain })
-        }
+        "formula" | "rollup" => super::values::computed_cell(records, page_id, &column.id, spec),
         _ => super::cell(records, page_id, column),
     }
 }
@@ -513,6 +501,10 @@ impl AppState {
                 .filter(|id| self.records.get("notion_user", id).is_none())
                 .map(|id| ("notion_user", id)),
         );
+        missing.extend(super::values::missing_value_records(
+            &self.records,
+            &[page_id.to_owned()],
+        ));
         let requests: Vec<_> = missing
             .into_iter()
             .filter(|(table, id)| {
