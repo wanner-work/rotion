@@ -628,7 +628,7 @@ fn cell_lines(cell: &[Segment], p: &Pal, ink: rune::Color, typography: PageTypog
     let mut at = 0;
     for line in &lines {
         let len: usize = line.iter().map(|s| s.text.len()).sum();
-        let content = rich_text(line, " ", typography.style("text"), p).text_highlights(marks.iter().filter_map(|&(start, end, current)| {
+        let content = rich_text_word(line, " ", typography.style("text"), p).text_highlights(marks.iter().filter_map(|&(start, end, current)| {
             let (start, end) = (start.max(at), end.min(at + len));
             (start < end).then(|| super::find::highlight(start - at..end - at, current, p))
         }));

@@ -658,6 +658,7 @@ pub(super) fn aggregation_footer(
 }
 
 /// "SUM 19" for one property aggregation result, using the column's number format.
+#[cfg(test)]
 pub(super) fn aggregation_text(aggregator: &str, column: &super::Column, result: &Value) -> Option<String> {
     let value = aggregation_result_text(result, aggregator, &column.number_format)?;
     Some(format!("{} {value}", aggregator_label(aggregator)))
@@ -690,7 +691,13 @@ fn cell_empty(cell: &Cell) -> bool {
 
 fn cell_number(cell: &Cell) -> Option<f64> {
     match cell {
-        Cell::Number(raw) | Cell::Text(raw) | Cell::Date(raw) | Cell::Url(raw) | Cell::UniqueId(raw) => {
+        // Number cells hold the formatted text ("CHF 1,000.00", "42%"), so read the digits back.
+        Cell::Number(raw) => {
+            let digits: String = raw.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-')).collect();
+            let number = digits.parse::<f64>().ok()?;
+            Some(if raw.trim_end().ends_with('%') { number / 100.0 } else { number })
+        }
+        Cell::Text(raw) | Cell::Date(raw) | Cell::Url(raw) | Cell::UniqueId(raw) => {
             raw.trim().replace(',', "").parse::<f64>().ok()
         }
         Cell::RichText(segments) => segments
@@ -1012,7 +1019,7 @@ mod tests {
         let elements = rt.elements();
         let number = elements
             .iter()
-            .find(|element| element.text.as_deref() == Some("1000"))
+            .find(|element| element.text.as_deref() == Some("1,000"))
             .expect("number cell text");
         let right = number.rect[0] + number.rect[2];
         assert!(right <= cell[0] + cell[2] - CELL_PX + 1.0, "text {number:?} cell {cell:?}");

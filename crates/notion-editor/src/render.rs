@@ -1149,7 +1149,12 @@ fn display_preedit(parts: &[Segment], start: usize, end: usize, preedit: &str) -
     out
 }
 fn rich_text(parts: &[Segment], placeholder: &str, style: rune::TextStyle, p: &Pal) -> El {
-    rich_text_wrapped(parts, placeholder, style, p, true)
+    rich_text_with(parts, placeholder, style, p, Wrapping::Anywhere)
+}
+/// Rich text that wraps only at word boundaries, letting an overlong word overflow
+/// instead of breaking inside it (simple table cells keep header words on one line).
+fn rich_text_word(parts: &[Segment], placeholder: &str, style: rune::TextStyle, p: &Pal) -> El {
+    rich_text_with(parts, placeholder, style, p, Wrapping::Word)
 }
 fn rich_text_wrapped(
     parts: &[Segment],
@@ -1157,6 +1162,20 @@ fn rich_text_wrapped(
     style: rune::TextStyle,
     p: &Pal,
     wrap: bool,
+) -> El {
+    rich_text_with(parts, placeholder, style, p, if wrap { Wrapping::Anywhere } else { Wrapping::None })
+}
+enum Wrapping {
+    None,
+    Word,
+    Anywhere,
+}
+fn rich_text_with(
+    parts: &[Segment],
+    placeholder: &str,
+    style: rune::TextStyle,
+    p: &Pal,
+    wrapping: Wrapping,
 ) -> El {
     let (content, spans, empty) = text_data(parts, placeholder, p);
     let mut at = 0;
@@ -1172,10 +1191,10 @@ fn rich_text_wrapped(
         .strikes(strikes)
         .font(style)
         .color(if empty { p.text_faint } else { p.text });
-    if wrap {
-        text.wrap_anywhere().grow(1.0).shrink()
-    } else {
-        text.nowrap()
+    match wrapping {
+        Wrapping::Anywhere => text.wrap_anywhere().grow(1.0).shrink(),
+        Wrapping::Word => text.wrap().grow(1.0).shrink(),
+        Wrapping::None => text.nowrap(),
     }
 }
 pub(crate) fn block_menu_overlay<S: 'static>(
