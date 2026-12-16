@@ -41,7 +41,6 @@ mod titlebar;
 mod toasts;
 mod toc_scene;
 mod updater;
-mod whats_new;
 mod windows;
 mod writes;
 

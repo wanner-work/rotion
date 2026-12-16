@@ -53,7 +53,6 @@ fn all_scenes() -> Vec<(&'static str, fn(&mut AppState))> {
         ("showcase-toggle", crate::showcase_scene::toggle_closed),
         ("move-prompt-dark-error", move_prompt_error),
         ("update-ready", update_ready),
-        ("whats-new", whats_new),
         ("images", crate::image_blocks::scene::page),
         ("images-wide", crate::image_blocks::scene::wide),
         ("image-viewer", crate::image_blocks::scene::viewer),
@@ -126,12 +125,6 @@ fn shell(s: &mut AppState) {
 fn update_ready(s: &mut AppState) {
     install_world(s);
     s.updater.status = crate::updater::Status::Ready { version: "0.6.3".into() };
-}
-
-/// The "What's new" dialog after an update, over the shell.
-fn whats_new(s: &mut AppState) {
-    install_world(s);
-    s.updater.whats_new.releases = Some(crate::whats_new::sample());
 }
 
 fn many_tabs(s: &mut AppState) {

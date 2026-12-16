@@ -29,7 +29,6 @@ use sha2::{Digest as _, Sha256};
 pub mod mac;
 #[cfg(target_os = "macos")]
 pub mod move_app;
-pub mod notes;
 
 /// The GitHub repository releases are published to.
 pub const REPO: &str = "wanner-work/rotion";
