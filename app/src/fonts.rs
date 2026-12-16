@@ -13,11 +13,13 @@ pub fn prepare_editor_fonts() {
     });
 }
 
+// The mono italic face shares .SF NS Mono's family metadata and shadows the upright
+// face in Parley's query, making all code italic. Load only the upright mono face;
+// Parley synthesises oblique mono where an italic mono span really asks for it.
 const EDITOR_FONTS: &[&str] = &[
     "/System/Library/Fonts/SFNS.ttf",
     "/System/Library/Fonts/SFNSItalic.ttf",
     "/System/Library/Fonts/SFNSMono.ttf",
-    "/System/Library/Fonts/SFNSMonoItalic.ttf",
 ];
 
 #[cfg(test)]

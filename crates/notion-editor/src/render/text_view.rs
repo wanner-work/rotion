@@ -101,7 +101,8 @@ pub(super) fn editable_text<S: 'static>(
 ) -> El {
     let text_key = format!("text-{}", r.id);
     let is_text = is_text_kind(&r.kind);
-    let mut content = rich_text(&r.segments, placeholder, style, p).key(text_key.clone());
+    let nowrap = r.kind == "code" && !r.code_wrap;
+    let mut content = rich_text_wrapped(&r.segments, placeholder, style, p, !nowrap).key(text_key.clone());
     let ink = if r.block_color != "default" && !r.block_color.ends_with("_background") {
         Some(r.block_color.as_str())
     } else {
@@ -138,7 +139,13 @@ pub(super) fn editable_text<S: 'static>(
             .on_drag(text_drag(&r.id, document_key, lens))
             .on_middle_press(text_middle_press(&r.id, lens));
     }
-    let mut wrapper = row().grow(1.0).shrink().child(content);
+    // Code blocks without code_wrap keep their natural line width inside a horizontal
+    // scroller; wrapping text fills the remaining line instead.
+    let mut wrapper = if nowrap {
+        row().child(content)
+    } else {
+        row().grow(1.0).shrink().child(content)
+    };
     if let (Some((_, focus)), Some(layout)) = (selected, layout) {
         let rect = layout.view().caret(
             model_to_display(r, focus),

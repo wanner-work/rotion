@@ -93,6 +93,10 @@ struct Row {
     table: Option<table_view::Table>,
     block_color: String,
     language: String,
+    /// Code blocks wrap long lines only when `format.code_wrap` is set (Notion).
+    code_wrap: bool,
+    /// A code block's `properties.caption` rich text, shown beneath the panel.
+    caption: String,
     page_target: Option<String>,
     /// A breadcrumb block's page path, ancestors first.
     crumbs: Vec<Crumb>,
@@ -464,6 +468,15 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
     }
     let table = table_view::data(block, records);
     let language = block.properties()["language"][0][0].as_str().unwrap_or("Plain text").to_owned();
+    let code_wrap = block.format()["code_wrap"].as_bool() == Some(true);
+    let caption = if block.block_type() == "code" {
+        notion_model::parse_segments(&block.properties()["caption"])
+            .into_iter()
+            .map(|part| part.text)
+            .collect()
+    } else {
+        String::new()
+    };
     match block.block_type() {
         "code" => code_view::highlight(&mut segments, &mut source_lengths, &language),
         // A done to-do is struck through, like Notion.
@@ -501,6 +514,8 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .unwrap_or("default")
             .to_owned(),
         language,
+        code_wrap,
+        caption,
         page_target: target,
         crumbs: if block.block_type() == "breadcrumb" {
             breadcrumb_crumbs(records, block)
@@ -944,21 +959,54 @@ fn text_data(parts: &[Segment], placeholder: &str, p: &Pal) -> (String, Vec<Span
         let start = content.len();
         content.push_str(&part.text);
         let end = content.len();
+        // Resolve marks independently of their wire order: Notion stores foreground
+        // and background colours as separate marks, and code combines with either.
+        let mut code = false;
+        let mut page_mention = false;
+        let mut muted_mention = false;
+        let mut foreground = None;
+        let mut background = None;
+        for mark in &part.marks {
+            match mark {
+                Mark::Code => code = true,
+                Mark::Color(name) if name.ends_with("_background") => {
+                    background = Some((p.notion_color(name), 0.0));
+                }
+                Mark::Color(name) => foreground = Some(p.notion_color(name)),
+                Mark::Page { .. } => page_mention = true,
+                Mark::User(_) | Mark::Date(_) => muted_mention = true,
+                _ => {}
+            }
+        }
         let mut span = Span::new(start, end);
         for mark in &part.marks {
             span = match mark {
                 Mark::Bold => span.bold(),
                 Mark::Italic => span.italic(),
                 Mark::Underline | Mark::Link(_) => span.underline(p.text_muted),
-                Mark::Code => span.mono().bg(p.hover, 2.0),
-                Mark::Color(name) if name.ends_with("_background") => {
-                    span.bg(p.notion_color(name), 0.0)
-                }
-                Mark::Color(name) => span.color(p.notion_color(name)),
-                Mark::Page { .. } => span.underline(p.text_muted),
-                Mark::User(_) | Mark::Date(_) => span.color(p.text_muted),
                 _ => span,
             };
+        }
+        if page_mention {
+            span = span.underline(p.text_muted);
+        }
+        if code {
+            span = span.mono();
+        }
+        if background.is_none() && code {
+            background = Some((p.inline_code_bg, 2.0));
+        }
+        if let Some((color, pad)) = background {
+            span = span.bg(color, pad);
+        }
+        // Leave plain text uncoloured so the block/table colour around it applies;
+        // inline code defaults to Notion's red unless a text colour overrides it.
+        if let Some(color) = foreground {
+            span = span.color(color);
+        } else if muted_mention {
+            span = span.color(p.text_muted);
+        } else if code {
+            span = span.color(p.inline_code_text);
         }
         spans.push(span);
     }
@@ -1014,6 +1062,15 @@ fn display_preedit(parts: &[Segment], start: usize, end: usize, preedit: &str) -
     out
 }
 fn rich_text(parts: &[Segment], placeholder: &str, style: rune::TextStyle, p: &Pal) -> El {
+    rich_text_wrapped(parts, placeholder, style, p, true)
+}
+fn rich_text_wrapped(
+    parts: &[Segment],
+    placeholder: &str,
+    style: rune::TextStyle,
+    p: &Pal,
+    wrap: bool,
+) -> El {
     let (content, spans, empty) = text_data(parts, placeholder, p);
     let mut at = 0;
     let mut strikes = Vec::new();
@@ -1024,13 +1081,15 @@ fn rich_text(parts: &[Segment], placeholder: &str, style: rune::TextStyle, p: &P
         }
         at = end;
     }
-    rich(content, spans)
+    let text = rich(content, spans)
         .strikes(strikes)
         .font(style)
-        .color(if empty { p.text_faint } else { p.text })
-        .wrap()
-        .grow(1.0)
-        .shrink()
+        .color(if empty { p.text_faint } else { p.text });
+    if wrap {
+        text.wrap().grow(1.0).shrink()
+    } else {
+        text.nowrap()
+    }
 }
 pub(crate) fn block_menu_overlay<S: 'static>(
     editor: &Editor,
@@ -1137,10 +1196,13 @@ pub(crate) fn view<S: 'static>(
                     .map(|s| s[0])
                     .unwrap_or(content_width - r.depth as f32 * M::LIST_INDENT)
                     .max(1.0);
+                let wrap_width = (r.kind != "code" || r.code_wrap)
+                    .then(|| rune::text::measure::wrap_width_px(width, scale));
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 content.hash(&mut h);
                 format!("{:?}{:?}", spans, style).hash(&mut h);
                 width.to_bits().hash(&mut h);
+                wrap_width.map(f32::to_bits).hash(&mut h);
                 scale.to_bits().hash(&mut h);
                 epoch.hash(&mut h);
                 rune::text::font_epoch().hash(&mut h);
@@ -1153,7 +1215,7 @@ pub(crate) fn view<S: 'static>(
                                 &spans,
                                 style,
                                 scale,
-                                Some(rune::text::measure::wrap_width_px(width, scale)),
+                                wrap_width,
                                 rune::text::RichLayoutOptions::new(),
                             )
                         }),

@@ -291,3 +291,24 @@ fn code_word_drag_then_tab_indents_the_selected_lines() {
     assert_eq!(rt.state.editor.selection, Some(input::Selection::Text { block: "code".into(), anchor: 6, focus: gamma_end + 4 }));
     assert_eq!(children(&rt.state, "page"), ["code"], "Tab never nests the code block");
 }
+
+#[test]
+fn code_wrap_controls_whether_long_lines_wrap() {
+    let long = "let value = some_function(argument_one, argument_two); ".repeat(8);
+    let nowrap = page(
+        &[("code", "code", "page", &long, &[], json!({}))],
+        &["code"],
+        "code",
+    );
+    let wrapped = page(
+        &[("code", "code", "page", &long, &[], json!({"code_wrap": true}))],
+        &["code"],
+        "code",
+    );
+    let nowrap_h = nowrap.presented("text-code").unwrap().0[3];
+    let wrapped_h = wrapped.presented("text-code").unwrap().0[3];
+    assert!(
+        wrapped_h > nowrap_h * 2.0,
+        "code_wrap should wrap long code lines: wrapped {wrapped_h} vs nowrap {nowrap_h}"
+    );
+}

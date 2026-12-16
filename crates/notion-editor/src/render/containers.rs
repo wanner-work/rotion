@@ -193,26 +193,33 @@ pub(super) fn inset(icon: bool) -> f32 {
 }
 
 /// Notion's callout (N1): 10 px radius, 12 px padding, a 24 px icon box nudged 7.5 px
-/// down, 1 px border that is only visible for text-coloured callouts. The default
-/// (gray) callout uses Notion's lighter primary gray, coloured ones the background tint.
-/// The icon comes from `icon_view::callout_icon` (none once removed).
+/// down, 1 px border. Background-coloured callouts use their tint without a border;
+/// the default (no background) and text-coloured callouts are transparent with the
+/// theme border. The icon comes from `icon_view::callout_icon` (none once removed).
 fn callout(r: &Row, content: El, p: &Pal, icon: Option<El>) -> El {
     let gap = if r.icon.is_some() { M::CALLOUT_GUTTER } else { 0.0 };
-    let background = r.block_color == "default" || r.block_color.ends_with("_background");
-    let fill = match r.block_color.as_str() {
-        "default" | "gray_background" => {
+    let (fill, border) = callout_colors(&r.block_color, p);
+    row().key(format!("callout-surface-{}", r.id)).w_full().padding(INNER).gap(gap)
+        .radius(M::CALLOUT_RADIUS).hover_group_pointer()
+        .border(M::CALLOUT_BORDER, border)
+        .fill(fill)
+        .children(icon)
+        .child(content.grow(1.0).shrink().min_w(0.0))
+}
+
+fn callout_colors(block_color: &str, p: &Pal) -> (rune::Color, rune::Color) {
+    let background = block_color.ends_with("_background");
+    let fill = match block_color {
+        "default" => rune::Color::TRANSPARENT,
+        "gray_background" => {
             if p.dark { p.notion_color("gray_background").mix(p.bg, 0.75) }
             else { rune::color::hex("#f9f8f7").unwrap() }
         }
         color if background => p.notion_color(color),
         _ => rune::Color::TRANSPARENT,
     };
-    row().key(format!("callout-surface-{}", r.id)).w_full().padding(INNER).gap(gap)
-        .radius(M::CALLOUT_RADIUS).hover_group_pointer()
-        .border(M::CALLOUT_BORDER, if background { rune::Color::TRANSPARENT } else { p.border })
-        .fill(fill)
-        .children(icon)
-        .child(content.grow(1.0).shrink().min_w(0.0))
+    let border = if background { rune::Color::TRANSPARENT } else { p.border };
+    (fill, border)
 }
 
 /// The quote's bar: the text colour, or the block's text colour when it has one.
@@ -221,5 +228,28 @@ pub(super) fn quote_bar(r: &Row, p: &Pal) -> rune::Color {
         p.notion_color(&r.block_color)
     } else {
         p.text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callout_without_background_is_transparent_with_a_border() {
+        for dark in [false, true] {
+            let p = Pal::new(dark);
+            let (fill, border) = callout_colors("default", &p);
+            assert_eq!(fill, rune::Color::TRANSPARENT);
+            assert_eq!(border, p.border);
+            let (fill, border) = callout_colors("red", &p);
+            assert_eq!(fill, rune::Color::TRANSPARENT);
+            assert_eq!(border, p.border);
+            let (fill, border) = callout_colors("teal_background", &p);
+            assert_eq!(fill, p.notion_color("teal_background"));
+            assert_eq!(border, rune::Color::TRANSPARENT);
+            let (fill, _) = callout_colors("gray_background", &p);
+            assert_ne!(fill, rune::Color::TRANSPARENT);
+        }
     }
 }

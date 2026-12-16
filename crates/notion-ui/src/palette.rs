@@ -38,6 +38,9 @@ pub struct Pal {
     pub danger: Color,
     pub success: Color,
     pub shadow: Color,
+    /// Notion's inline code ink (red/salmon) and its translucent grey pill.
+    pub inline_code_text: Color,
+    pub inline_code_bg: Color,
     /// Ink-filled primary actions and their contrasting label.
     pub button: Color,
     pub button_text: Color,
@@ -75,6 +78,8 @@ impl Pal {
             danger: token("danger"),
             success: token("success"),
             shadow: token("shadow"),
+            inline_code_text: token("inline_code_text"),
+            inline_code_bg: token("inline_code_bg"),
             button: token("button"),
             button_text: token("button_text"),
             border_strong: token("border_strong"),
@@ -100,7 +105,9 @@ impl Pal {
     }
 
     /// The ink and chip/callout fill for a database option's color name.
+    /// Notion's wire format calls the green swatch "teal"; the picker uses "green".
     pub fn color_pair(&self, name: &str) -> ColorPair {
+        let name = if name == "teal" { "green" } else { name };
         self.colors[NOTION_COLORS
             .iter()
             .position(|&token| token == name)

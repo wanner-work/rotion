@@ -18,6 +18,19 @@ fn palette_resolves_every_annotation_in_both_appearances() {
 }
 
 #[test]
+fn teal_maps_to_notions_green_for_text_and_background() {
+    for dark in [false, true] {
+        let p = Pal::new(dark);
+        assert_eq!(p.notion_color("teal"), p.notion_color("green"));
+        assert_eq!(p.notion_color("teal_background"), p.notion_color("green_background"));
+        assert_ne!(p.notion_color("teal"), p.text);
+        assert_eq!(p.notion_color("teal_background").a, 1.0);
+        assert_eq!(p.color_pair("teal").text, p.color_pair("green").text);
+        assert_eq!(p.color_pair("teal").background, p.color_pair("green").background);
+    }
+}
+
+#[test]
 fn menu_handles_empty_and_shortened_results() {
     assert_eq!(menu_key(&Key::Down, 8, 0), None);
     assert_eq!(menu_key(&Key::Escape, 0, 0), Some(MenuAction::Dismiss));

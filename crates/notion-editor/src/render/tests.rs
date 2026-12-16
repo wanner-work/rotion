@@ -255,3 +255,73 @@ fn mentions_render_icons_underlines_dates_people_and_spacing() {
 fn content_bytes(segments: &[Segment]) -> Vec<u8> {
     segments.iter().flat_map(|part| part.text.bytes()).collect()
 }
+
+#[test]
+fn inline_code_and_highlight_marks_combine_regardless_of_order() {
+    let p = Pal::new(true);
+    let marks = vec![
+        Mark::Color("red_background".into()),
+        Mark::Strikethrough,
+        Mark::Code,
+        Mark::Bold,
+        Mark::Italic,
+    ];
+    let parts = vec![Segment { text: "alles".into(), marks }];
+    let (_, spans, _) = text_data(&parts, "", p);
+    assert_eq!(spans.len(), 1);
+    assert!(spans[0].mono);
+    assert_eq!(spans[0].weight, Some(600.0));
+    assert!(spans[0].italic);
+    assert_eq!(spans[0].bg, Some(p.notion_color("red_background")));
+    assert_eq!(spans[0].color, Some(p.inline_code_text));
+
+    let plain_code = vec![Segment { text: "x".into(), marks: vec![Mark::Code] }];
+    let (_, spans, _) = text_data(&plain_code, "", p);
+    assert!(spans[0].mono);
+    assert_eq!(spans[0].color, Some(p.inline_code_text));
+    assert_eq!(spans[0].bg, Some(p.inline_code_bg));
+
+    let teal = vec![Segment { text: "y".into(), marks: vec![Mark::Color("teal_background".into())] }];
+    let (_, spans, _) = text_data(&teal, "", p);
+    assert_eq!(spans[0].bg, Some(p.notion_color("teal_background")));
+
+    let explicit = vec![Segment {
+        text: "z".into(),
+        marks: vec![Mark::Code, Mark::Color("blue".into())],
+    }];
+    let (_, spans, _) = text_data(&explicit, "", p);
+    assert_eq!(spans[0].color, Some(p.notion_color("blue")));
+    assert_eq!(spans[0].bg, Some(p.inline_code_bg));
+}
+
+#[test]
+fn code_rows_read_caption_and_code_wrap_format() {
+    let mut records = RecordMap::new();
+    let value = json!({
+        "id": "code",
+        "type": "code",
+        "properties": {
+            "title": [["let x = 1;"]],
+            "language": [["Rust"]],
+            "caption": [["Mit ", ["b"]], ["Beschriftung"]]
+        },
+        "format": { "code_wrap": true }
+    });
+    records.insert(Pointer::block("code", "space"), Record::new(value, None));
+    let row = row_data(records.block("code").unwrap(), &records, 0, 0, true);
+    assert_eq!(row.language, "Rust");
+    assert!(row.code_wrap);
+    assert_eq!(row.caption, "Mit Beschriftung");
+
+    let mut records = RecordMap::new();
+    let value = json!({
+        "id": "code",
+        "type": "code",
+        "properties": { "title": [["x"]], "language": [["SQL"]] },
+        "format": {}
+    });
+    records.insert(Pointer::block("code", "space"), Record::new(value, None));
+    let row = row_data(records.block("code").unwrap(), &records, 0, 0, true);
+    assert!(!row.code_wrap);
+    assert!(row.caption.is_empty());
+}
