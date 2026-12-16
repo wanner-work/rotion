@@ -16,6 +16,7 @@ const PAD_X: f32 = 16.0;
 const PAD_BOTTOM: f32 = 16.0;
 /// The hover-only header also gives the code text its top padding (Notion ≈32 pt).
 const HEADER: f32 = 32.0;
+/// Notion's caption text under a code block or its Mermaid preview.
 const CAPTION: rune::TextStyle = rune::TextStyle::new(14.0, 400.0).lh(20.0);
 
 pub(super) fn fill(p: &Pal) -> rune::Color {
@@ -29,9 +30,14 @@ pub(super) fn view<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
     menu_open: bool,
+    available_width: f32,
 ) -> El {
     let source: String = r.segments.iter().map(|s| s.text.as_str()).collect();
     let id = r.id.clone();
+    let format = mermaid::PreviewFormat::parse(&r.code_preview_format);
+    let diagram = (r.language.eq_ignore_ascii_case("mermaid") && format != mermaid::PreviewFormat::Code)
+        .then(|| mermaid::Diagram::parse(&source))
+        .flatten();
     let mut language = row()
         .key(format!("code-language-{}", r.id))
         .h(24.0)
@@ -78,41 +84,64 @@ pub(super) fn view<S: 'static>(
         .child(language)
         .child(el().grow(1.0))
         .child(copy);
-    // Notion keeps long code lines on one line with horizontal scrolling unless the
-    // block has `format.code_wrap` enabled.
-    let code_area = if r.code_wrap {
-        row().w_full().px(PAD_X).pb(PAD_BOTTOM).child(content)
-    } else {
-        row()
-            .w_full()
-            .px(PAD_X)
-            .pb(PAD_BOTTOM)
-            .child(col().w_full().min_w(0.0).scroll_x().child(content))
-    };
     let mut panel = col()
         .w_full()
         .radius(8.0)
-        .fill(fill(p))
+        .fill(if diagram.is_some() { mermaid::solid_fill(p) } else { fill(p) })
         .border(1.0, p.text.alpha(if p.dark { 0.07 } else { 0.06 }))
         .hover_group()
-        .child(header)
-        .child(code_area);
+        .child(header);
+    if let Some(diagram) = &diagram {
+        let inner_w = (available_width - 2.0 * PAD_X).max(80.0);
+        let wrapped_content = if r.code_wrap {
+            content
+        } else {
+            col().w_full().min_w(0.0).scroll_x().child(content)
+        };
+        let body = if format == mermaid::PreviewFormat::Split {
+            let diagram_width = (inner_w * 0.48).max(120.0);
+            row()
+                .w_full()
+                .items_start()
+                .gap(16.0)
+                .child(row().grow(1.0).min_w(0.0).child(wrapped_content))
+                .child(diagram.view(p, diagram_width))
+        } else {
+            row().w_full().justify_center().child(diagram.view(p, inner_w))
+        };
+        panel = panel.child(row().w_full().px(PAD_X).pt(4.0).pb(PAD_BOTTOM).child(body));
+    } else {
+        // Notion keeps long code lines on one line with horizontal scrolling unless the
+        // block has `format.code_wrap` enabled.
+        let code_area = if r.code_wrap {
+            row().w_full().px(PAD_X).pb(PAD_BOTTOM).child(content)
+        } else {
+            row()
+                .w_full()
+                .px(PAD_X)
+                .pb(PAD_BOTTOM)
+                .child(col().w_full().min_w(0.0).scroll_x().child(content))
+        };
+        panel = panel.child(code_area);
+    }
     if menu_open && !read_only {
         panel = panel.child(language_menu(r, p, lens));
     }
-    let mut out = col().w_full().child(panel);
-    if !r.caption.is_empty() {
-        out = out.child(
-            text(r.caption.clone())
-                .key(format!("code-caption-{}", r.id))
-                .font(CAPTION)
-                .color(p.text_muted)
-                .wrap()
-                .w_full()
-                .pt(6.0),
-        );
+    let caption = r.caption.trim();
+    if caption.is_empty() {
+        return panel;
     }
-    out
+    let caption = row().w_full().justify_center().child(
+        text(caption.to_owned())
+            .key(format!("code-caption-{}", r.id))
+            .font(CAPTION)
+            .color(p.text_muted)
+            .align(rune::Align::Center)
+            .wrap()
+            .max_w(available_width.max(1.0))
+            .pt(6.0),
+    );
+    col().w_full().child(panel).child(caption)
 }
 
 fn display_language(language: &str) -> &str {

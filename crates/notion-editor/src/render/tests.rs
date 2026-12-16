@@ -325,3 +325,22 @@ fn code_rows_read_caption_and_code_wrap_format() {
     assert!(!row.code_wrap);
     assert!(row.caption.is_empty());
 }
+
+#[test]
+fn code_rows_keep_preview_format_and_caption() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"diagram","type":"code","properties":{"title":[["graph TD\nA --> B"]],"language":[["Mermaid"]],"caption":[["Systemübersicht"]]},"format":{"code_preview_format":"split"}}),
+        json!({"id":"plain","type":"code","properties":{"title":[["fn main() {}"]],"language":[["Rust"]]}}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        records.insert(Pointer::block(id, "space"), Record::new(value, None));
+    }
+    let diagram = row_data(records.block("diagram").unwrap(), &records, 0, 0, true);
+    assert_eq!(diagram.language, "Mermaid");
+    assert_eq!(diagram.code_preview_format, "split");
+    assert_eq!(diagram.caption, "Systemübersicht");
+    let plain = row_data(records.block("plain").unwrap(), &records, 0, 0, true);
+    assert_eq!(plain.code_preview_format, "preview");
+    assert!(plain.caption.is_empty());
+}

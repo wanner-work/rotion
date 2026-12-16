@@ -12,6 +12,7 @@ pub(crate) mod cover_view;
 pub(crate) mod file_view;
 mod image_view;
 mod mention_view;
+mod mermaid;
 mod table_view;
 mod text_view;
 pub(crate) mod toc_float;
@@ -95,6 +96,8 @@ struct Row {
     language: String,
     /// Code blocks wrap long lines only when `format.code_wrap` is set (Notion).
     code_wrap: bool,
+    /// Mermaid preview mode from `format.code_preview_format` (default preview).
+    code_preview_format: String,
     /// A code block's `properties.caption` rich text, shown beneath the panel.
     caption: String,
     page_target: Option<String>,
@@ -469,6 +472,11 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
     let table = table_view::data(block, records);
     let language = block.properties()["language"][0][0].as_str().unwrap_or("Plain text").to_owned();
     let code_wrap = block.format()["code_wrap"].as_bool() == Some(true);
+    let code_preview_format = block.format()["code_preview_format"]
+        .as_str()
+        .or_else(|| block.format()["code_preview_format"]["value"].as_str())
+        .unwrap_or("preview")
+        .to_owned();
     let caption = if block.block_type() == "code" {
         notion_model::parse_segments(&block.properties()["caption"])
             .into_iter()
@@ -515,6 +523,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
             .to_owned(),
         language,
         code_wrap,
+        code_preview_format,
         caption,
         page_target: target,
         crumbs: if block.block_type() == "breadcrumb" {

@@ -180,6 +180,7 @@ pub(super) fn block_view<S: 'static>(
             lens,
             read_only,
             code_menu.as_deref() == Some(r.id.as_str()),
+            (content_width - indent).max(0.0),
         )),
         "equation" => line.child(equation(r, content, p, lens, editing, document_key)),
         "embed" | "image" | "file" | "pdf" | "video" | "audio" if r.upload_status.as_deref() == Some("pending") || (r.kind == "embed" && r.upload_status.is_some()) => {
