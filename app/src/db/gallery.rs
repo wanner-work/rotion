@@ -12,21 +12,21 @@ use notion_ui::{Pal, TextStyles as T, icons};
 use rune::{El, SurfaceFit, col, el, row, text};
 use serde_json::Value;
 
-/// Minimum card width per `gallery_cover_size` (Notion's small/medium/large cards).
-const CARD_MIN_SMALL: f32 = 180.0;
-const CARD_MIN_MEDIUM: f32 = 260.0;
-const CARD_MIN_LARGE: f32 = 320.0;
+/// Minimum card width per `gallery_card_size` (Notion's small/medium/large cards).
+/// Medium fits four columns in the page column; large fits three.
+const CARD_MIN_SMALL: f32 = 172.0;
+const CARD_MIN_MEDIUM: f32 = 230.0;
+const CARD_MIN_LARGE: f32 = 300.0;
 /// Gutter between cards, both across and down (Notion's 16 pt gallery gutter).
 const GRID_GAP: f32 = 16.0;
-/// Cover height per card size (Notion's medium cover is about 160 pt tall).
+/// Cover height per `gallery_cover_size`.
 const COVER_SMALL: f32 = 112.0;
 const COVER_MEDIUM: f32 = 160.0;
 const COVER_LARGE: f32 = 200.0;
-/// Inner padding of the card body and frame.
+/// Inner padding of the card body.
 const CARD_PAD_X: f32 = 12.0;
 const CARD_PAD_TOP: f32 = 10.0;
 const CARD_PAD_BOTTOM: f32 = 12.0;
-const FRAME_PAD: f32 = 8.0;
 const TITLE_GAP: f32 = 8.0;
 const PROP_GAP: f32 = 6.0;
 const TITLE_ICON: f32 = 16.0;
@@ -40,7 +40,11 @@ enum CardSize {
 
 impl CardSize {
     fn from_format(format: &Value) -> Self {
-        match format["gallery_cover_size"].as_str().unwrap_or("medium") {
+        match format["gallery_card_size"]
+            .as_str()
+            .or_else(|| format["gallery_cover_size"].as_str())
+            .unwrap_or("medium")
+        {
             "small" => Self::Small,
             "large" => Self::Large,
             _ => Self::Medium,
@@ -54,8 +58,29 @@ impl CardSize {
             Self::Large => CARD_MIN_LARGE,
         }
     }
+}
 
-    fn cover_height(self) -> f32 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoverSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl CoverSize {
+    fn from_format(format: &Value) -> Self {
+        match format["gallery_cover_size"]
+            .as_str()
+            .or_else(|| format["gallery_card_size"].as_str())
+            .unwrap_or("medium")
+        {
+            "small" => Self::Small,
+            "large" => Self::Large,
+            _ => Self::Medium,
+        }
+    }
+
+    fn height(self) -> f32 {
         match self {
             Self::Small => COVER_SMALL,
             Self::Medium => COVER_MEDIUM,
@@ -157,7 +182,7 @@ fn property_source(s: &AppState, block_id: &str, row_id: &str, property: &str) -
         .find_map(normalize_source)
 }
 
-/// The gallery view body (frame included).
+/// The gallery view body: an unframed grid of cards with "+ New page" as the last card.
 pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
     let pal = ctx.pal;
     let rows = ctx.rows(s);
@@ -167,52 +192,37 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
     let columns = super::view_properties(&s.records, ctx.block_id, ctx.view_id, "gallery_properties");
     let size = CardSize::from_format(&format);
     let cover = Cover::from_format(&format);
+    let cover_size = CoverSize::from_format(&format);
     let contain = format["gallery_cover_aspect"].as_str() == Some("contain");
 
-    let content = if rows.is_empty() {
-        let empty = chrome::card(ctx.key("gallery-empty"), pal).w_full().child(if loading {
+    let mut inner = col().key(ctx.key("gallery-content")).w_full().gap(GRID_GAP);
+    if rows.is_empty() {
+        inner = inner.child(chrome::card(ctx.key("gallery-empty"), pal).w_full().child(if loading {
             chrome::loading(pal)
         } else {
             chrome::note(&icons::LAYOUT_GRID, "No pages yet", "Use New to add the first entry", pal)
-        });
-        let mut inner = col().w_full().gap(FRAME_PAD).child(empty);
-        if !s.read_only() {
-            inner = inner.child(chrome::new_page_row(
-                ctx.key("gallery-new-page"),
-                ctx.block_id,
-                ctx.view_id,
-                pal,
-            ));
-        }
-        chrome::frame(ctx.key("gallery-frame"), pal).w_full().padding(FRAME_PAD).child(inner)
-    } else {
-        let grid = el()
-            .key(ctx.key("gallery-grid"))
-            .w_full()
-            .auto_fill_columns(size.min_width())
-            .gap(GRID_GAP)
-            .children(rows.iter().map(|row_id| {
-                card(s, ctx, row_id, &columns, &cover, size, contain)
-            }));
-        let mut inner = col()
-            .key(ctx.key("gallery-content"))
-            .w_full()
-            .gap(FRAME_PAD)
-            .child(grid);
-        if state.is_some_and(|state| state.has_more) {
-            let busy = state.is_some_and(|state| state.loading_more);
-            inner = inner.child(load_more_row(ctx, busy, pal));
-        }
-        if !s.read_only() {
-            inner = inner.child(chrome::new_page_row(
-                ctx.key("gallery-new-page"),
-                ctx.block_id,
-                ctx.view_id,
-                pal,
-            ));
-        }
-        chrome::frame(ctx.key("gallery-frame"), pal).w_full().padding(FRAME_PAD).child(inner)
-    };
+        }));
+    }
+    let mut grid = el()
+        .key(ctx.key("gallery-grid"))
+        .w_full()
+        .auto_fill_columns(size.min_width())
+        .gap(GRID_GAP)
+        .children(rows.iter().map(|row_id| {
+            card(s, ctx, row_id, &columns, &cover, cover_size, contain)
+        }));
+    if !s.read_only() {
+        grid = grid.child(new_page_card(ctx, size, cover_size, pal));
+    }
+    inner = inner.child(grid);
+    if state.is_some_and(|state| state.has_more) {
+        let busy = state.is_some_and(|state| state.loading_more);
+        inner = inner.child(load_more_row(ctx, busy, pal));
+    }
+    let content = col()
+        .key(ctx.key("gallery-frame"))
+        .w_full()
+        .child(inner);
     chrome::body(ctx, content, false)
 }
 
@@ -223,7 +233,7 @@ fn card(
     row_id: &str,
     columns: &[Column],
     cover: &Cover,
-    size: CardSize,
+    cover_size: CoverSize,
     contain: bool,
 ) -> El {
     let pal = ctx.pal;
@@ -234,7 +244,7 @@ fn card(
         .hover_border(pal.border_strong)
         .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE);
     if cover.has_area() {
-        card = card.child(cover_el(s, ctx, row_id, source.as_deref(), size, contain));
+        card = card.child(cover_el(s, ctx, row_id, source.as_deref(), cover_size, contain));
     }
 
     let title = chrome::row_title(s, row_id);
@@ -243,14 +253,13 @@ fn card(
         .w_full()
         .items_start()
         .gap(5.0);
-    if chrome::has_icon(s, row_id) {
-        title_row = title_row.child(
-            row()
-                .h(20.0)
-                .center()
-                .child(chrome::row_icon(s, row_id, TITLE_ICON, pal)),
-        );
-    }
+    // Notion shows a default page icon on gallery cards without their own icon.
+    title_row = title_row.child(
+        row()
+            .h(20.0)
+            .center()
+            .child(chrome::row_icon(s, row_id, TITLE_ICON, pal)),
+    );
     title_row = title_row.child(
         text(title)
             .font(T::CHROME_LARGE)
@@ -294,16 +303,16 @@ fn cover_el(
     ctx: &ViewCtx,
     row_id: &str,
     source: Option<&str>,
-    size: CardSize,
+    cover_size: CoverSize,
     contain: bool,
 ) -> El {
     let mut cover = el()
         .key(ctx.key(format!("gallery-cover-{row_id}")))
         .w_full()
-        .h(size.cover_height())
+        .h(cover_size.height())
         .fill(ctx.pal.hover);
     if let Some(source) = source {
-        match crate::image_blocks::editor_image(s, row_id, source, size.min_width()) {
+        match crate::image_blocks::editor_image(s, row_id, source, CARD_MIN_MEDIUM) {
             HostImage::Ready(image) => {
                 let fit = if contain { SurfaceFit::Fit } else { SurfaceFit::Fill };
                 cover = cover.pixels_fit(image.pixels(), fit);
@@ -312,6 +321,34 @@ fn cover_el(
         }
     }
     cover
+}
+
+/// The "+ New page" tile at the end of the gallery grid.
+fn new_page_card(ctx: &ViewCtx, size: CardSize, cover_size: CoverSize, pal: &'static Pal) -> El {
+    let block = ctx.block_id.to_owned();
+    let view = ctx.view_id.to_owned();
+    let height = cover_size.height() + if size == CardSize::Small { 56.0 } else { 76.0 };
+    row()
+        .key(ctx.key("gallery-new-page"))
+        .role("button")
+        .label("New page")
+        .w_full()
+        .h(height)
+        .center()
+        .gap(6.0)
+        .radius(chrome::CARD_RADIUS)
+        .border(1.0, pal.border)
+        .fill(pal.table_frame_bg.mix(pal.bg, 0.35))
+        .hover_fill(pal.hover)
+        .hover_border(pal.border_strong)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 1.0, pal.accent.alpha(0.36))
+        .on_press_tx(move |s: &mut AppState, tx| s.add_db_page(&block, &view, true, tx))
+        .child(icons::ic(&icons::PLUS, 16.0, pal.text_muted))
+        .child(text("New page").font(T::CHROME_MEDIUM).color(pal.text_muted))
 }
 
 /// The faint "Load more" row under the grid when the server has more pages.
@@ -388,8 +425,9 @@ mod tests {
                 })
                 .collect();
             // Every card in a row has the same width and height, separated by the 16 pt gutter;
-            // the next row starts below the tallest card.
-            let columns = if inline { 2 } else { 3 };
+            // the next row starts below the tallest card. Medium cards give four columns on a
+            // full page and two in the inline column.
+            let columns = if inline { 2 } else { 4 };
             let width = rects[0][2];
             for (i, rect) in rects.iter().enumerate() {
                 let (row, col) = (i / columns, i % columns);
@@ -413,10 +451,12 @@ mod tests {
             assert_eq!(cover.0[3], COVER_MEDIUM);
             assert_eq!(cover.0[2], width);
 
-            // "+ New page" sits below the grid inside the frame.
+            // "+ New page" is the last card in the grid, after the ten cards.
             let new_page = rt.presented(&key(inline, "gallery-new-page")).expect("new page");
-            let last_row_bottom = rects.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
-            assert!(new_page.0[1] >= last_row_bottom + FRAME_PAD - 0.5);
+            let last = rects[9];
+            let same_row = (new_page.0[1] - last[1]).abs() < 0.5;
+            assert!(same_row && new_page.0[0] > last[0] || new_page.0[1] >= last[1]);
+            assert!(new_page.0[0] >= frame.0[0] && new_page.0[0] + new_page.0[2] <= frame.0[0] + frame.0[2] + 0.5);
             assert!(new_page.0[1] + new_page.0[3] <= frame.0[1] + frame.0[3] + 0.5);
         }
     }
@@ -497,6 +537,10 @@ mod tests {
         assert_eq!(CardSize::from_format(&serde_json::json!({})), CardSize::Medium);
         assert_eq!(CardSize::from_format(&serde_json::json!({"gallery_cover_size": "small"})), CardSize::Small);
         assert_eq!(CardSize::from_format(&serde_json::json!({"gallery_cover_size": "large"})), CardSize::Large);
+        assert_eq!(CardSize::from_format(&serde_json::json!({"gallery_card_size": "small"})), CardSize::Small);
+        assert_eq!(CardSize::from_format(&serde_json::json!({"gallery_card_size": "large", "gallery_cover_size": "small"})), CardSize::Large);
+        assert_eq!(CoverSize::from_format(&serde_json::json!({"gallery_card_size": "large", "gallery_cover_size": "small"})), CoverSize::Small);
+        assert_eq!(CoverSize::from_format(&serde_json::json!({})), CoverSize::Medium);
         assert_eq!(
             Cover::from_format(&serde_json::json!({"gallery_cover": {"type": "page_cover"}})),
             Cover::PageCover

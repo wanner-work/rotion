@@ -266,3 +266,73 @@ fn linked_view_title_is_the_collection_name_with_its_icon() {
     assert_eq!(records.display_title("db-1"), "Tasks");
     assert_eq!(collection_icon(&records, "db-1").as_deref(), Some("📣"));
 }
+
+#[test]
+fn computed_and_relation_properties_render_their_values() {
+    let records = map_json(json!({
+        "block": {
+            "db-1": { "value": { "value": {
+                "id": "db-1", "type": "collection_view", "alive": true, "version": 2,
+                "collection_id": "col-1", "view_ids": ["view-1"],
+            } } },
+            "row-1": { "value": { "value": {
+                "id": "row-1", "type": "page", "alive": true, "version": 2,
+                "properties": {
+                    "title": [["Overdue task"]],
+                    "rel": [["‣", [["p", "target-1"]]], ["‣", [["p", "missing"]]]],
+                    "formula": [["‣", [["f", "⚠ Überfällig"]]]],
+                    "rollup": [["‣", [["r", "3"]]]],
+                    "num_formula": [["42"]],
+                    "person": [["‣", [["u", "alex"]]], ["‣", [["u", "sam"]]]],
+                },
+            } } },
+            "target-1": { "value": { "value": {
+                "id": "target-1", "type": "page", "alive": true, "version": 2,
+                "format": { "page_icon": "📖" },
+                "properties": { "title": [["Gipfelbuch"]] },
+            } } },
+        },
+        "collection": { "col-1": { "value": { "value": {
+            "id": "col-1", "version": 1,
+            "schema": {
+                "title": { "name": "Name", "type": "title" },
+                "rel": { "name": "Project", "type": "relation" },
+                "formula": { "name": "Warning", "type": "formula" },
+                "rollup": { "name": "Rollup", "type": "rollup" },
+                "num_formula": { "name": "Computed", "type": "formula" },
+                "person": { "name": "Assign", "type": "person" },
+            },
+        } } } },
+        "collection_view": { "view-1": { "value": { "value": {
+            "id": "view-1", "version": 1, "type": "board",
+            "format": {
+                "board_properties": [
+                    { "property": "rel", "visible": true },
+                    { "property": "formula", "visible": true },
+                    { "property": "rollup", "visible": true },
+                    { "property": "num_formula", "visible": true },
+                    { "property": "person", "visible": true },
+                ],
+            },
+        } } } },
+        "notion_user": {
+            "alex": { "value": { "value": { "id": "alex", "version": 1, "name": "Alex Morgan" } } },
+            "sam": { "value": { "value": { "id": "sam", "version": 1, "given_name": "Sam", "family_name": "Lee" } } },
+        },
+    }));
+    let columns = view_properties(&records, "db-1", "view-1", "board_properties");
+    let by_id = |id: &str| columns.iter().find(|column| column.id == id).unwrap();
+    assert_eq!(
+        cell(&records, "row-1", by_id("rel")),
+        Cell::Relations(vec![RelationValue { id: "target-1".into(), title: "Gipfelbuch".into() }])
+    );
+    assert_eq!(cell(&records, "row-1", by_id("formula")), Cell::Text("⚠ Überfällig".into()));
+    assert_eq!(cell(&records, "row-1", by_id("rollup")), Cell::Text("3".into()));
+    assert_eq!(cell(&records, "row-1", by_id("num_formula")), Cell::Text("42".into()));
+    assert_eq!(relation_pages(&records, "row-1", "rel"), vec![("target-1".into(), "Gipfelbuch".into())]);
+    assert_eq!(
+        person_users(&records, "row-1", "person"),
+        vec![("alex".into(), "Alex Morgan".into()), ("sam".into(), "Sam Lee".into())]
+    );
+    assert_eq!(computed_text(&records, "row-1", "missing"), "");
+}

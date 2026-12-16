@@ -2,23 +2,25 @@
 
 use super::chrome::{self, ViewCtx};
 use crate::state::AppState;
-use notion_model::RecordMap;
-use notion_ui::{TextStyles as T, icons};
-use rune::{El, TextStyle, col, row, text, tok::Family};
+use notion_editor::HostImage;
+use notion_model::{Mark, RecordMap, Segment};
+use notion_ui::{Pal, TextStyles as T, icons};
+use rune::{Color, El, Span, TextStyle, col, el, rich, row, text, tok::Family};
 use serde_json::Value;
 
-/// The feed column is centred in the frame at this width (Notion's feed width).
-const FEED_MAX_WIDTH: f32 = 720.0;
+/// The feed column is centred without an outer frame at Notion's narrow feed width.
+const FEED_MAX_WIDTH: f32 = 440.0;
 /// Vertical gap between cards.
 const CARD_GAP: f32 = 24.0;
-/// Padding between the frame and the feed column.
-const FRAME_PAD: f32 = 8.0;
 const CARD_PAD_X: f32 = 20.0;
 const CARD_PAD_Y: f32 = 18.0;
 const AVATAR: f32 = 20.0;
 const PAGE_ICON: f32 = 22.0;
 /// How many page content blocks a card previews.
-const PREVIEW_BLOCKS: usize = 3;
+const PREVIEW_BLOCKS: usize = 8;
+/// Width of a bookmark preview image inside the feed column.
+const BOOKMARK_IMAGE_W: f32 = 96.0;
+const BOOKMARK_IMAGE_H: f32 = 72.0;
 
 /// The large card title.
 const FEED_TITLE: TextStyle = TextStyle::new(24.0, 700.0)
@@ -64,9 +66,10 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
         if has_more { column.child(load_more_row(ctx, busy)) } else { column }
     };
 
-    let frame = chrome::frame(ctx.key("feed-frame"), pal)
+    // Notion's feed sits directly on the page: no tinted/bordered outer frame.
+    let frame = col()
+        .key(ctx.key("feed-frame"))
         .w_full()
-        .padding(FRAME_PAD)
         .items_center()
         .child(column);
 
@@ -115,7 +118,7 @@ fn feed_card(
 
     let values: Vec<El> = properties
         .iter()
-        .filter_map(|column| chrome::value_el(s, row_id, column, pal))
+        .filter_map(|column| chrome::value_el_avatars_only(s, row_id, column, pal))
         .collect();
     if !values.is_empty() {
         card = card.child(
@@ -128,21 +131,8 @@ fn feed_card(
         );
     }
 
-    let lines = page_preview(&s.records, row_id, PREVIEW_BLOCKS);
-    if !lines.is_empty() {
-        card = card.child(
-            col()
-                .key(ctx.key(format!("feed-preview-{row_id}")))
-                .w_full()
-                .gap(4.0)
-                .children(lines.into_iter().map(|line| {
-                    text(line)
-                        .font(T::CHROME)
-                        .color(pal.text_muted)
-                        .wrap()
-                        .max_lines(2)
-                })),
-        );
+    if let Some(content) = feed_content(s, ctx, row_id, pal) {
+        card = card.child(content);
     }
 
     chrome::row_menu(chrome::opens_row(card, row_id, pal), row_id, ctx.block_id)
@@ -299,59 +289,452 @@ fn relative_time_in(created_ms: i64, now_ms: i64, zone: chrono_tz::Tz) -> String
     }
 }
 
-/// The first text lines of a row page, when its content blocks are in the record map.
-fn page_preview(records: &RecordMap, row_id: &str, max_blocks: usize) -> Vec<String> {
-    let Some(page) = records.get("block", row_id) else { return Vec::new() };
-    let children: Vec<&str> = page.value["content"]
+/// The first part of a page's content rendered like Notion's feed cards: text with marks,
+/// headings, lists, quotes, coloured callouts and bookmarks with preview images.
+fn feed_content(s: &AppState, ctx: &ViewCtx, row_id: &str, pal: &'static Pal) -> Option<El> {
+    let page = s.records.get("block", row_id)?;
+    let ids: Vec<String> = page.value["content"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let mut count = 0usize;
+    let blocks = render_block_list(s, ctx, row_id, &ids, 0, &mut count, pal);
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(
+        col()
+            .key(ctx.key(format!("feed-content-{row_id}")))
+            .w_full()
+            .gap(4.0)
+            .children(blocks),
+    )
+}
+
+fn block_children(value: &Value) -> Vec<String> {
+    value["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .collect();
-    let mut lines = Vec::new();
-    for child in children {
-        if lines.len() >= max_blocks {
-            break;
-        }
-        let Some(block) = records.get("block", child) else { continue };
-        if block.value["alive"].as_bool() == Some(false) {
-            continue;
-        }
-        let kind = block.value["type"].as_str().unwrap_or_default();
-        if !matches!(
-            kind,
-            "text"
-                | "header"
-                | "sub_header"
-                | "sub_sub_header"
-                | "header_4"
-                | "bulleted_list"
-                | "numbered_list"
-                | "to_do"
-                | "toggle"
-                | "quote"
-                | "callout"
-                | "code"
-        ) {
-            continue;
-        }
-        let line = plain_segments(&block.value["properties"]["title"]);
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        lines.push(line.chars().take(280).collect());
-    }
-    lines
+        .map(str::to_owned)
+        .collect()
 }
 
-fn plain_segments(segments: &Value) -> String {
+fn render_block_list(
+    s: &AppState,
+    ctx: &ViewCtx,
+    page_id: &str,
+    ids: &[String],
+    depth: usize,
+    count: &mut usize,
+    pal: &'static Pal,
+) -> Vec<El> {
+    let mut out = Vec::new();
+    let mut number = 1u32;
+    let mut previous_numbered = false;
+    for id in ids {
+        if *count >= PREVIEW_BLOCKS || depth > 3 {
+            break;
+        }
+        let Some(record) = s.records.get("block", id) else { continue };
+        if record.value["alive"].as_bool() == Some(false) {
+            continue;
+        }
+        let kind = record.value["type"].as_str().unwrap_or_default().to_owned();
+        if kind == "numbered_list" {
+            if !previous_numbered {
+                number = 1;
+            }
+        } else {
+            previous_numbered = false;
+        }
+        if let Some(el) = render_block(s, ctx, page_id, id, &record.value, &kind, depth, count, number, pal) {
+            out.push(el);
+        }
+        if kind == "numbered_list" {
+            previous_numbered = true;
+            number += 1;
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_block(
+    s: &AppState,
+    ctx: &ViewCtx,
+    _page_id: &str,
+    id: &str,
+    value: &Value,
+    kind: &str,
+    depth: usize,
+    count: &mut usize,
+    number: u32,
+    pal: &'static Pal,
+) -> Option<El> {
+    let indent = depth as f32 * 18.0;
+    let key = ctx.key(format!("feed-block-{id}"));
+    let el = match kind {
+        "text" => {
+            let content = rich_from_value(s, value, T::BODY, pal);
+            if content_is_empty(value) { return None; }
+            col().key(key).w_full().pl(indent).child(content)
+        }
+        "header" | "sub_header" | "sub_sub_header" | "header_4" => {
+            if content_is_empty(value) { return None; }
+            let style = match kind {
+                "header" => T::H2,
+                "sub_header" => T::H3,
+                "sub_sub_header" => T::H4,
+                _ => T::CHROME_LARGE,
+            };
+            let top = match kind {
+                "header" => 12.0,
+                "sub_header" => 10.0,
+                _ => 8.0,
+            };
+            col().key(key).w_full().pl(indent).pt(top).pb(2.0)
+                .child(rich_from_value(s, value, style, pal))
+        }
+        "bulleted_list" | "numbered_list" | "to_do" | "toggle" => {
+            if content_is_empty(value) && kind != "to_do" && kind != "toggle" { return None; }
+            let marker: El = match kind {
+                "bulleted_list" => row().size(5.0, 5.0).radius(2.5).fill(pal.text_muted),
+                "numbered_list" => text(format!("{number}.")).font(T::CHROME).color(pal.text_muted),
+                "to_do" => {
+                    let checked = value["properties"]["checked"][0][0].as_str() == Some("Yes");
+                    if checked {
+                        row().size(15.0, 15.0).radius(3.0).fill(pal.accent).center()
+                            .child(icons::ic(&icons::CHECK, 10.0, Color::WHITE))
+                    } else {
+                        row().size(15.0, 15.0).radius(3.0).border(1.5, pal.text_muted)
+                    }
+                }
+                _ => icons::ic(&icons::CHEVRON_RIGHT, 13.0, pal.text_muted),
+            };
+            let body = rich_from_value(s, value, T::BODY, pal);
+            row().key(key).w_full().pl(indent).gap(6.0).items_start()
+                .child(row().w(18.0).h(24.0).center().child(marker))
+                .child(body.grow(1.0).min_w(0.0))
+        }
+        "quote" => {
+            if content_is_empty(value) { return None; }
+            row().key(key).w_full().pl(indent)
+                .border_sides([3.0, 0.0, 0.0, 0.0], pal.border)
+                .child(row().pl(12.0).grow(1.0).min_w(0.0).child(rich_from_value(s, value, T::QUOTE, pal)))
+        }
+        "callout" => {
+            let format = &value["format"];
+            let color_name = format["block_color"].as_str().unwrap_or("default");
+            let (fill, border_color) = callout_colors(pal, color_name);
+            let icon = format["page_icon"]
+                .as_str()
+                .filter(|icon| !icon.is_empty())
+                .unwrap_or("💡");
+            let mut body = col().grow(1.0).min_w(0.0).gap(4.0);
+            if !content_is_empty(value) {
+                body = body.child(rich_from_value(s, value, T::CALLOUT, pal));
+            }
+            let children = block_children(value);
+            if !children.is_empty() {
+                *count += 1;
+                let nested = render_block_list(s, ctx, id, &children, depth + 1, count, pal);
+                body = body.children(nested);
+            }
+            let mut card = row()
+                .key(key)
+                .w_full()
+                .pl(indent)
+                .py(8.0)
+                .px(12.0)
+                .gap(8.0)
+                .items_start()
+                .radius(8.0);
+            card = if fill.a > 0.0 { card.fill(fill) } else { card };
+            if border_color.a > 0.0 {
+                card = card.border(1.0, border_color);
+            }
+            card.child(text(icon).font(T::BODY).color(pal.text))
+                .child(body.grow(1.0).min_w(0.0))
+        }
+        "code" => {
+            let code = plain_block_text(value);
+            if code.trim().is_empty() { return None; }
+            col().key(key).w_full().pl(indent).px(12.0).py(10.0).radius(6.0)
+                .fill(pal.surface)
+                .child(text(code).font(T::CODE).color(pal.text).wrap())
+        }
+        "divider" => col().key(key).w_full().pl(indent).py(6.0)
+            .child(row().w_full().h(1.0).fill(pal.border)),
+        "bookmark" => bookmark_block(s, ctx, id, value, indent, pal),
+        "image" => image_block(s, ctx, id, value, indent, pal)?,
+        "page" | "child_page" => {
+            let title = plain_block_text(value);
+            let title = if title.trim().is_empty() { "New page".to_owned() } else { title };
+            let page = id.to_owned();
+            row().key(key).w_full().pl(indent).h(26.0).gap(6.0).center_y()
+                .radius(4.0).hover_fill(pal.hover)
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx| {
+                    s.open_location(crate::tabs::Location::Page(page.clone()), tx.mods().cmd, tx);
+                })
+                .child(chrome::row_icon(s, id, 16.0, pal))
+                .child(text(title).font(T::CHROME).color(pal.text).truncate().grow(1.0))
+        }
+        "column_list" | "column" | "synced_block" => {
+            let children = block_children(value);
+            if children.is_empty() { return None; }
+            let nested = render_block_list(s, ctx, id, &children, depth, count, pal);
+            if nested.is_empty() { return None; }
+            col().key(key).w_full().gap(4.0).children(nested)
+        }
+        _ => return None,
+    };
+    *count += 1;
+    Some(el)
+}
+
+fn content_is_empty(value: &Value) -> bool {
+    let Some(segments) = value["properties"]["title"].as_array() else { return true };
+    segments.iter().all(|segment| segment[0].as_str().is_none_or(|text| text.trim().is_empty()))
+}
+
+fn plain_block_text(value: &Value) -> String {
+    let Some(segments) = value["properties"]["title"].as_array() else { return String::new() };
     segments
-        .as_array()
-        .into_iter()
-        .flatten()
+        .iter()
         .filter_map(|segment| segment[0].as_str())
-        .collect()
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+fn callout_colors(pal: &'static Pal, name: &str) -> (Color, Color) {
+    match name {
+        "default" | "default_background" | "" => (pal.hover, Color::TRANSPARENT),
+        name if name.ends_with("_background") => (pal.notion_color(name), Color::TRANSPARENT),
+        name => (Color::TRANSPARENT, pal.notion_color(name)),
+    }
+}
+
+fn resolve_segments(s: &AppState, value: &Value) -> Vec<Segment> {
+    let mut segments = notion_model::parse_segments(&value["properties"]["title"]);
+    for segment in &mut segments {
+        for mark in &segment.marks {
+            match mark {
+                Mark::Page { id, .. } => {
+                    let title = s.records.display_title(id);
+                    if !title.is_empty() {
+                        segment.text = title;
+                    }
+                }
+                Mark::User(id) => {
+                    if let Some(user) = s.records.get("notion_user", id) {
+                        let name = user.value["name"]
+                            .as_str()
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                let full = [
+                                    user.value["given_name"].as_str().unwrap_or_default(),
+                                    user.value["family_name"].as_str().unwrap_or_default(),
+                                ]
+                                .into_iter()
+                                .filter(|part| !part.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                                (!full.is_empty()).then_some(full)
+                            });
+                        if let Some(name) = name {
+                            segment.text = format!("@{name}");
+                        }
+                    }
+                }
+                Mark::Date(date) => {
+                    let text = super::properties::format_date(date);
+                    if !text.is_empty() {
+                        segment.text = format!("@{text}");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    segments
+}
+
+fn rich_from_value(s: &AppState, value: &Value, style: TextStyle, pal: &'static Pal) -> El {
+    let segments = resolve_segments(s, value);
+    let mut content = String::new();
+    let mut spans: Vec<Span> = Vec::new();
+    for segment in &segments {
+        let start = content.len();
+        content.push_str(&segment.text);
+        let end = content.len();
+        if start == end {
+            continue;
+        }
+        let mut span = Span::new(start, end);
+        for mark in &segment.marks {
+            match mark {
+                Mark::Bold => span.weight = Some(600.0),
+                Mark::Italic => span.italic = true,
+                Mark::Underline | Mark::Link(_) => span.underline = Some(pal.text_muted),
+                Mark::Code => {
+                    span.mono = true;
+                    span.bg = Some(pal.hover);
+                    span.bg_pad = 2.0;
+                }
+                Mark::Color(name) if name.ends_with("_background") => span.bg = Some(pal.notion_color(name)),
+                Mark::Color(name) => span.color = Some(pal.notion_color(name)),
+                _ => {}
+            }
+        }
+        spans.push(span);
+    }
+    if content.trim().is_empty() {
+        return text(" ").font(style).color(pal.text).wrap();
+    }
+    rich(content, spans).font(style).color(pal.text).wrap()
+}
+
+fn normalize_image_source(source: &str) -> Option<String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return None;
+    }
+    if source.starts_with("https://") || source.starts_with("http://") || source.starts_with("attachment:") {
+        Some(source.to_owned())
+    } else if source.starts_with('/') {
+        Some(format!("https://www.notion.so{source}"))
+    } else {
+        None
+    }
+}
+
+fn bookmark_block(
+    s: &AppState,
+    ctx: &ViewCtx,
+    id: &str,
+    value: &Value,
+    indent: f32,
+    pal: &'static Pal,
+) -> El {
+    let link = |name: &str| value["properties"][name][0][0].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    let url = link("link").or_else(|| link("source")).or_else(|| link("url"));
+    let host = url
+        .as_deref()
+        .map(|url| url.split("://").nth(1).unwrap_or(url).trim_end_matches('/').to_owned());
+    let title = link("title").or_else(|| host.clone()).unwrap_or_else(|| "Bookmark".to_owned());
+    let description = link("description");
+    let mut info = col().grow(1.0).min_w(0.0).gap(3.0);
+    info = info.child(
+        text(title)
+            .font(TextStyle::new(14.0, 530.0).family(Family::Named("Inter")).lh(18.0))
+            .color(pal.text)
+            .truncate(),
+    );
+    if let Some(description) = description {
+        info = info.child(
+            text(description)
+                .font(T::CHROME_SMALL)
+                .color(pal.text_muted)
+                .wrap()
+                .max_lines(2),
+        );
+    }
+    if let Some(url) = url.clone() {
+        info = info.child(
+            row().gap(5.0).pt(2.0).center_y()
+                .child(icons::ic(&icons::GLOBE, 12.0, pal.text_muted))
+                .child(text(url.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate()),
+        );
+    }
+    let mut card = row()
+        .key(ctx.key(format!("feed-bookmark-{id}")))
+        .w_full()
+        .pl(indent)
+        .padding(10.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .border(1.0, pal.border)
+        .fill(pal.surface.mix(pal.bg, 0.5))
+        .child(info);
+    let image_source = ["bookmark_cover", "page_cover", "cover"]
+        .iter()
+        .find_map(|key| value["format"][key].as_str())
+        .or_else(|| value["properties"]["image"][0][0].as_str())
+        .and_then(normalize_image_source);
+    let image = match image_source {
+        Some(source) => match crate::image_blocks::editor_image(s, id, &source, BOOKMARK_IMAGE_W) {
+            HostImage::Ready(picture) => Some(
+                el().w(BOOKMARK_IMAGE_W)
+                    .h(BOOKMARK_IMAGE_H)
+                    .clip_rounded(4.0)
+                    .pixels_fit(picture.pixels(), rune::SurfaceFit::Fill),
+            ),
+            HostImage::Loading | HostImage::Failed => Some(
+                el().w(BOOKMARK_IMAGE_W)
+                    .h(BOOKMARK_IMAGE_H)
+                    .radius(4.0)
+                    .fill(pal.hover),
+            ),
+        },
+        None => None,
+    };
+    if let Some(image) = image {
+        card = card.child(image);
+    }
+    if let Some(url) = url {
+        card = card
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(pal.hover)
+            .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+            .on_press_tx(move |_s: &mut AppState, tx| {
+                let _ = tx.open_url(&url);
+            });
+    }
+    card
+}
+
+fn image_block(
+    s: &AppState,
+    ctx: &ViewCtx,
+    id: &str,
+    value: &Value,
+    indent: f32,
+    pal: &'static Pal,
+) -> Option<El> {
+    let source = value["format"]["display_source"]
+        .as_str()
+        .or_else(|| value["properties"]["source"][0][0].as_str())
+        .and_then(normalize_image_source)?;
+    let picture = match crate::image_blocks::editor_image(s, id, &source, FEED_MAX_WIDTH - 64.0) {
+        HostImage::Ready(picture) => picture,
+        HostImage::Loading | HostImage::Failed => {
+            return Some(
+                el().key(ctx.key(format!("feed-block-{id}")))
+                    .w_full()
+                    .pl(indent)
+                    .h(120.0)
+                    .radius(4.0)
+                    .fill(pal.hover),
+            );
+        }
+    };
+    Some(
+        el().key(ctx.key(format!("feed-block-{id}")))
+            .w_full()
+            .pl(indent)
+            .clip_rounded(4.0)
+            .pixels_fit(picture.pixels(), rune::SurfaceFit::Fit),
+    )
 }
 
 #[cfg(test)]
@@ -384,11 +767,11 @@ mod tests {
     fn feed_renders_a_card_for_every_row() {
         let rt = runtime(scene(false));
         let frame = rect(&rt, "feed-frame");
-        assert!(frame[2] > 720.0 && frame[2] < 1440.0);
+        assert!(frame[2] > FEED_MAX_WIDTH && frame[2] < 1440.0);
         let mut previous_bottom = f32::NAN;
         for row in ["pt-1", "pt-2", "pt-3", "pt-4", "pt-5", "pt-6", "pt-7", "pt-8", "pt-9", "pt-10"] {
             let card = rect(&rt, &format!("feed-card-{row}"));
-            assert!((card[2] - 720.0).abs() < 0.5, "{row} card width: {}", card[2]);
+            assert!((card[2] - FEED_MAX_WIDTH).abs() < 0.5, "{row} card width: {}", card[2]);
             // The column is centred in the frame.
             let card_center = card[0] + card[2] / 2.0;
             let frame_center = frame[0] + frame[2] / 2.0;
@@ -493,6 +876,74 @@ mod tests {
     }
 
     #[test]
+    fn feed_content_renders_callouts_bookmarks_and_avatars_only_for_people() {
+        let mut s = scene(false);
+        s.merge_records(&json!({"recordMap": {
+            "collection_view": {"v-feed": {"value": {"value": {
+                "id": "v-feed", "version": 5, "type": "feed", "alive": true,
+                "parent_id": "db-pt", "parent_table": "block", "space_id": "space-1",
+                "format": {
+                    "collection_pointer": {"id": "col-pt", "table": "collection", "spaceId": "space-1"},
+                    "show_author_byline": false,
+                    "feed_properties": [{"property": "[u}q", "visible": true}]
+                }
+            }}}},
+            "block": {
+                "pt-1": {"value": {"value": {
+                    "id": "pt-1", "version": 9, "type": "page", "alive": true,
+                    "properties": {
+                        "title": [["Team offsite"]],
+                        "[u}q": [["‣", [["u", "user-2"]]]]
+                    },
+                    "created_time": 1797365027060_u64,
+                    "created_by_id": "user-1", "created_by_table": "notion_user",
+                    "parent_id": "col-pt", "parent_table": "collection", "space_id": "space-1",
+                    "content": ["text-1", "callout-1", "bookmark-1"]
+                }}},
+                "text-1": {"value": {"value": {
+                    "id": "text-1", "version": 1, "type": "text", "alive": true,
+                    "parent_id": "pt-1", "parent_table": "block",
+                    "properties": {"title": [["Welcome ", [["b"]]], ["everyone"]]}
+                }}},
+                "callout-1": {"value": {"value": {
+                    "id": "callout-1", "version": 1, "type": "callout", "alive": true,
+                    "parent_id": "pt-1", "parent_table": "block",
+                    "format": {"page_icon": "🎄", "block_color": "green_background", "callout_version": 2},
+                    "content": ["callout-text"]
+                }}},
+                "callout-text": {"value": {"value": {
+                    "id": "callout-text", "version": 1, "type": "text", "alive": true,
+                    "parent_id": "callout-1", "parent_table": "block",
+                    "properties": {"title": [["Christmas dinner"]]}
+                }}},
+                "bookmark-1": {"value": {"value": {
+                    "id": "bookmark-1", "version": 1, "type": "bookmark", "alive": true,
+                    "parent_id": "pt-1", "parent_table": "block",
+                    "format": {"bookmark_cover": "https://example.com/cover.png"},
+                    "properties": {
+                        "title": [["Gipfelbuch"]],
+                        "description": [["Alle Beiträge"]],
+                        "link": [["https://example.com/gipfelbuch"]]
+                    }
+                }}}
+            },
+            "notion_user": {
+                "user-2": {"value": {"value": {"id": "user-2", "version": 1, "name": "Chloé Dubois"}}}
+            }
+        }}));
+        let rt = runtime(s);
+        let elements = rt.elements();
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("Welcome everyone")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("Christmas dinner")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("Gipfelbuch")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("Alle Beiträge")));
+        assert!(elements.iter().any(|e| e.key.as_deref() == Some("feed-bookmark-bookmark-1")));
+        // Person properties in feed cards show only the avatar initial, not the name.
+        assert!(elements.iter().all(|e| e.text.as_deref() != Some("Chloé Dubois")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("C")));
+    }
+
+    #[test]
     fn relative_time_uses_compact_units_then_dates() {
         let zone = chrono_tz::UTC;
         let now = 1_800_000_000_000_i64;
@@ -511,6 +962,10 @@ mod tests {
         assert!(show_author(&json!({"show_author": true})));
         let s = scene(false);
         assert_eq!(author_name(&s.records, "pt-1"), "Alex Morgan");
-        assert!(page_preview(&s.records, "pt-1", 3).is_empty());
+        assert_eq!(
+            normalize_image_source("/images/page-cover/gradients_2.png").as_deref(),
+            Some("https://www.notion.so/images/page-cover/gradients_2.png")
+        );
+        assert_eq!(normalize_image_source(" "), None);
     }
 }

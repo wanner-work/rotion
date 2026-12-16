@@ -14,14 +14,15 @@ use notion_ui::{Pal, TextStyles as T, icons};
 use rune::{Color, El, col, row, text};
 use serde_json::Value;
 
-const WEEK_H: f32 = 124.0;
 const DAY_HEADER_H: f32 = 28.0;
 const WEEKDAY_H: f32 = 26.0;
-const LANE_H: f32 = 24.0;
+/// Event cards show title and visible properties, so they are taller than single-line chips.
+const CARD_H: f32 = 52.0;
+const LANE_H: f32 = 58.0;
 const MORE_H: f32 = 24.0;
-const BAR_H: f32 = 20.0;
 /// Event lanes a week row shows before the rest collapses into "+N more".
 const MAX_LANES: usize = 3;
+const WEEK_H: f32 = DAY_HEADER_H + MAX_LANES as f32 * LANE_H + MORE_H;
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = [
@@ -62,6 +63,7 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
     };
     let rows = ctx.rows(s);
     let events = events_in_grid(&s.records, &rows, &property, &grid);
+    let properties = super::view_properties(&s.records, ctx.block_id, ctx.view_id, "calendar_properties");
     let today = super::today();
 
     let header = row()
@@ -132,7 +134,7 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
     let weeks: Vec<El> = (0..grid.weeks)
         .map(|week| {
             let layout = layout_week(grid.week_start(week), &events);
-            week_row(s, ctx, &grid, week, &layout, today)
+            week_row(s, ctx, &grid, week, &layout, today, &properties)
         })
         .collect();
 
@@ -367,6 +369,7 @@ fn week_row(
     week: usize,
     layout: &WeekLayout,
     today: NaiveDate,
+    properties: &[super::Column],
 ) -> El {
     let pal = ctx.pal;
     let week_start = grid.week_start(week);
@@ -410,7 +413,7 @@ fn week_row(
             }
             let span = segment.end_col - segment.start_col + 1;
             let key = ctx.key(format!("calendar-event-{}-{week}", segment.row_id));
-            slots.push(event_slot(s, ctx, &segment.row_id, key, span));
+            slots.push(event_slot(s, ctx, &segment.row_id, key, span, properties));
             col = segment.end_col + 1;
         }
         if col < 7 {
@@ -526,42 +529,66 @@ fn empty_slot(weight: f32) -> El {
     row().grow(weight).min_w(0.0).h(LANE_H)
 }
 
-/// One event bar inside a week lane, taking `span` of the seven day columns.
-fn event_slot(s: &AppState, ctx: &ViewCtx, row_id: &str, key: String, span: usize) -> El {
+/// One event card inside a week lane, taking `span` of the seven day columns: page icon
+/// and title, then the view's visible calendar properties like Notion's calendar cards.
+fn event_slot(
+    s: &AppState,
+    ctx: &ViewCtx,
+    row_id: &str,
+    key: String,
+    span: usize,
+    properties: &[super::Column],
+) -> El {
     let pal = ctx.pal;
     let title = chrome::row_title(s, row_id);
-    let fill = pal.table_card_bg.mix(pal.text, if pal.dark { 0.08 } else { 0.05 });
-    let hover = fill.mix(pal.text, if pal.dark { 0.08 } else { 0.05 });
-    let bar = row()
-        .key(key)
-        .label(title.clone())
+    let title_row = row()
         .w_full()
-        .h(BAR_H)
-        .px(6.0)
-        .gap(5.0)
+        .gap(4.0)
         .center_y()
-        .radius(4.0)
-        .fill(fill)
-        .hover_fill(hover)
-        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
-        .child(chrome::row_icon(s, row_id, 13.0, pal))
+        .child(chrome::row_icon(s, row_id, 14.0, pal))
         .child(
-            text(title)
-                .font(T::CHROME_SMALL)
+            text(title.clone())
+                .font(T::CHROME_MEDIUM)
                 .color(pal.text)
                 .truncate()
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
         );
-    let bar = chrome::row_menu(chrome::opens_row(bar, row_id, pal), row_id, ctx.block_id);
+    let values: Vec<El> = properties
+        .iter()
+        .filter_map(|column| chrome::value_el(s, row_id, column, pal))
+        .collect();
+    let mut card = col()
+        .key(key)
+        .label(title)
+        .w_full()
+        .h(CARD_H)
+        .px(6.0)
+        .py(4.0)
+        .gap(2.0)
+        .radius(5.0)
+        .border(1.0, pal.table_card_border)
+        .fill(pal.table_card_bg)
+        .hover_fill(pal.hover)
+        .hover_motion(notion_ui::style::HOVER_FADE, notion_ui::style::HOVER_FADE)
+        .child(title_row);
+    if !values.is_empty() {
+        card = card.child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .children(values),
+        );
+    }
+    let card = chrome::row_menu(chrome::opens_row(card, row_id, pal), row_id, ctx.block_id);
     row()
         .grow(span as f32)
         .min_w(0.0)
         .h(LANE_H)
         .px(3.0)
         .center_y()
-        .child(bar)
+        .child(card)
 }
 
 fn nav_button(
@@ -880,6 +907,46 @@ mod tests {
                 "{row} should not be drawn"
             );
         }
+    }
+
+    #[test]
+    fn calendar_cards_show_visible_properties_and_taller_cards() {
+        let mut s = AppState::default();
+        views_scene::install(&mut s, "calendar", false);
+        // Make the Tags property visible on calendar cards.
+        s.merge_records(&json!({"recordMap": {"collection_view": {"v-calendar": {"value": {"value": {
+            "id": "v-calendar", "version": 5, "type": "calendar", "alive": true,
+            "format": {
+                "calendar_by": "due~",
+                "calendar_properties": [
+                    {"property": "title", "visible": true},
+                    {"property": "tags", "visible": true}
+                ]
+            }
+        }}}}}}));
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::shell::root_view,
+            (1440.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let card = elements
+            .iter()
+            .find(|el| el.key.as_deref().is_some_and(|key| key.starts_with("calendar-event-pt-3-")))
+            .expect("pt-3 event card");
+        assert_eq!(card.rect[3], CARD_H);
+        assert!(
+            elements.iter().any(|el| {
+                el.text.as_deref() == Some("Design")
+                    && el.rect[0] >= card.rect[0] - 0.5
+                    && el.rect[0] <= card.rect[0] + card.rect[2] + 0.5
+                    && el.rect[1] >= card.rect[1] - 0.5
+                    && el.rect[1] <= card.rect[1] + card.rect[3] + 0.5
+            }),
+            "tag property on card"
+        );
     }
 
     #[test]

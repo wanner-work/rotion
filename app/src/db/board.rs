@@ -3,18 +3,23 @@
 //! tinted frame; their cards are the frame's white cards, so boards match the table's look.
 
 use super::chrome::{self, ViewCtx};
-use super::DbGroup;
+use super::{ColumnKind, DbGroup};
 use crate::state::AppState;
 use notion_ui::{Pal, TextStyles as T, icons, widgets};
-use rune::{El, col, row, text};
+use rune::{Color, El, TextStyle, col, row, text, tok::Family};
 
-/// Width of one expanded lane and the gap between lanes.
-const LANE_W: f32 = 260.0;
+/// Width of one expanded lane and the gap between lanes (narrow enough for five lanes).
+const LANE_W: f32 = 224.0;
 const LANE_GAP: f32 = 12.0;
+/// Notion's board card title is about 15 pt.
+const CARD_TITLE: TextStyle = TextStyle::new(15.0, 600.0)
+    .family(Family::Named("Inter"))
+    .lh(20.0)
+    .tracking(-0.04);
+/// Inner padding of a tinted lane and between the board edge and the lanes.
+const LANE_PAD: f32 = 8.0;
 /// A collapsed lane keeps just its chevron and card count.
 const COLLAPSED_W: f32 = 48.0;
-/// Padding between the frame edge and the lanes.
-const LANE_PAD: f32 = 8.0;
 /// Lane header height; the pill is centered on the frame tint.
 const HEADER_H: f32 = 32.0;
 
@@ -55,21 +60,30 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
         .zip(&lane_widths)
         .map(|(group, width)| {
             let collapsed = is_collapsed(state, group);
-            let header = lane_header(s, ctx, group, group_property, collapsed, pal);
+            let (label, color) = super::group_label(&s.records, ctx.block_id, group_property, &group.value);
+            let kind = super::property_column(&s.records, ctx.block_id, group_property).map(|column| column.kind);
+            let header = lane_header(ctx, group, &label, &color, kind, collapsed, pal);
+            let lane_fill = lane_tint(pal, &color);
             if collapsed {
                 return col()
                     .key(ctx.key(format!("board-lane-{}", group.key)))
                     .w(*width)
+                    .fill(lane_fill)
+                    .radius(10.0)
+                    .padding(6.0)
                     .child(header);
             }
             let cards: Vec<El> = group
                 .rows
                 .iter()
-                .map(|row_id| card(s, ctx, row_id, &properties, pal))
+                .map(|row_id| card(s, ctx, row_id, &properties, &color, pal))
                 .collect();
             col()
                 .key(ctx.key(format!("board-lane-{}", group.key)))
                 .w(*width)
+                .fill(lane_fill)
+                .radius(10.0)
+                .padding(LANE_PAD)
                 .gap(8.0)
                 .child(header)
                 .children(cards)
@@ -82,7 +96,8 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
         })
         .collect();
 
-    let frame = chrome::frame(ctx.key("board-frame"), pal)
+    let board = col()
+        .key(ctx.key("board-frame"))
         .w_full()
         .min_w(min_width)
         .padding(LANE_PAD)
@@ -93,7 +108,7 @@ pub fn body(s: &AppState, ctx: &ViewCtx) -> El {
                 .gap(LANE_GAP)
                 .children(lanes),
         );
-    chrome::body(ctx, frame, true)
+    chrome::body(ctx, board, true)
 }
 
 fn is_collapsed(state: &super::DbState, group: &DbGroup) -> bool {
@@ -105,7 +120,8 @@ fn message(ctx: &ViewCtx, content: El) -> El {
     let pal = ctx.pal;
     chrome::body(
         ctx,
-        chrome::frame(ctx.key("board-frame"), pal)
+        col()
+            .key(ctx.key("board-frame"))
             .w_full()
             .padding(LANE_PAD)
             .child(
@@ -117,16 +133,37 @@ fn message(ctx: &ViewCtx, content: El) -> El {
     )
 }
 
-/// A lane header: the group's coloured pill, its muted count and the collapse control.
+/// The column's tinted background: the option colour, or the neutral frame tint.
+fn lane_tint(pal: &'static Pal, color: &str) -> Color {
+    let pair = pal.color_pair(color);
+    if pair.background.a == 0.0 {
+        pal.table_frame_bg
+    } else {
+        pair.background
+    }
+}
+
+/// A card's background is slightly tinted by its group's colour.
+fn card_tint(pal: &'static Pal, color: &str) -> Color {
+    let pair = pal.color_pair(color);
+    if pair.background.a == 0.0 {
+        pal.table_card_bg
+    } else {
+        pal.table_card_bg.mix(pair.background, 0.35)
+    }
+}
+
+/// A lane header: the group's coloured pill (with a status dot), its muted count and the
+/// collapse control.
 fn lane_header(
-    s: &AppState,
     ctx: &ViewCtx,
     group: &DbGroup,
-    property: &str,
+    label: &str,
+    color: &str,
+    kind: Option<ColumnKind>,
     collapsed: bool,
     pal: &'static Pal,
 ) -> El {
-    let (label, color) = super::group_label(&s.records, ctx.block_id, property, &group.value);
     let count = match group.count {
         Some(count) if count.fract().abs() < f64::EPSILON => format!("{}", count as i64),
         Some(count) => format!("{count}"),
@@ -145,9 +182,14 @@ fn lane_header(
             .child(collapse_button(ctx, &group.key, true, pal))
             .child(text(count).font(T::CHROME_SMALL).color(pal.text_muted));
     }
+    let pill = if kind == Some(ColumnKind::Status) {
+        chrome::status_pill(pal, label, color)
+    } else {
+        widgets::pill(pal, label, color)
+    };
     header
         .gap(8.0)
-        .child(widgets::pill(pal, &label, &color).max_w(184.0))
+        .child(pill.max_w(184.0))
         .child(text(count).font(T::CHROME_SMALL).color(pal.text_muted))
         .child(row().grow(1.0))
         .child(collapse_button(ctx, &group.key, false, pal))
@@ -201,6 +243,7 @@ fn card(
     ctx: &ViewCtx,
     row_id: &str,
     properties: &[super::Column],
+    color: &str,
     pal: &'static Pal,
 ) -> El {
     let mut title_row = row().w_full().gap(6.0).center_y();
@@ -209,7 +252,7 @@ fn card(
     }
     title_row = title_row.child(
         text(chrome::row_title(s, row_id))
-            .font(T::CHROME_MEDIUM)
+            .font(CARD_TITLE)
             .color(pal.text)
             .wrap()
             .grow(1.0)
@@ -218,6 +261,7 @@ fn card(
 
     let mut el = chrome::card(ctx.key(format!("board-card-{row_id}")), pal)
         .w_full()
+        .fill(card_tint(pal, color))
         .px(10.0)
         .py(8.0)
         .gap(6.0)
@@ -259,6 +303,16 @@ mod tests {
             .find(|el| el.key.as_deref().is_some_and(|key| key == suffix || key.ends_with(suffix)))
             .unwrap_or_else(|| panic!("missing element {suffix}"))
             .rect
+    }
+
+    #[test]
+    fn lanes_and_cards_are_tinted_by_their_group_color() {
+        let pal = Pal::new(true);
+        assert_ne!(lane_tint(pal, "blue"), lane_tint(pal, "default"));
+        assert_ne!(lane_tint(pal, "purple"), lane_tint(pal, "blue"));
+        assert_ne!(card_tint(pal, "blue"), card_tint(pal, "default"));
+        assert_ne!(card_tint(pal, "blue"), card_tint(pal, "green"));
+        assert!((CARD_TITLE.size - 15.0).abs() < 0.01);
     }
 
     #[test]

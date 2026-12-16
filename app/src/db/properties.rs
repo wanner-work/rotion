@@ -55,6 +55,7 @@ pub fn column_kind(kind: &str) -> ColumnKind {
         "relation" => ColumnKind::Relation,
         "file" | "files" => ColumnKind::Files,
         "unique_id" => ColumnKind::UniqueId,
+        "formula" | "rollup" => ColumnKind::Formula,
         _ => ColumnKind::Other,
     }
 }

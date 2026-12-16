@@ -61,6 +61,7 @@ pub enum ColumnKind {
     Relation,
     Files,
     UniqueId,
+    Formula,
     Other,
 }
 
@@ -310,6 +311,7 @@ pub fn column_of(id: &str, spec: &Value, width: f32) -> Column {
         "relation" => ColumnKind::Relation,
         "file" | "files" => ColumnKind::Files,
         "unique_id" => ColumnKind::UniqueId,
+        "formula" | "rollup" => ColumnKind::Formula,
         "title" => ColumnKind::Title,
         _ => ColumnKind::Other,
     };
@@ -664,6 +666,7 @@ pub fn cell(records: &RecordMap, row_id: &str, column: &Column) -> Cell {
         ColumnKind::Files => Cell::Files(format::parse_files(raw_value)),
         ColumnKind::UniqueId => Cell::UniqueId(plain_text(&segments)),
         ColumnKind::Text => text_cell(&segments),
+        ColumnKind::Formula => Cell::Text(computed_text(records, row_id, &column.id)),
         _ => Cell::Text(plain_text(&segments)),
     }
 }
@@ -725,6 +728,134 @@ pub(super) fn relation_values(records: &RecordMap, segments: &[Value]) -> Vec<Re
         }
     }
     relations
+}
+
+
+/// The pages linked by a relation property: (page id, title), skipping missing records.
+pub(crate) fn relation_pages(records: &RecordMap, row_id: &str, property: &str) -> Vec<(String, String)> {
+    let Some(row) = records.get("block", row_id) else { return Vec::new() };
+    let Some(segments) = row.value["properties"][property].as_array() else { return Vec::new() };
+    let mut pages: Vec<(String, String)> = Vec::new();
+    for segment in segments {
+        for annotation in segment[1].as_array().into_iter().flatten() {
+            if annotation[0].as_str() != Some("p") {
+                continue;
+            }
+            let Some(id) = annotation[1].as_str() else { continue };
+            if records.get("block", id).is_none() || pages.iter().any(|(seen, _)| seen == id) {
+                continue;
+            }
+            pages.push((id.to_owned(), records.display_title(id)));
+        }
+    }
+    pages
+}
+
+/// The people of a person property: (user id, name), keeping user ids for avatars.
+pub(crate) fn person_users(records: &RecordMap, row_id: &str, property: &str) -> Vec<(String, String)> {
+    let Some(row) = records.get("block", row_id) else { return Vec::new() };
+    let Some(segments) = row.value["properties"][property].as_array() else { return Vec::new() };
+    let mut users: Vec<(String, String)> = Vec::new();
+    for segment in segments {
+        for annotation in segment[1].as_array().into_iter().flatten() {
+            if annotation[0].as_str() != Some("u") {
+                continue;
+            }
+            let Some(id) = annotation[1].as_str() else { continue };
+            if users.iter().any(|(seen, _)| seen == id) {
+                continue;
+            }
+            let name = records
+                .get("notion_user", id)
+                .and_then(|user| {
+                    user.value["name"]
+                        .as_str()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            let full = [
+                                user.value["given_name"].as_str().unwrap_or_default(),
+                                user.value["family_name"].as_str().unwrap_or_default(),
+                            ]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                            (!full.is_empty()).then_some(full)
+                        })
+                })
+                .unwrap_or_else(|| "@member".to_owned());
+            users.push((id.to_owned(), name));
+        }
+    }
+    users
+}
+
+fn computed_value(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(if *flag { "Yes".into() } else { "No".into() }),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().filter_map(computed_value).filter(|text| !text.is_empty()).collect();
+            (!parts.is_empty()).then(|| parts.join(", "))
+        }
+        Value::Object(map) => {
+            if let Some(value) = map.get("value").and_then(computed_value) {
+                return Some(value);
+            }
+            if let Some(name) = map.get("name").and_then(computed_value) {
+                return Some(name);
+            }
+            let text = properties::format_date(value);
+            (!text.is_empty()).then_some(text)
+        }
+        Value::Null => None,
+    }
+}
+
+/// Notion's stored result of a formula/rollup property: plain text or the
+/// computed annotation (formula "f", rollup "r").
+pub(crate) fn computed_text(records: &RecordMap, row_id: &str, property: &str) -> String {
+    let Some(row) = records.get("block", row_id) else { return String::new() };
+    let Some(segments) = row.value["properties"][property].as_array() else { return String::new() };
+    let mut out = String::new();
+    for segment in segments {
+        let text = segment[0].as_str().unwrap_or_default();
+        let placeholder = text.is_empty() || text == "‣";
+        if !placeholder {
+            out.push_str(text);
+            continue;
+        }
+        for annotation in segment[1].as_array().into_iter().flatten() {
+            match annotation[0].as_str() {
+                Some("f" | "r") => {
+                    if let Some(value) = computed_value(&annotation[1]) {
+                        out.push_str(&value);
+                    }
+                }
+                Some("d") => out.push_str(&properties::format_date(&annotation[1])),
+                Some("p") => {
+                    if let Some(id) = annotation[1].as_str() {
+                        out.push_str(&records.display_title(id));
+                    }
+                }
+                Some("u") => {
+                    if let Some(id) = annotation[1].as_str() {
+                        out.push_str(
+                            &person_users(records, row_id, property)
+                                .into_iter()
+                                .find(|(user, _)| user == id)
+                                .map(|(_, name)| name)
+                                .unwrap_or_default(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.trim().to_owned()
 }
 
 fn option_label(raw: &str, column: &Column) -> (String, String) {

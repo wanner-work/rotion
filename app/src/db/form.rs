@@ -159,6 +159,7 @@ fn control(ctx: &ViewCtx, column: &Column) -> El {
         | ColumnKind::Relation
         | ColumnKind::Files
         | ColumnKind::UniqueId
+        | ColumnKind::Formula
         | ColumnKind::Other => input_box(ctx, column, "Respondent's answer", None),
     }
 }

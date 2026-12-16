@@ -221,6 +221,22 @@ pub fn rich_text_el(
     if wrap { styled.wrap().grow(1.0).shrink().min_w(0.0) } else { styled.truncate() }
 }
 
+/// A status pill with Notion's coloured dot before the label.
+pub fn status_pill(pal: &'static Pal, label: &str, name: &str) -> El {
+    let colors = pal.color_pair(name);
+    let bg = if colors.background.a == 0.0 { pal.hover } else { colors.background };
+    row()
+        .h(20.0)
+        .px(7.0)
+        .gap(5.0)
+        .center_y()
+        .w_fit()
+        .radius(5.0)
+        .fill(bg)
+        .child(rune::el().size(8.0, 8.0).radius(4.0).fill(colors.text))
+        .child(text(label).font(T::CHROME_SMALL).color(colors.text).truncate())
+}
+
 /// A round initial avatar for a person property.
 pub fn avatar(name: &str, pal: &'static Pal, size: f32) -> El {
     let initial = name
@@ -344,17 +360,71 @@ fn file_icon(name: &str) -> &'static rune::Icon {
     }
 }
 
-/// The row's value of one property, compact (cards, list rows, feed): pills for
-/// select/status/multi-select, avatars for people, muted text for dates, a checkbox glyph,
-/// shortened links. None when the value is empty (cards leave empty properties out, like Notion).
+/// The row's value of one property, compact (cards, list rows, gallery, calendar, feed):
+/// status dots, avatars for people, page icons for relations, muted text for dates, computed
+/// formula text, a checkbox glyph, shortened links. None when the value is empty.
 pub fn value_el(s: &AppState, row_id: &str, column: &Column, pal: &'static Pal) -> Option<El> {
+    value_el_with(s, row_id, column, pal, false)
+}
+
+/// Like [value_el], but person properties show only the avatars (Notion's feed cards).
+pub fn value_el_avatars_only(s: &AppState, row_id: &str, column: &Column, pal: &'static Pal) -> Option<El> {
+    value_el_with(s, row_id, column, pal, true)
+}
+
+fn value_el_with(
+    s: &AppState,
+    row_id: &str,
+    column: &Column,
+    pal: &'static Pal,
+    avatars_only: bool,
+) -> Option<El> {
     let value = super::cell(&s.records, row_id, column);
     Some(match (&value, column.kind) {
         (Cell::Checkbox(checked), _) => row().gap(6.0).center_y()
             .child(widgets::checkbox(pal, *checked, 14.0))
             .child(text(column.name.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate()),
+        (Cell::Pills(pills), ColumnKind::Person) => {
+            let users = super::person_users(&s.records, row_id, &column.id);
+            let people: Vec<(String, String)> = if users.is_empty() {
+                pills.iter().map(|(name, _)| (String::new(), name.clone())).collect()
+            } else {
+                users
+            };
+            if people.is_empty() {
+                return None;
+            }
+            if avatars_only {
+                row().gap(4.0).children(people.iter().map(|(_, name)| avatar(name, pal, 18.0)))
+            } else {
+                row().gap(8.0).flex_wrap().children(people.iter().map(|(_, name)| {
+                    row().gap(4.0).center_y()
+                        .child(avatar(name, pal, 18.0))
+                        .child(text(name.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate())
+                }))
+            }
+        }
+        (Cell::Pills(pills), ColumnKind::Status) if pills.is_empty() => return None,
+        (Cell::Pills(pills), ColumnKind::Status) => row().gap(4.0).flex_wrap().children(
+            pills.iter().map(|(label, color)| status_pill(pal, label, color)),
+        ),
         (Cell::Pills(pills), _) if pills.is_empty() => return None,
         (Cell::Pills(pills), _) => row().gap(4.0).flex_wrap().children(pills.iter().map(|(label, color)| widgets::pill(pal, label, color))),
+        (_, ColumnKind::Relation) => {
+            let pages = super::relation_pages(&s.records, row_id, &column.id);
+            if pages.is_empty() {
+                return None;
+            }
+            row().gap(8.0).flex_wrap().children(pages.into_iter().map(|(page_id, title)| {
+                let icon = s
+                    .records
+                    .get("block", &page_id)
+                    .and_then(|row| row.value["format"]["page_icon"].as_str());
+                row().gap(4.0).center_y()
+                    .child(crate::icon_view::page(s, icon, &page_id, pal, 16.0))
+                    .child(text(title).font(T::CHROME_SMALL).color(pal.text_muted).truncate())
+            }))
+        }
         (Cell::Url(url), _) if url.is_empty() => return None,
         (Cell::Url(url), _) => url_el(url, T::CHROME_SMALL, pal.text_muted, pal.text_faint),
         (Cell::Date(date), _) if date.is_empty() => return None,
@@ -366,11 +436,16 @@ pub fn value_el(s: &AppState, row_id: &str, column: &Column, pal: &'static Pal) 
         (Cell::Files(files), _) if files.is_empty() => return None,
         (Cell::Files(files), _) => files_el(s, row_id, files, pal, true),
         (Cell::Persons(names), _) if names.is_empty() => return None,
+        (Cell::Persons(names), _) if avatars_only => {
+            row().gap(4.0).children(names.iter().map(|name| avatar(name, pal, 18.0)))
+        }
         (Cell::Persons(names), _) => persons_el(names, T::CHROME_SMALL, pal, pal.text_muted, 18.0),
         (Cell::Relations(relations), _) if relations.is_empty() => return None,
         (Cell::Relations(relations), _) => relations_el(s, relations, T::CHROME_SMALL, pal, pal.text_muted, true),
         (Cell::UniqueId(id), _) if id.is_empty() => return None,
         (Cell::UniqueId(id), _) => text(id.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
+        (Cell::Text(t), ColumnKind::Formula) if t.is_empty() => return None,
+        (Cell::Text(t), ColumnKind::Formula) => text(t.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),
         (Cell::Text(t), _) if t.is_empty() => return None,
         (Cell::Text(t), ColumnKind::Title) => text(t.clone()).font(T::CHROME).color(pal.text).truncate(),
         (Cell::Text(t), _) => text(t.clone()).font(T::CHROME_SMALL).color(pal.text_muted).truncate(),

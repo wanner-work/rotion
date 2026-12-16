@@ -599,6 +599,7 @@ impl AppState {
                     }
                 }
                 self.ensure_db_value_records(&block_id);
+                self.ensure_feed_content(&block_id);
                 merged > 0 || has_rows
             }
         }
@@ -1095,6 +1096,9 @@ impl AppState {
         };
         let max_age = std::time::Duration::from_secs_f64(crate::sync::PAGE_REVALIDATE_SECS);
         let mut refresh: Vec<(String, Vec<SyncRecordRequest>)> = Vec::new();
+        for block_id in &blocks {
+            self.ensure_feed_content(block_id);
+        }
         for block_id in blocks {
             // Not queried yet: opening the page starts that query.
             let Some(state) = self.db.get(&block_id) else { continue };
@@ -1121,6 +1125,45 @@ impl AppState {
         for (space_id, requests) in refresh {
             if !requests.is_empty() {
                 self.sync.submit_sidebar_records(space_id, requests);
+            }
+        }
+    }
+
+    /// Notion's feed view renders each row's page content. Load the content blocks of the
+    /// visible feed rows (bounded) once the row pages are known to be incomplete or missing.
+    pub(crate) fn ensure_feed_content(&mut self, block_id: &str) {
+        let Some(state) = self.db.get(block_id) else { return };
+        let view_id = crate::db::view_ids(&self.records, block_id)
+            .get(state.view_index)
+            .cloned()
+            .unwrap_or_default();
+        if crate::db::view_kind(&self.records, &view_id) != crate::db::ViewKind::Feed {
+            return;
+        }
+        let rows: Vec<String> = if state.grouped {
+            state.groups.iter().flat_map(|group| group.rows.iter().cloned()).collect()
+        } else {
+            state.rows.clone()
+        };
+        let mut started = 0;
+        for row_id in rows.into_iter().take(30) {
+            if started >= 8 {
+                break;
+            }
+            if self.page_errors.contains_key(&row_id)
+                || self.sync.loading_page(&row_id)
+                || self.page_loaded_at.contains_key(&row_id)
+            {
+                continue;
+            }
+            let needs = crate::sidebar_tree::needs_fetch(&self.records, &row_id)
+                || crate::sidebar_tree::page_tree_incomplete(&self.records, &row_id);
+            if !needs {
+                continue;
+            }
+            if self.sync.submit_load_page(&row_id).is_some() {
+                self.page_loaded_at.insert(row_id, 0.0);
+                started += 1;
             }
         }
     }
