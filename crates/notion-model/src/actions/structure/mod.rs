@@ -3,6 +3,8 @@ mod pages;
 mod paste;
 
 use super::*;
+use super::columns::{cleanup_empty_columns, column_parent};
+use rustc_hash::FxHashSet;
 
 pub use navigation::{Direction, DropSide, drop_blocks, indent, move_blocks, outdent};
 pub use pages::{PageDestination, create_page, duplicate};
@@ -253,6 +255,26 @@ fn turn_to_text(map: &RecordMap, context: &EditContext, id: &str) -> Result<Acti
     )
 }
 
+/// The column a block lives in (its nearest column ancestor), if any.
+fn column_ancestor(map: &RecordMap, id: &str) -> Option<String> {
+    let mut seen = FxHashSet::default();
+    let mut at = id.to_owned();
+    loop {
+        let block = map.block(&at)?;
+        if block.block_type() == "column" {
+            return Some(block.id.to_owned());
+        }
+        if block.parent_table() != Some("block") {
+            return None;
+        }
+        let next = block.parent_id()?.to_owned();
+        if !seen.insert(next.clone()) {
+            return None;
+        }
+        at = next;
+    }
+}
+
 fn merge(
     map: &RecordMap,
     context: &EditContext,
@@ -262,6 +284,9 @@ fn merge(
 ) -> Result<Action> {
     if navigation::is_ancestor(map, source.id, target.id) || source.id == target.id {
         return Err(ModelError::Unavailable("merge would create a cycle"));
+    }
+    if column_ancestor(map, source.id) != column_ancestor(map, target.id) {
+        return Err(ModelError::NoOp("cannot merge across columns"));
     }
     let source_parent = parent(map, context, source)?;
     let mut from = editable_text(map, source)?;
@@ -308,6 +333,8 @@ pub fn delete_blocks<'a>(map: &'a RecordMap, context: &EditContext, ids: &[&'a s
         ids.push(parent);
     }
     let blocks = navigation::selected_roots(map, context, &ids)?;
+    let gone: FxHashSet<String> = blocks.iter().map(|b| b.id.to_owned()).collect();
+    let candidates: Vec<String> = blocks.iter().filter_map(|b| column_parent(map, b.id)).collect();
     let mut ops = Vec::new();
     let mut edited = Vec::new();
     for block in blocks {
@@ -324,12 +351,17 @@ pub fn delete_blocks<'a>(map: &'a RecordMap, context: &EditContext, ids: &[&'a s
         }
         edited.push(block.id);
     }
+    let mut cleaned = Vec::new();
+    cleanup_empty_columns(map, context, &candidates, &gone, &mut ops, &mut cleaned);
+    let mut touched: Vec<String> = edited.iter().map(|id| (*id).to_owned()).collect();
+    touched.extend(cleaned);
+    let touched: Vec<&str> = touched.iter().map(String::as_str).collect();
     build(
         map,
         context,
         "selectableBlockActions.removeBlocksWithMaybeConfirmation",
         ops,
-        &edited,
+        &touched,
         CaretHint::Clear,
     )
 }

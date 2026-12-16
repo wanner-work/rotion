@@ -17,19 +17,28 @@ pub(super) fn groups(rows: &[Rc<Row>]) -> Vec<usize> {
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render<S: 'static>(
     rows: &[Rc<Row>], index: usize, render_one: &impl Fn(usize) -> El,
     p: &Pal, lens: fn(&mut S) -> EditorMut<'_>, selection: &Option<Selection>,
     icon: &dyn Fn(&Row) -> Option<El>,
     drag: &Option<crate::gutter::BlockDrag>,
+    base_width: f32,
+    resize: &Option<columns_view::Resize>,
+    read_only: bool,
 ) -> El {
     let r = &rows[index];
     let end = group_end(r).unwrap_or(index + 1);
+    if r.kind == "column_list" {
+        return columns_view::render(
+            rows, index, end, render_one, p, lens, selection, icon, drag, base_width, resize, read_only,
+        );
+    }
     let mut children = Vec::new();
     let mut child = index + 1;
     while child < end {
         children.push(if group_end(&rows[child]).is_some() {
-            render(rows, child, render_one, p, lens, selection, icon, drag)
+            render(rows, child, render_one, p, lens, selection, icon, drag, base_width, resize, read_only)
         } else { render_one(child) });
         child = group_end(&rows[child]).unwrap_or(child + 1);
     }

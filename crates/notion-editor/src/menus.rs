@@ -38,8 +38,15 @@ impl Command {
             "page" => (&i::FILE_TEXT, "Create a sub-page."),
             "image" => (&i::IMAGE, "Upload an image."),
             "file" => (&i::FILE, "Upload a file."),
+            "video" => (&i::FILE_VIDEO, "Upload a video."),
+            "audio" => (&i::FILE_AUDIO, "Upload an audio file."),
             "equation" => (&i::SIGMA, "Display a standalone math equation."),
             "table" => (&i::TABLE, "Create a simple table."),
+            "table_of_contents" => (&i::LIST, "List the headings on this page."),
+            "columns_2" => (&i::COLUMNS_2, "Create a 2-column layout."),
+            "columns_3" => (&i::COLUMNS_2, "Create a 3-column layout."),
+            "columns_4" => (&i::COLUMNS_2, "Create a 4-column layout."),
+            "columns_5" => (&i::COLUMNS_2, "Create a 5-column layout."),
             _ => (&i::TYPE, ""),
         }
     }
@@ -147,10 +154,37 @@ pub(crate) const COMMANDS: &[Command] = &[
     },
     Command { title: "Image", kind: "image", aliases: "image picture photo bild" },
     Command { title: "File", kind: "file", aliases: "file attachment upload datei" },
+    Command { title: "Video", kind: "video", aliases: "video movie clip film mp4" },
+    Command { title: "Audio", kind: "audio", aliases: "audio music sound recording mp3" },
     Command {
         title: "Table",
         kind: "table",
         aliases: "table grid simple",
+    },
+    Command {
+        title: "Table of contents",
+        kind: "table_of_contents",
+        aliases: "toc contents outline table of contents",
+    },
+    Command {
+        title: "2 columns",
+        kind: "columns_2",
+        aliases: "column columns layout two",
+    },
+    Command {
+        title: "3 columns",
+        kind: "columns_3",
+        aliases: "column columns layout three",
+    },
+    Command {
+        title: "4 columns",
+        kind: "columns_4",
+        aliases: "column columns layout four",
+    },
+    Command {
+        title: "5 columns",
+        kind: "columns_5",
+        aliases: "column columns layout five",
     },
 ];
 /// Reuse the command names in the selection toolbar, including toggle headings.

@@ -1,0 +1,6 @@
+[
+ {"t":0.1,"type":"move","key":"toc-float-dash-h1-overview"},
+ {"t":0.4,"type":"mark","name":"hover"},
+ {"t":0.7,"type":"tap","key":"toc-float-item-h3-inside"},
+ {"t":1.4,"type":"mark","name":"scrolled"}
+]

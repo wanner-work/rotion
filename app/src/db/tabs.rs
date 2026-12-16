@@ -117,12 +117,23 @@ pub(crate) fn select_view(s: &mut AppState, block_id: &str, view_id: &str, index
 /// The space the tab strip has left of the New button: the content width of the database
 /// (read from the laid-out root so the page panel, margins and inline column all count)
 /// minus the New button and its gap when it is shown.
-fn available_width(kp: &str, has_new: bool) -> f32 {
+fn available_width(s: &AppState, kp: &str, has_new: bool) -> f32 {
     let root_key = format!("{kp}db-root");
-    let fallback_root = 2.0 * EditorMetrics::SIDE_PADDING + EditorMetrics::CONTENT_MAX_WIDTH;
-    let root_w = rune::memo::layout_with(&root_key, |rect| rect[2]).unwrap_or(fallback_root);
     let side = if kp.is_empty() { EditorMetrics::SIDE_PADDING } else { 0.0 };
-    let content = (root_w - 2.0 * side).max(0.0);
+    // Before the database root is laid out, an inline database takes its page's text
+    // column width (the full editor width on a full-width page); a full-page database
+    // takes the standard 708 pt column.
+    let fallback_content = if kp.is_empty() {
+        EditorMetrics::CONTENT_MAX_WIDTH
+    } else {
+        let viewport = s.tabs.active_tab().map_or(0.0, |tab| tab.editor.viewport_width());
+        s.current_page()
+            .map(|page| notion_editor::page_content_width(&s.records, page, viewport))
+            .unwrap_or(EditorMetrics::CONTENT_MAX_WIDTH)
+    };
+    let content = rune::memo::layout_with(&root_key, |rect| rect[2])
+        .map(|root_w| (root_w - 2.0 * side).max(0.0))
+        .unwrap_or(fallback_content);
     if !has_new {
         return content;
     }
@@ -145,7 +156,7 @@ pub fn strip(s: &AppState, block_id: &str, kp: &str, pal: &'static Pal) -> El {
     let widths: Vec<f32> = titles.iter().map(|title| tab_width(title)).collect();
     let active_kind = kinds.get(state.view_index).copied().unwrap_or(super::ViewKind::Table);
     let has_new = !s.read_only() && active_kind != super::ViewKind::Dashboard;
-    let available = available_width(kp, has_new);
+    let available = available_width(s, kp, has_new);
     let fit = fit_tabs(&widths, state.view_index, available, more_tab_width);
     let active_index = state.view_index.min(views.len().saturating_sub(1));
 

@@ -9,6 +9,8 @@ pub(super) fn placeholder<S: 'static>(
     read_only: bool,
 ) -> El {
     let image = r.kind == "image";
+    let video = r.kind == "video";
+    let audio = r.kind == "audio";
     let pending = r.upload_status.as_deref() == Some("pending");
     let label = if pending {
         let name = r
@@ -29,6 +31,10 @@ pub(super) fn placeholder<S: 'static>(
         }
     } else if image {
         "Add an image".to_owned()
+    } else if video {
+        "Add a video".to_owned()
+    } else if audio {
+        "Add an audio".to_owned()
     } else {
         "Add a file".to_owned()
     };
@@ -42,7 +48,12 @@ pub(super) fn placeholder<S: 'static>(
         .radius(5.0)
         .fill(p.hover)
         .child(icons::ic(
-            if image { &icons::IMAGE } else { &icons::FILE },
+            match r.kind.as_str() {
+                "image" => &icons::IMAGE,
+                "video" => &icons::FILE_VIDEO,
+                "audio" => &icons::FILE_AUDIO,
+                _ => &icons::FILE,
+            },
             18.0,
             p.text_muted,
         ))
@@ -79,6 +90,10 @@ pub(super) fn placeholder<S: 'static>(
             let options = rune::FileDialogOptions {
                 title: if image {
                     "Choose an image"
+                } else if video {
+                    "Choose a video"
+                } else if audio {
+                    "Choose an audio file"
                 } else {
                     "Choose a file"
                 }
@@ -86,12 +101,11 @@ pub(super) fn placeholder<S: 'static>(
                 ..Default::default()
             };
             let options = if image {
-                options.filter(
-                    "Images",
-                    &[
-                        "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "tif", "tiff",
-                    ],
-                )
+                options.filter("Images", super::file_view::IMAGE_EXTENSIONS)
+            } else if video {
+                options.filter("Videos", super::file_view::VIDEO_EXTENSIONS)
+            } else if audio {
+                options.filter("Audio", super::file_view::AUDIO_EXTENSIONS)
             } else {
                 options
             };

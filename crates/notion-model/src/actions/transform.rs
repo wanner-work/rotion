@@ -18,6 +18,9 @@ pub fn turn_into(map: &RecordMap, context: &EditContext, id: &str, kind: &str) -
     } else if is_heading(current.block_type()) {
         ops.push(Operation::new(pointer.clone(), &["format"], "update", json!({"toggleable": null})));
     }
+    if kind == "table_of_contents" {
+        ops.push(Operation::new(pointer.clone(), &["format"], "update", json!({"block_color": "gray"})));
+    }
     if kind == "numbered_list" {
         ops.push(clear_list_start(pointer));
     }
@@ -43,7 +46,7 @@ fn command_kind(kind: &str) -> (&str, bool) {
 }
 
 fn supported_kind(kind: &str) -> bool {
-    is_text(kind) || matches!(kind, "divider" | "transclusion_container")
+    is_text(kind) || matches!(kind, "divider" | "transclusion_container" | "table_of_contents")
 }
 
 fn clear_list_start(pointer: Pointer) -> Operation {
@@ -98,8 +101,19 @@ pub fn set_code_language(map: &RecordMap, context: &EditContext, id: &str, langu
 }
 
 /// Resize an image block to `width` points (`format.block_width`), as Notion's resize
-/// handles do: it then no longer spans the column.
+/// handles do (`BlockResizer.handleDragEnd`): it then fits its own width, no longer
+/// spanning the page or column, and any stored height is cleared.
 pub fn set_image_width(map: &RecordMap, context: &EditContext, id: &str, width: f64) -> Result<Action> {
+    image_width_action(map, context, id, width, false)
+}
+
+/// Resize an image to Notion's full-width image: the whole editor width edge to edge
+/// (`format.block_full_width`), still storing the dragged width in `block_width`.
+pub fn set_image_full_width(map: &RecordMap, context: &EditContext, id: &str, width: f64) -> Result<Action> {
+    image_width_action(map, context, id, width, true)
+}
+
+fn image_width_action(map: &RecordMap, context: &EditContext, id: &str, width: f64, full: bool) -> Result<Action> {
     let current = block(map, context, id)?;
     if current.block_type() != "image" {
         return Err(ModelError::Unavailable("not an image block"));
@@ -111,9 +125,14 @@ pub fn set_image_width(map: &RecordMap, context: &EditContext, id: &str, width: 
         context.block(id),
         &["format"],
         "update",
-        json!({ "block_width": width.round(), "block_full_width": false, "block_page_width": false }),
+        json!({
+            "block_height": null,
+            "block_width": width.round(),
+            "block_full_width": full,
+            "block_page_width": false,
+        }),
     );
-    build(map, context, "embedBlockActions.resize", vec![update], &[id], CaretHint::Keep)
+    build(map, context, "BlockResizer.handleDragEnd", vec![update], &[id], CaretHint::Keep)
 }
 
 /// Set an image block's caption (`properties.caption`); an empty one removes it.
@@ -424,6 +443,9 @@ pub fn slash_replace(
     if toggleable {
         ops.push(Operation::new(context.block(&new_id), &["format"], "update", json!({"toggleable": true})));
     }
+    if kind == "table_of_contents" {
+        ops.push(Operation::new(context.block(&new_id), &["format"], "update", json!({"block_color": "gray"})));
+    }
     let mut child = None;
     if matches!(kind, "callout" | "transclusion_container") {
         let child_id = context.new_block_id()?;
@@ -469,4 +491,88 @@ pub fn slash_replace(
         CaretHint::text(edited.last().unwrap(), 0)
     };
     Action::finish(map, accept, vec![replacement], caret)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientId, Pointer, Record};
+
+    fn map() -> RecordMap {
+        let mut map = RecordMap::new();
+        map.insert(
+            Pointer::block("img", "space"),
+            Record::new(
+                json!({
+                    "id": "img", "type": "image", "version": 1, "alive": true, "space_id": "space",
+                    "parent_id": "page", "parent_table": "block",
+                    "format": {
+                        "block_width": 300, "block_height": 200, "block_aspect_ratio": 0.75,
+                        "block_full_width": false, "block_page_width": true,
+                    },
+                }),
+                None,
+            ),
+        );
+        map.insert(
+            Pointer::block("text", "space"),
+            Record::new(json!({"id": "text", "type": "text", "alive": true, "space_id": "space"}), None),
+        );
+        map
+    }
+
+    #[test]
+    fn image_resize_actions_write_notions_format_shape() {
+        let map = map();
+        let ctx = EditContext::new("space", "user", ClientId::new(), 1000);
+        let action = set_image_width(&map, &ctx, "img", 420.4).unwrap();
+        assert_eq!(action.transaction.debug.user_action, "BlockResizer.handleDragEnd");
+        let op = action.transaction.operations.iter().find(|op| op.path.as_slice() == ["format"]).unwrap();
+        assert_eq!(op.command, "update");
+        assert_eq!(op.args, json!({
+            "block_height": null,
+            "block_width": 420.0,
+            "block_full_width": false,
+            "block_page_width": false,
+        }));
+        let mut applied = map.clone();
+        action.apply(&mut applied).unwrap();
+        let image = applied.block("img").unwrap();
+        assert_eq!(image.format()["block_width"], json!(420.0));
+        assert_eq!(image.format()["block_height"], Value::Null);
+        assert_eq!(image.format()["block_full_width"], json!(false));
+        assert_eq!(image.format()["block_page_width"], json!(false));
+
+        let full = set_image_full_width(&applied, &ctx, "img", 1400.0).unwrap();
+        let op = full.transaction.operations.iter().find(|op| op.path.as_slice() == ["format"]).unwrap();
+        assert_eq!(op.args, json!({
+            "block_height": null,
+            "block_width": 1400.0,
+            "block_full_width": true,
+            "block_page_width": false,
+        }));
+        let mut with_full = applied.clone();
+        full.apply(&mut with_full).unwrap();
+        let image = with_full.block("img").unwrap();
+        assert_eq!(image.format()["block_full_width"], json!(true));
+        assert_eq!(image.format()["block_width"], json!(1400.0));
+        // Undo restores the previous width and flags.
+        with_full.apply_operations(&full.inverse).unwrap();
+        let image = with_full.block("img").unwrap();
+        assert_eq!(image.format()["block_full_width"], json!(false));
+        assert_eq!(image.format()["block_width"], json!(420.0));
+    }
+
+    #[test]
+    fn image_resize_actions_reject_non_images_and_bad_widths() {
+        let map = map();
+        let ctx = EditContext::new("space", "user", ClientId::new(), 1000);
+        assert!(set_image_width(&map, &ctx, "text", 100.0).is_err());
+        assert!(set_image_full_width(&map, &ctx, "missing", 100.0).is_err());
+        for width in [0.0, -10.0, f64::NAN, f64::INFINITY] {
+            assert!(set_image_width(&map, &ctx, "img", width).is_err());
+            assert!(set_image_full_width(&map, &ctx, "img", width).is_err());
+        }
+    }
 }

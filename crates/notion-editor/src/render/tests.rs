@@ -85,3 +85,38 @@ fn labels_follow_notion_depth() {
     assert_eq!(number_label(27, 1), "aa.");
     assert_eq!(number_label(14, 2), "xiv.");
 }
+
+#[test]
+fn flatten_columns_in_document_order_with_ratios() {
+    let mut records = RecordMap::new();
+    for value in [
+        json!({"id":"page","type":"page","content":["list","after"]}),
+        json!({"id":"list","type":"column_list","content":["c1","c2"]}),
+        json!({"id":"c1","type":"column","content":["a","b"],"format":{"column_ratio":0.5}}),
+        json!({"id":"c2","type":"column","content":["c"],"format":{}}),
+        json!({"id":"a","type":"text","properties":{"title":[["Left"]]}}),
+        json!({"id":"b","type":"bulleted_list","properties":{"title":[["Bullet"]]}}),
+        json!({"id":"c","type":"text","properties":{"title":[["Right"]]}}),
+        json!({"id":"after","type":"text","properties":{"title":[["After"]]}}),
+    ] {
+        let id = value["id"].as_str().unwrap().to_owned();
+        records.insert(Pointer::block(id, "space"), Record::new(value, None));
+    }
+    let rows = flatten(&records, "page", &FxHashSet::default());
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["page", "list", "c1", "a", "b", "c2", "c", "after"]
+    );
+    let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+    assert!(row("list").container_end.is_some());
+    assert!(!row("c1").in_column());
+    assert!(row("a").in_column());
+    assert!(row("c").in_column());
+    assert!(!row("after").in_column());
+    assert_eq!(row("c1").column_ratio, 0.5);
+    assert_eq!(row("c2").column_ratio, 0.5, "missing ratio is an equal share");
+    let expected = (708.0 - 46.0) * 0.5;
+    assert!((row("a").available_width(708.0) - expected).abs() < 0.01);
+    assert!((row("c").available_width(708.0) - expected).abs() < 0.01);
+    assert_eq!(row("a").available_width(100.0), (100.0 - 46.0) * 0.5);
+}

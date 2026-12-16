@@ -24,8 +24,10 @@ pub(crate) struct ImageBlock {
     pub width: Option<f32>,
     /// `format.block_aspect_ratio`: height per width.
     pub aspect: Option<f32>,
-    /// `format.block_full_width` / `block_page_width`: as wide as the text column.
+    /// `format.block_full_width`: the whole editor viewport edge to edge.
     pub full_width: bool,
+    /// `format.block_page_width`: the text column's width.
+    pub page_width: bool,
     /// `format.block_alignment`: `left`, `center` (default) or `right`.
     pub align: String,
     pub caption: String,
@@ -50,8 +52,8 @@ impl ImageBlock {
             source,
             width: positive(&format["block_width"]),
             aspect: positive(&format["block_aspect_ratio"]),
-            full_width: format["block_full_width"].as_bool() == Some(true)
-                || format["block_page_width"].as_bool() == Some(true),
+            full_width: format["block_full_width"].as_bool() == Some(true),
+            page_width: format["block_page_width"].as_bool() == Some(true),
             align: format["block_alignment"].as_str().unwrap_or("center").to_owned(),
             caption,
         })
@@ -67,19 +69,124 @@ pub(crate) fn state_key(picture: &HostImage) -> String {
     }
 }
 
+/// How far a top-level image stays from the editor viewport's sides before it snaps to
+/// full bleed, and how wide the frame it is clamped to is.
+const FRAME_INSET: f32 = 8.0;
+/// How close to the frame's width a resize drag must come before snapping to full width.
+const SNAP_INSET: f32 = 8.0;
+
+/// The space an image block has: its own available width, the frame it may overflow to,
+/// and the full viewport width (`block_full_width`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Space {
+    /// The row's own available width: the text column, narrowed by columns, callout boxes,
+    /// quotes and indentation. Nested images never exceed it.
+    pub avail: f32,
+    /// The widest a normal image may be: the editor frame (viewport minus 8 pt per side) for
+    /// a top-level page block, else the row's own available width.
+    pub frame: f32,
+    /// The whole editor viewport width edge to edge: `block_full_width`, and the snapped
+    /// preview when a resize handle reaches the frame.
+    pub full: f32,
+    /// Whether this image sits directly on the page and may overflow the text column into
+    /// the margins. Images inside columns, callouts, quotes, toggles, lists and synced
+    /// blocks stay inside their own available width.
+    pub overflow: bool,
+}
+impl Space {
+    /// An image that may only use `avail` (nested, or a fallback without records).
+    pub(crate) fn contained(avail: f32) -> Self {
+        let avail = avail.max(0.0);
+        Self { avail, frame: avail, full: avail, overflow: false }
+    }
+    /// The space of `r`'s image: `row_width` is the row's available width from the column
+    /// model and callout boxes, `viewport_width` the editor viewport's width.
+    pub(super) fn of(
+        r: &Row,
+        records: &notion_model::RecordMap,
+        page_id: &str,
+        row_width: f32,
+        viewport_width: f32,
+    ) -> Self {
+        let indent = if r.box_end.is_some() {
+            0.0
+        } else {
+            r.depth.saturating_sub(r.base) as f32 * M::LIST_INDENT
+        };
+        // A quote with children indents everything in it by its bar and padding; its
+        // children are laid out in that narrower column (not part of the callout loss).
+        let quote = quote_inset(records, &r.id, page_id);
+        let avail = (row_width - indent - quote).max(0.0);
+        let top_level = r.image.is_some()
+            && records
+                .block(&r.id)
+                .is_some_and(|b| b.parent_id() == Some(page_id) && b.parent_table() == Some("block"));
+        let viewport = viewport_width.max(0.0);
+        if top_level {
+            Self {
+                avail,
+                frame: (viewport - FRAME_INSET * 2.0).max(0.0),
+                full: viewport,
+                overflow: true,
+            }
+        } else {
+            Self::contained(avail)
+        }
+    }
+    /// The width to decode the picture for: as wide as it is drawn, so a big image at 2×
+    /// gets enough pixels without decoding for the whole window unnecessarily.
+    pub(super) fn decode_width(&self, block: &ImageBlock) -> f32 {
+        let width = if block.full_width {
+            self.full
+        } else if let Some(width) = block.width {
+            width.min(self.frame)
+        } else {
+            self.avail
+        };
+        width.max(1.0)
+    }
+}
+/// Horizontal inset added by enclosing quotes with children (bar plus gap to text).
+fn quote_inset(records: &notion_model::RecordMap, id: &str, page_id: &str) -> f32 {
+    let mut inset = 0.0;
+    let mut at = records.block(id).and_then(|b| b.parent_id()).map(str::to_owned);
+    for _ in 0..64 {
+        let Some(parent) = at.take() else { break };
+        if parent == page_id {
+            break;
+        }
+        let Some(block) = records.block(&parent) else { break };
+        if block.block_type() == "quote" && block.content_ids().next().is_some() {
+            inset += M::QUOTE_BORDER + M::QUOTE_PADDING_LEFT;
+        }
+        at = block.parent_id().map(str::to_owned);
+    }
+    inset
+}
+
 /// The drawn size: the block's width (else the picture's own, at most the column), and the
 /// picture's aspect once it is decoded (else the block's).
-pub(crate) fn frame_size(block: &ImageBlock, picture: &HostImage, avail: f32) -> (f32, f32) {
+pub(crate) fn frame_size(block: &ImageBlock, picture: &HostImage, space: Space) -> (f32, f32) {
     let natural = match picture {
         HostImage::Ready(image) => image.intrinsic_size().filter(|[w, h]| *w > 0.0 && *h > 0.0),
         _ => None,
     };
+    let aspect = natural.map(|[w, h]| h / w).or(block.aspect).filter(|a| a.is_finite() && *a > 0.0).unwrap_or(FALLBACK_ASPECT);
+    let avail = space.avail.max(1.0);
+    let frame = if space.overflow { space.frame.max(1.0) } else { avail };
     let width = if block.full_width {
-        avail
+        space.full.max(1.0)
     } else {
-        block.width.or(natural.map(|[w, _]| w)).unwrap_or(avail).min(avail)
+        let desired = if let Some(width) = block.width {
+            width
+        } else if block.page_width {
+            avail
+        } else {
+            // Without a stored width Notion never lets the picture's own size overflow the column.
+            natural.map(|[w, _]| w.min(avail)).unwrap_or(avail)
+        };
+        desired.clamp(1.0, frame)
     };
-    let aspect = natural.map(|[w, h]| h / w).or(block.aspect).unwrap_or(FALLBACK_ASPECT);
     (width.max(1.0).floor(), (width * aspect).max(1.0).round())
 }
 
@@ -92,21 +199,25 @@ pub(super) fn view<S: 'static>(
     p: &Pal,
     lens: fn(&mut S) -> EditorMut<'_>,
     read_only: bool,
-    avail: f32,
+    space: Space,
 ) -> El {
     let Some(block) = r.image.as_ref() else { return el() };
-    let (mut width, mut height) = frame_size(block, picture, avail);
+    let (mut width, mut height) = frame_size(block, picture, space);
     if let Some(dragged) = resizing {
         height = (height * dragged / width.max(1.0)).round();
         width = dragged;
     }
     let id = r.id.clone();
     let open = move |s: &mut S| lens(s).editor.effects.push(EditorEffect::OpenImage { block_id: id.clone() });
+    // Full-bleed images touch the editor's edges, so they have square corners; overflowing
+    // images keep Notion's 4 pt radius.
+    let full_bleed = space.overflow && (block.full_width || (resizing.is_some() && width + 0.5 >= space.full));
+    let radius = if full_bleed { 0.0 } else { RADIUS };
     let mut frame = el()
         .key(format!("image-{}", r.id))
         .size(width, height)
-        .radius(RADIUS)
-        .clip_soft(RADIUS)
+        .radius(radius)
+        .clip_soft(radius)
         .role("image")
         .label(if block.caption.is_empty() { "Image".to_owned() } else { block.caption.clone() });
     frame = match picture {
@@ -116,8 +227,11 @@ pub(super) fn view<S: 'static>(
             .on_press(open)
             .hover_group_pointer()
             .children((!read_only).then(|| {
-                let factor = if block.align == "left" || block.align == "right" { 1.0 } else { 2.0 };
-                [false, true].map(|right| handle(&r.id, right, factor, width, height, avail, resizing.is_some(), lens))
+                // Alignment only applies while the image is narrower than the column; a wide
+                // image is centred and grows on both sides.
+                let narrow = width + 0.5 < space.avail;
+                let factor = if narrow && (block.align == "left" || block.align == "right") { 1.0 } else { 2.0 };
+                [false, true].map(|right| handle(&r.id, right, factor, width, height, space, resizing.is_some(), lens))
             }).into_iter().flatten())
             .children((!read_only && caption_edit.is_none() && block.caption.is_empty()).then(|| caption_button(&r.id, p, lens))),
         HostImage::Loading => frame.fill(p.hover).child(
@@ -133,10 +247,11 @@ pub(super) fn view<S: 'static>(
                 .child(text("The image could not be loaded").font(T::CHROME_SMALL).color(p.text_muted)),
         ),
     };
-    // The caption sits under the picture, as wide as it (Notion).
-    let mut figure = col().w(width).child(frame);
-    if let Some(edit) = caption_edit {
-        figure = figure.child(caption_input(&r.id, edit, p, lens));
+    // The caption sits under the picture. A narrow image's caption is as wide as the picture;
+    // an overflowing or full-width image's caption stays aligned to the text column so it never
+    // runs out to the editor edges.
+    let caption = if let Some(edit) = caption_edit {
+        Some(caption_input(&r.id, edit, p, lens))
     } else if !block.caption.is_empty() {
         let mut caption = text(block.caption.clone())
             .key(format!("image-caption-text-{}", r.id))
@@ -149,6 +264,19 @@ pub(super) fn view<S: 'static>(
             let id = r.id.clone();
             caption = caption.cursor(rune::Cursor::Text).on_press_tx(move |s: &mut S, tx| start_caption(lens(s), &id, tx));
         }
+        Some(caption)
+    } else {
+        None
+    };
+    let narrow = width + 0.5 < space.avail;
+    if !narrow {
+        return col()
+            .w_full()
+            .child(row().w_full().justify_center().child(frame))
+            .children(caption);
+    }
+    let mut figure = col().w(width).child(frame);
+    if let Some(caption) = caption {
         figure = figure.child(caption);
     }
     let placed = row().w_full().child(figure);
@@ -168,7 +296,7 @@ fn handle<S: 'static>(
     factor: f32,
     width: f32,
     height: f32,
-    avail: f32,
+    space: Space,
     dragging: bool,
     lens: fn(&mut S) -> EditorMut<'_>,
 ) -> El {
@@ -195,14 +323,30 @@ fn handle<S: 'static>(
             Some((block, start, _)) if *block == id => *start,
             _ => width,
         };
-        let dragged = (start + ev.dx * sign).clamp(MIN_WIDTH.min(avail), avail.max(1.0)).round();
+        let max_width = if space.overflow { space.frame } else { space.avail }.max(1.0);
+        let min_width = MIN_WIDTH.min(max_width);
+        let raw = start + ev.dx * sign;
+        // Reaching the frame edge snaps a top-level image to full bleed (the whole editor
+        // viewport, edge to edge), like Notion's resize handles.
+        let snapped = space.overflow && raw >= space.frame - SNAP_INSET;
+        let dragged = if snapped {
+            space.full.max(1.0)
+        } else {
+            raw.clamp(min_width, max_width).round()
+        };
         match ev.phase {
             rune::Phase::Down => state.editor.image_resize = Some((id.clone(), width, width)),
             rune::Phase::Move => state.editor.image_resize = Some((id.clone(), start, dragged)),
             rune::Phase::Up => {
                 state.editor.image_resize = None;
                 if !ev.cancelled() && (dragged - start).abs() > 1.0 {
-                    match notion_model::actions::set_image_width(state.records, &state.env.ctx, &id, dragged as f64) {
+                    let full = space.overflow && dragged >= space.full - 0.5;
+                    let action = if full {
+                        notion_model::actions::set_image_full_width(state.records, &state.env.ctx, &id, dragged as f64)
+                    } else {
+                        notion_model::actions::set_image_width(state.records, &state.env.ctx, &id, dragged as f64)
+                    };
+                    match action {
                         Ok(action) => {
                             crate::input::apply(&mut state, action, true, tx.clock());
                         }
@@ -313,4 +457,91 @@ fn caption_input<S: 'static>(id: &str, edit: &rune::TextEdit, p: &Pal, lens: fn(
                 tx.instant();
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(width: Option<f32>, page_width: bool, full_width: bool) -> ImageBlock {
+        ImageBlock {
+            source: "attachment:file:pic.png".into(),
+            width,
+            aspect: Some(0.5625),
+            full_width,
+            page_width,
+            align: "center".into(),
+            caption: String::new(),
+        }
+    }
+
+    #[test]
+    fn frame_size_overflows_and_clamps_to_the_frame() {
+        // Viewport 1182, frame = viewport - 16 = 1166, text column 708.
+        let top = Space { avail: 708.0, frame: 1166.0, full: 1182.0, overflow: true };
+        // Narrower than the column: its own width, not the column's.
+        assert_eq!(frame_size(&block(Some(300.0), false, false), &HostImage::Loading, top), (300.0, 169.0));
+        // Wider than the column: drawn at block_width, overflowing both margins.
+        assert_eq!(frame_size(&block(Some(1100.0), false, false), &HostImage::Loading, top), (1100.0, 619.0));
+        // Clamped to the frame (viewport minus 8 pt per side).
+        assert_eq!(frame_size(&block(Some(2000.0), false, false), &HostImage::Loading, top), (1166.0, 656.0));
+        // No block_width: the picture's width, else the column.
+        assert_eq!(frame_size(&block(None, false, false), &HostImage::Loading, top), (708.0, 398.0));
+    }
+
+    #[test]
+    fn frame_size_full_width_and_page_width() {
+        let top = Space { avail: 708.0, frame: 1166.0, full: 1182.0, overflow: true };
+        // block_full_width: edge to edge, the whole editor viewport, height = width * aspect.
+        let full = frame_size(&block(Some(400.0), false, true), &HostImage::Loading, top);
+        assert_eq!(full, (1182.0, 665.0));
+        // block_page_width (no block_width): the text column.
+        assert_eq!(frame_size(&block(None, true, false), &HostImage::Loading, top), (708.0, 398.0));
+        // An explicit block_width still wins when only page_width is set.
+        assert_eq!(frame_size(&block(Some(420.0), true, false), &HostImage::Loading, top), (420.0, 236.0));
+    }
+
+    #[test]
+    fn frame_size_inside_callout_or_column_never_overflows() {
+        // A callout's own available width (708 column minus box padding and icon).
+        let callout = Space::contained(620.0);
+        assert!(!callout.overflow);
+        assert_eq!(frame_size(&block(Some(1100.0), false, false), &HostImage::Loading, callout), (620.0, 349.0));
+        // Full width or page width inside a callout also stays within its box.
+        assert_eq!(frame_size(&block(None, false, true), &HostImage::Loading, callout), (620.0, 349.0));
+        assert_eq!(frame_size(&block(None, true, false), &HostImage::Loading, callout), (620.0, 349.0));
+        // A narrow image keeps its own width inside the callout.
+        assert_eq!(frame_size(&block(Some(200.0), false, false), &HostImage::Loading, callout), (200.0, 113.0));
+    }
+
+    #[test]
+    fn decode_width_covers_wide_and_full_width_images() {
+        let top = Space { avail: 708.0, frame: 1166.0, full: 1182.0, overflow: true };
+        assert_eq!(top.decode_width(&block(Some(1100.0), false, false)), 1100.0);
+        assert_eq!(top.decode_width(&block(Some(2000.0), false, false)), 1166.0);
+        assert_eq!(top.decode_width(&block(None, false, true)), 1182.0);
+        assert_eq!(top.decode_width(&block(None, false, false)), 708.0);
+        let callout = Space::contained(620.0);
+        assert_eq!(callout.decode_width(&block(Some(1100.0), false, false)), 620.0);
+        assert_eq!(callout.decode_width(&block(None, false, true)), 620.0);
+    }
+
+    #[test]
+    fn image_block_parses_full_and_page_width_flags_separately() {
+        let mut records = notion_model::RecordMap::new();
+        let value = serde_json::json!({
+            "id": "img", "type": "image", "version": 1, "alive": true, "space_id": "space",
+            "parent_id": "page", "parent_table": "block",
+            "properties": {"source": [["attachment:f:pic.png"]]},
+            "format": {"block_width": 1100, "block_aspect_ratio": 0.5, "block_full_width": true, "block_page_width": false},
+        });
+        records.insert(
+            notion_model::Pointer::block("img", "space"),
+            notion_model::Record::new(value, None),
+        );
+        let block = ImageBlock::of(records.block("img").unwrap()).unwrap();
+        assert!(block.full_width);
+        assert!(!block.page_width);
+        assert_eq!(block.width, Some(1100.0));
+    }
 }

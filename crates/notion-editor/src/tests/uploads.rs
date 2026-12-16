@@ -442,3 +442,40 @@ fn uploading_keeps_the_media_frame_and_disables_a_second_picker() {
         assert_eq!(failed.role, "button");
     }
 }
+
+#[test]
+fn video_and_audio_slash_commands_pick_and_validate_their_types() {
+    for (kind, good, bad) in [
+        ("video", "Clip.mp4", "Voice.mp3"),
+        ("audio", "Voice.mp3", "Clip.mp4"),
+    ] {
+        let mut rt = slash_media(kind);
+        let at = rt.find("attachment-upload-block").unwrap();
+        rt.state.editor.drain_effects();
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(0.1);
+        let (_, options) = rt.file_dialog().expect("native file picker");
+        assert!(!options.filters.is_empty(), "{kind} picker filters by type");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.2);
+        let wrong = LocalFile::new(bad);
+        rt.drop_files(vec![wrong.0.clone()], Some(at));
+        rt.frame(0.3);
+        assert!(
+            !rt.state
+                .editor
+                .drain_effects()
+                .iter()
+                .any(|e| matches!(e, EditorEffect::UploadImage { .. })),
+            "{kind} block rejects {bad}"
+        );
+        let right = LocalFile::new(good);
+        rt.drop_files(vec![right.0.clone()], Some(at));
+        rt.frame(0.4);
+        assert_eq!(rt.state.records.block("block").unwrap().block_type(), kind);
+        assert!(rt.state.editor.drain_effects().iter().any(
+            |e| matches!(e, EditorEffect::UploadImage { block_id, path } if block_id == "block" && path == &right.0)
+        ));
+    }
+}

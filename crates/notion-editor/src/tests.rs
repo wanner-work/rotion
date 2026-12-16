@@ -3,10 +3,12 @@ use notion_model::{ClientId, CrdtText, Pointer, Record};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 mod word_drag;
+mod columns;
 mod blocks;
 mod clipboard;
 mod table;
 mod icon;
+mod toc;
 struct State {
     editor: Editor,
     records: RecordMap,

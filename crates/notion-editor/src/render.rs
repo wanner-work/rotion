@@ -3,15 +3,19 @@ mod blocks;
 mod attachment_view;
 mod code_view;
 mod containers;
+pub(crate) mod columns_view;
 mod equation;
 pub(crate) mod find;
 mod gutter_view;
 mod icon_view;
+pub(crate) mod cover_view;
 pub(crate) mod file_view;
 mod image_view;
 mod mention_view;
 mod table_view;
 mod text_view;
+pub(crate) mod toc_float;
+pub(crate) mod toc_view;
 mod toolbar_view;
 use crate::input::Selection;
 use crate::{Editor, EditorEffect, EditorEnv, EditorHooks, EditorMut};
@@ -77,6 +81,8 @@ struct Row {
     checked: bool,
     icon: Option<String>,
     cover: bool,
+    /// Headless scenes: the title header's hover controls stay visible.
+    hint_controls: bool,
     segments: Vec<Segment>,
     source_lengths: Vec<usize>,
     url: Option<String>,
@@ -117,6 +123,40 @@ struct Row {
     image: Option<image_view::ImageBlock>,
     /// A PDF or file block's file (name, kind, size).
     file: Option<file_view::FileBlock>,
+    /// Enclosing columns from outermost to innermost, for per-row available width.
+    columns: Vec<ColumnShare>,
+    /// A column block row's own share of its column_list.
+    column_ratio: f32,
+}
+/// One enclosing column layout: the column_list, the column and this column's ratio.
+#[derive(Clone, Debug, Default)]
+struct ColumnShare {
+    // Part of the row's Debug output, so a moved column redraws its rows.
+    #[allow(dead_code)]
+    list: String,
+    #[allow(dead_code)]
+    column: String,
+    #[allow(dead_code)]
+    index: usize,
+    count: usize,
+    ratio: f32,
+}
+impl Row {
+    /// Whether the row lives inside a column.
+    #[cfg(test)]
+    pub(crate) fn in_column(&self) -> bool {
+        !self.columns.is_empty()
+    }
+    /// The width available to this row: the page text column, narrowed by enclosing
+    /// column layouts (46 pt gaps, each column's ratio) and callout boxes.
+    pub(crate) fn available_width(&self, base: f32) -> f32 {
+        let mut width = base;
+        for share in &self.columns {
+            let gaps = share.count.saturating_sub(1) as f32 * columns_view::GAP;
+            width = ((width - gaps).max(0.0) * share.ratio).max(0.0);
+        }
+        (width - self.callout_width_loss).max(0.0)
+    }
 }
 #[derive(Clone, Debug)]
 struct SyncOrigin {
@@ -159,6 +199,7 @@ fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -
         }
         if let Some(page) = rows.first_mut() {
             page.kind = "page_title".into();
+            page.hint_controls = editor.header_hint;
         }
         let indices = rows
             .iter()
@@ -187,6 +228,8 @@ fn document(editor: &Editor, records: &RecordMap, toggles: &FxHashSet<String>) -
                 row.number_style = previous.number_style;
                 row.bullet_style = previous.bullet_style;
                 row.sync = previous.sync.clone();
+                row.columns = previous.columns.clone();
+                row.column_ratio = previous.column_ratio;
                 if index == 0 {
                     row.kind = "page_title".into();
                 }
@@ -302,6 +345,7 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         checked: block.checked(),
         icon: display.icon().filter(|i| block.block_type() != "callout" || !i.trim().is_empty()).map(str::to_owned),
         cover: block.cover().is_some(),
+        hint_controls: false,
         segments,
         source_lengths,
         url,
@@ -327,10 +371,48 @@ fn row_data(block: Block<'_>, records: &RecordMap, depth: usize, number: usize, 
         find: Vec::new(),
         image: image_view::ImageBlock::of(block),
         file: file_view::FileBlock::of(block),
+        columns: Vec::new(),
+        column_ratio: 0.0,
     }
 }
 fn flatten(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>) -> Vec<Row> {
     flatten_with(records, page_id, toggles, false)
+}
+/// Column ratios of a column_list's columns: stored `format.column_ratio`, with
+/// missing ones sharing what is left; normalised to sum to one.
+fn column_ratios(records: &RecordMap, ids: &[String]) -> Vec<f32> {
+    let mut values: Vec<Option<f32>> = ids
+        .iter()
+        .map(|id| {
+            records
+                .block(id)
+                .and_then(|b| b.format()["column_ratio"].as_f64())
+                .map(|r| r as f32)
+                .filter(|r| r.is_finite() && *r > 0.0)
+        })
+        .collect();
+    let present: f32 = values.iter().flatten().sum();
+    let missing = values.iter().filter(|v| v.is_none()).count();
+    if missing > 0 {
+        let each = ((1.0 - present).max(0.0)) / missing as f32;
+        let each = if each > 0.0 { each } else { 1.0 / ids.len().max(1) as f32 };
+        for value in &mut values {
+            if value.is_none() {
+                *value = Some(each);
+            }
+        }
+    }
+    let mut ratios: Vec<f32> = values.into_iter().map(|v| v.unwrap_or(0.0)).collect();
+    let total: f32 = ratios.iter().sum();
+    if total > 0.0 {
+        for ratio in &mut ratios {
+            *ratio /= total;
+        }
+    } else if !ratios.is_empty() {
+        let each = 1.0 / ratios.len() as f32;
+        ratios.fill(each);
+    }
+    ratios
 }
 /// [`flatten`], with every toggle open when `all_open` (find on page searches them too).
 fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>, all_open: bool) -> Vec<Row> {
@@ -350,6 +432,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
         toggles: &FxHashSet<String>,
         all_open: bool,
         visited: &mut FxHashSet<String>,
+        columns: &[ColumnShare],
         out: &mut Vec<Row>,
     ) {
         let mut number = 0;
@@ -379,14 +462,52 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
             out[start].base = base;
             out[start].number_style = style;
             out[start].bullet_style = level[1] % 3;
+            out[start].columns = columns.to_vec();
             // Only lists nested in lists of the same kind change their markers (letters,
             // circles, ...); a list inside a toggle or heading is a top-level list.
             let inner = [
                 level[0] + usize::from(kind == "numbered_list"),
                 level[1] + usize::from(kind == "bulleted_list"),
             ];
+            if kind == "column_list" {
+                let mut column_ids: Vec<String> = Vec::new();
+                for column_id in block.content_ids() {
+                    let Some(column) = records.block(column_id) else { continue };
+                    if !column.alive() || column.block_type() != "column" {
+                        continue;
+                    }
+                    if visited.insert(column_id.to_owned()) {
+                        column_ids.push(column_id.to_owned());
+                    }
+                }
+                let ratios = column_ratios(records, &column_ids);
+                let count = column_ids.len();
+                for (index, column_id) in column_ids.iter().enumerate() {
+                    let Some(column) = records.block(column_id) else { continue };
+                    let column_start = out.len();
+                    out.push(row_data(column, records, depth, 0, true));
+                    out[column_start].base = base;
+                    out[column_start].columns = columns.to_vec();
+                    let ratio = ratios.get(index).copied().unwrap_or(0.0);
+                    out[column_start].column_ratio = ratio;
+                    let mut chain = columns.to_vec();
+                    chain.push(ColumnShare {
+                        list: id.to_owned(),
+                        column: column_id.to_owned(),
+                        index,
+                        count,
+                        ratio,
+                    });
+                    children(records, column, depth, base, [0, 0], toggles, all_open, visited, &chain, out);
+                    out[column_start].container_end = Some(out.len());
+                    visited.remove(column_id);
+                }
+                out[start].container_end = Some(out.len());
+                visited.remove(id);
+                continue;
+            }
             if kind == "callout" {
-                children(records, block, depth, depth, inner, toggles, all_open, visited, out);
+                children(records, block, depth, depth, inner, toggles, all_open, visited, columns, out);
                 // Even a childless legacy or empty v2 callout uses the same box. Only a
                 // populated v2 omits its own text row and lends its handle to the first line.
                 let v2 = block.format()["callout_version"] == 2 && out.len() > start + 1;
@@ -421,7 +542,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                 }
                 if let Some(source) = source.filter(|b| b.id == id || !visited.contains(b.id)) {
                     let added = visited.insert(source.id.to_owned());
-                    children(records, source, depth, depth, inner, toggles, all_open, visited, out);
+                    children(records, source, depth, depth, inner, toggles, all_open, visited, columns, out);
                     if added { visited.remove(source.id); }
                 }
                 out[start].container_end = Some(out.len());
@@ -429,7 +550,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                 continue;
             }
             if kind == "quote" && block.content_ids().next().is_some() {
-                children(records, block, depth, depth, inner, toggles, all_open, visited, out);
+                children(records, block, depth, depth, inner, toggles, all_open, visited, columns, out);
                 if out.len() > start + 1 {
                     out[start].box_end = Some(out.len());
                 }
@@ -439,7 +560,6 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
             // Nested pages and special container blocks are not part of this page's visible text.
             if kind != "page" && kind != "link_to_page"
                 && kind != "table"
-                && kind != "column_list"
                 && ((kind != "toggle" && block.format()["toggleable"].as_bool() != Some(true)) || open)
             {
                 children(
@@ -451,6 +571,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
                     toggles,
                     all_open,
                     visited,
+                    columns,
                     out,
                 );
             }
@@ -460,7 +581,7 @@ fn flatten_with(records: &RecordMap, page_id: &str, toggles: &FxHashSet<String>,
             visited.remove(id);
         }
     }
-    children(records, page, 0, 0, [0, 0], toggles, all_open, &mut visited, &mut rows);
+    children(records, page, 0, 0, [0, 0], toggles, all_open, &mut visited, &[], &mut rows);
     rows
 }
 pub(crate) fn visible_ids(
@@ -780,7 +901,7 @@ pub(crate) fn view<S: 'static>(
     lens: fn(&mut S) -> EditorMut<'_>,
     hooks: EditorHooks<S>,
 ) -> El {
-    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook, file: file_hook, menus_at_root } = hooks;
+    let EditorHooks { embed, properties, icon: icon_hook, image: image_hook, file: file_hook, cover: cover_hook, menus_at_root, .. } = hooks;
     let mut data = document(editor, records, env.toggles_open);
     if let Some(found) = editor.find.borrow_mut().as_mut() {
         found.refresh(editor, records);
@@ -819,8 +940,10 @@ pub(crate) fn view<S: 'static>(
     format!("{:?}{}", editor.link_prompt, editor.toolbar_color).hash(&mut hash);
     format!("{:?}", editor.mention).hash(&mut hash);
     format!("{:?}", editor.icon_picker).hash(&mut hash);
+    format!("{:?}{:?}{}{}", editor.cover_picker, editor.cover_reposition, editor.cover_hint, editor.header_hint).hash(&mut hash);
     format!("{:?}{:?}{:?}{:?}{:?}", editor.table_cell, editor.table_menu, editor.table_range, editor.table_resize, editor.table_move).hash(&mut hash);
     format!("{:?}", editor.image_resize).hash(&mut hash);
+    format!("{:?}", editor.column_resize).hash(&mut hash);
     editor.image_caption.as_ref().map(|(id, edit)| (id, &edit.text, edit.anchor, edit.focus, edit.focused)).hash(&mut hash);
     editor.preedit.hash(&mut hash);
     if let Some(found) = editor.find.borrow().as_ref() {
@@ -836,6 +959,16 @@ pub(crate) fn view<S: 'static>(
         Some(Selection::Cross { focus_block, .. }) => Some(focus_block.clone()),
         _ => None,
     };
+    // The scroll view's width is known from the previous layout pass; reading it makes Rune
+    // settle the view on the first layout, so a full-width page is drawn at its real width
+    // on the first frame instead of briefly showing the 708 pt column.
+    let measured_width = cx
+        .layout_size(&format!("editor-scroll-{}", editor.page_id()))
+        .map_or(0.0, |size| size[0]);
+    let viewport_width = if editor.viewport[2] > 0.0 { editor.viewport[2] } else { measured_width };
+    let content_width = crate::page_content_width(records, editor.page_id(), viewport_width);
+    editor.content_width.set(content_width);
+    let full_width = crate::page_is_full_width(records, editor.page_id());
     let active_layout = if let Some(block) = &active_id {
         if let Some(index) = data.iter().position(|r| &r.id == block) {
             let epoch = rune::text::measure::with_text_system(|ts| ts.layout_epoch());
@@ -850,7 +983,7 @@ pub(crate) fn view<S: 'static>(
                 let width = cx
                     .layout_size(&format!("text-{}", r.id))
                     .map(|s| s[0])
-                    .unwrap_or(M::CONTENT_MAX_WIDTH - r.depth as f32 * M::LIST_INDENT)
+                    .unwrap_or(content_width - r.depth as f32 * M::LIST_INDENT)
                     .max(1.0);
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 content.hash(&mut h);
@@ -902,6 +1035,7 @@ pub(crate) fn view<S: 'static>(
     let slash = editor.slash.clone();
     let block_menu = editor.block_menu.clone();
     let block_drag = editor.block_drag.clone();
+    let column_resize = editor.column_resize.clone();
     let link_prompt = editor.link_prompt.clone();
     let toolbar_color = editor.toolbar_color;
     let mention = editor.mention.clone();
@@ -937,6 +1071,19 @@ pub(crate) fn view<S: 'static>(
     let pending_for_watch = pending_scroll.clone();
     let pending_focus = editor.pending_focus.clone();
     let rows = data;
+    // An image block's space: the viewport width it may span (full bleed) and whether it is
+    // a top-level page block that may overflow the text column into the margins.
+    let image_spaces: Rc<Vec<Option<image_view::Space>>> = Rc::new(
+        rows.iter()
+            .map(|r| {
+                r.image.as_ref().map(|_| {
+                    image_view::Space::of(r, records, editor.page_id(), r.available_width(content_width), viewport_width)
+                })
+            })
+            .collect(),
+    );
+    let headings = Rc::new(toc_view::headings(records, editor.page_id()));
+    let row_headings = headings.clone();
     let groups = containers::groups(&rows);
     // Stable per-row memo keys: the block id, plus its occurrence when a synced
     // original shows up twice on one page. Row indexes would change on every insert
@@ -951,7 +1098,34 @@ pub(crate) fn view<S: 'static>(
     let p = Pal::new(pal.dark);
     let read_only = env.read_only;
     let bottom_height = (editor.viewport[3] * 0.3).max(120.0);
-    let content_width = if editor.viewport[2] > 0.0 { (editor.viewport[2] - M::SIDE_PADDING * 2.0).min(M::CONTENT_MAX_WIDTH).max(0.0) } else { M::CONTENT_MAX_WIDTH };
+    // The cover is built inside a one-row growth stack so its host picture can be read with
+    // the app state, like the rows below it; it sits outside the padded block column.
+    // Before the editor's own layout callback has run (a freshly opened tab), the scroller's
+    // previous layout size stands in, so the cover doesn't start 120 pt tall and then jump.
+    let measured = cx.layout_size(&format!("editor-scroll-{}", editor.page_id()));
+    let cover_model = cover_view::CoverModel::of(editor, records).map(|mut model| {
+        if let Some([w, h]) = measured.filter(|_| model.viewport[3] <= 1.0) {
+            model.viewport[2] = w;
+            model.viewport[3] = h;
+        }
+        model
+    });
+    let cover_height = cover_view::cover_height(cover_model.as_ref().map_or(editor.viewport[3], |m| m.viewport[3]));
+    let cover_row = cover_model.map(|model| {
+        let root = root_key.clone();
+        col()
+            .key("page-cover-row")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                1,
+                cover_height,
+                |_: &S, _| "page-cover-slot".into(),
+                move |state: &S, _| {
+                    cover_view::page_cover(&model, state, &p, lens, read_only, cover_hook, &root)
+                },
+            )
+    });
     let document = col()
         .key(document_key)
         .focusable(true)
@@ -1009,6 +1183,13 @@ pub(crate) fn view<S: 'static>(
                 });
                 return true;
             }
+            if event.key == rune::Key::Escape {
+                let state = lens(s);
+                if state.editor.cover_reposition.take().is_some() {
+                    tx.instant();
+                    return true;
+                }
+            }
             let handled = crate::input::key(lens(s), event, tx.clock());
             if let Some(cell) = &lens(s).editor.table_cell { tx.focus(format!("table-input-{}-{}",cell.row,cell.col), false); }
             if lens(s).editor.link_prompt.is_some() {
@@ -1043,7 +1224,14 @@ pub(crate) fn view<S: 'static>(
         .child(
             col()
                 .w_full()
-                .max_w(M::CONTENT_MAX_WIDTH + M::SIDE_PADDING * 2.0)
+                .items_center()
+                .children(cover_row)
+                .child(
+            (if full_width {
+                col().w_full()
+            } else {
+                col().w_full().max_w(M::CONTENT_MAX_WIDTH + M::SIDE_PADDING * 2.0)
+            })
                 .px(M::SIDE_PADDING)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
@@ -1097,10 +1285,16 @@ pub(crate) fn view<S: 'static>(
                         };
                         let image_ready = icon_view::image_size(&build[i])
                             .map(|(icon, size)| image(icon, size).is_some());
-                        let content_width = (content_width - build[i].callout_width_loss).max(0.0);
-                        // An image block's picture: its load state is part of the row's version.
+                        let content_width = build[i].available_width(content_width);
+                        let image_space = image_spaces.get(i).copied().flatten();
+                        // An image block's picture: decode for the width it draws at (wide and
+                        // full-width images need pixels beyond the text column), and load state
+                        // is part of the row's version.
+                        let picture_width = build[i].image.as_ref().map_or(content_width, |block| {
+                            image_space.map_or(content_width, |space| space.decode_width(block))
+                        });
                         let picture = build[i].image.as_ref().and_then(|block| {
-                            image_hook.map(|f| f(state, &build[i].id, &block.source, content_width))
+                            image_hook.map(|f| f(state, &build[i].id, &block.source, picture_width))
                         });
                         // A resize in progress draws the dragged width.
                         let resizing = image_resize.as_ref().filter(|(id, _, _)| *id == build[i].id).map(|(_, _, w)| *w);
@@ -1112,9 +1306,11 @@ pub(crate) fn view<S: 'static>(
                         let file_state = build[i].file.as_ref().map(|_| {
                             file_hook.map_or(crate::HostFile::Idle, |f| f(state, &build[i].id))
                         });
-                        // A PDF's first page from the host's picture hook, drawn as its preview.
-                        let first_page = build[i].file.as_ref().filter(|_| build[i].kind == "pdf").and_then(|file| {
-                            image_hook.map(|f| f(state, &build[i].id, &file.source, content_width))
+                        // A file/PDF page, a file's Quick Look preview or a video's thumbnail
+                        // from the host's picture hook, drawn above the line.
+                        let first_page = build[i].file.as_ref().and_then(|file| {
+                            let source = file.preview_source()?;
+                            image_hook.map(|f| f(state, &build[i].id, source, content_width))
                         });
                         let space = blocks::spacing(
                             i.checked_sub(1).map(|j| build[j].kind.as_str()),
@@ -1132,8 +1328,7 @@ pub(crate) fn view<S: 'static>(
                             table_ui.version(&build[i].id),
                             read_only,
                             p.dark,
-                            geometry,
-                            scale.to_bits(),
+                            format!("{geometry}-{:?}-{:?}-{}", scale.to_bits(), content_width.to_bits(), viewport_width.to_bits()),
                         );
                         let rendered = rune::memo(
                             format!("{root_key}:row:{}:{}", build[i].id, occurrence.get(i).copied().unwrap_or(0)),
@@ -1152,10 +1347,12 @@ pub(crate) fn view<S: 'static>(
                                     &slash,
                                     &table_ui,
                                     content_width,
+                                    image_space,
                                     &code_menu,
                                     &image,
                                     picture.as_ref().map(|picture| (picture, resizing, captioning)),
                                     file_state.as_ref().map(|state| (state, first_page.as_ref())),
+                                    row_headings.as_slice(),
                                 );
                                 let content = toolbar_view::wrap(
                                     content,
@@ -1203,12 +1400,14 @@ pub(crate) fn view<S: 'static>(
                                 let picker = icon_picker.as_ref().filter(|picker| picker.block == r.id).map(|picker| (picker, icon_hook));
                                 icon_view::callout_icon(r, p, lens, read_only, &image, &root_key, picker)
                             };
-                            containers::render(&build, i, &render_one, p, lens, &selection, &callout_icon, &block_drag)
+                            containers::render(&build, i, &render_one, p, lens, &selection, &callout_icon, &block_drag, content_width, &column_resize, read_only)
                         } else { render_one(i) }
                     },
                 )
                 .virtual_rows_version(version),
+                ),
         );
+    let toc = toc_float::overlay(editor, records, headings.as_slice(), p, cx, lens);
     // The rectangle sits over the scroller, not inside it: the block column is a growth
     // stack, which must be the scroller's only child, or the page jumps while dragging.
     col()
@@ -1221,6 +1420,7 @@ pub(crate) fn view<S: 'static>(
         })
         .child(document)
         .children(marquee.map(El::raise))
+        .children(toc)
 }
 
 #[cfg(test)]

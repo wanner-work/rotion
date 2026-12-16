@@ -41,6 +41,7 @@ pub(super) fn block_view<S: 'static>(
     slash: &Option<crate::menus::Slash>,
     table_ui: &crate::table::Ui,
     content_width: f32,
+    image_space: Option<super::image_view::Space>,
     code_menu: &Option<String>,
     image: &dyn Fn(&str, f32) -> Option<El>,
     // An image block's picture from the host (`EditorHooks::image`).
@@ -48,6 +49,7 @@ pub(super) fn block_view<S: 'static>(
     // A PDF or file block's download state from the host (`EditorHooks::file`).
     // and, for a PDF, its first page (`EditorHooks::image`).
     file: Option<(&crate::HostFile, Option<&crate::HostImage>)>,
+    toc_headings: &[super::toc_view::Heading],
 ) -> El {
     let style = super::style_for(&r.kind);
     if r.kind == "page_title" {
@@ -63,6 +65,16 @@ pub(super) fn block_view<S: 'static>(
             scale,
             document_key,
         ));
+    }
+    if r.kind == "table_of_contents" {
+        let out = super::toc_view::view(r, space, p, lens, toc_headings, content_width);
+        if !read_only {
+            let id = r.id.clone();
+            return out.on_drop_files(move |s: &mut S, files, tx| {
+                lens(s).on_drop_files(files, Some(&id), tx)
+            });
+        }
+        return out;
     }
     let is_active = matches!(selection, Some(Selection::Text { block, .. }) if block == &r.id)
         && layout.is_some();
@@ -169,10 +181,10 @@ pub(super) fn block_view<S: 'static>(
             code_menu.as_deref() == Some(r.id.as_str()),
         )),
         "equation" => line.child(equation(r, content, p, lens, editing, document_key)),
-        "embed" | "image" | "file" | "pdf" if r.upload_status.as_deref() == Some("pending") || (r.kind == "embed" && r.upload_status.is_some()) => {
+        "embed" | "image" | "file" | "pdf" | "video" | "audio" if r.upload_status.as_deref() == Some("pending") || (r.kind == "embed" && r.upload_status.is_some()) => {
             line.child(super::attachment_view::placeholder(r, p, lens, read_only))
         }
-        "image" | "file" | "pdf" if r.image.is_none() && r.file.is_none() => {
+        "image" | "file" | "pdf" | "video" | "audio" if r.image.is_none() && r.file.is_none() => {
             line.child(super::attachment_view::placeholder(r, p, lens, read_only))
         }
         "bookmark" => line.child(bookmark(r, p, lens)),
@@ -182,12 +194,20 @@ pub(super) fn block_view<S: 'static>(
         }
         "image" if r.image.is_some() && picture.is_some() => {
             let (picture, resizing, caption) = picture.unwrap_or((&crate::HostImage::Loading, None, None));
-            line.child(super::image_view::view(r, picture, resizing, caption, p, lens, read_only, (content_width - indent).max(0.0)))
+            let space = image_space.unwrap_or_else(|| super::image_view::Space::contained((content_width - indent).max(0.0)));
+            line.child(super::image_view::view(r, picture, resizing, caption, p, lens, read_only, space))
         }
-        "pdf" | "file" if r.file.is_some() => {
-            line.child(super::file_view::view(r, file.map_or(&crate::HostFile::Idle, |(state, _)| state), file.and_then(|(_, page)| page), p, lens))
+        "pdf" | "file" | "video" | "audio" if r.file.is_some() => {
+            line.child(super::file_view::view(
+                r,
+                file.map_or(&crate::HostFile::Idle, |(state, _)| state),
+                file.and_then(|(_, page)| page),
+                p,
+                lens,
+                (content_width - indent).max(0.0),
+            ))
         }
-        "embed" | "file" | "pdf" | "video" | "image" => {
+        "embed" | "file" | "pdf" | "video" | "audio" | "image" => {
             let label = if r.kind == "image" { "Image" } else { &r.kind };
             let title = r
                 .segments

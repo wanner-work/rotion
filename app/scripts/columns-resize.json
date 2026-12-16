@@ -1,0 +1,6 @@
+[
+ {"t":0.2,"type":"move","key":"column-resize-col-c1-col-c2"},
+ {"t":0.4,"type":"mark","name":"hover"},
+ {"t":0.5,"type":"drag","key":"column-resize-col-c1-col-c2","dx":80,"dur":0.2},
+ {"t":1.0,"type":"mark","name":"resized"}
+]

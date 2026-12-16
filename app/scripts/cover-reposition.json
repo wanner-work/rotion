@@ -1,0 +1,9 @@
+[
+ {"t":0.1,"type":"down","key":"page-cover-image"},
+ {"t":0.3,"type":"move","x":700,"y":250},
+ {"t":0.4,"type":"mark","name":"dragging"},
+ {"t":0.5,"type":"up","x":700,"y":250},
+ {"t":0.6,"type":"mark","name":"dragged"},
+ {"t":0.7,"type":"tap","key":"cover-save-position"},
+ {"t":0.9,"type":"mark","name":"saved"}
+]

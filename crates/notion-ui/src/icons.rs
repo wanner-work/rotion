@@ -61,8 +61,11 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("DOT", &DOT),
     ("ELLIPSIS", &ELLIPSIS),
     ("EXTERNAL_LINK", &EXTERNAL_LINK),
+    ("FILE_ARCHIVE", &FILE_ARCHIVE),
+    ("FILE_AUDIO", &FILE_AUDIO),
     ("FILE_PLUS", &FILE_PLUS),
     ("FILE_TEXT", &FILE_TEXT),
+    ("FILE_VIDEO", &FILE_VIDEO),
     ("FILE", &FILE),
     ("FOLDER_OPEN", &FOLDER_OPEN),
     ("FOLDER", &FOLDER),
@@ -95,17 +98,21 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("MINUS", &MINUS),
     ("MORE_HORIZONTAL", &MORE_HORIZONTAL),
     ("MORE_VERTICAL", &MORE_VERTICAL),
+    ("MOVE_HORIZONTAL", &MOVE_HORIZONTAL),
     ("NEWSPAPER", &NEWSPAPER),
     ("PALETTE", &PALETTE),
     ("PANEL_LEFT", &PANEL_LEFT),
     ("PIN_OFF", &PIN_OFF),
     ("PIN", &PIN),
+    ("PLAY", &PLAY),
     ("PLUS", &PLUS),
+    ("PRESENTATION", &PRESENTATION),
     ("QUOTE", &QUOTE),
     ("REDO_2", &REDO_2),
     ("REFRESH_CW", &REFRESH_CW),
     ("SEARCH", &SEARCH),
     ("SETTINGS", &SETTINGS),
+    ("SHEET", &SHEET),
     ("SHUFFLE", &SHUFFLE),
     ("SIDEBAR", &SIDEBAR),
     ("SIGMA", &SIGMA),
@@ -116,6 +123,7 @@ pub static ALL: &[(&str, &Icon)] = &[
     ("STAR", &STAR),
     ("STRIKETHROUGH", &STRIKETHROUGH),
     ("TABLE", &TABLE),
+    ("TEXT", &TEXT),
     ("TRASH_2", &TRASH_2),
     ("TYPE", &TYPE),
     ("UNDERLINE", &UNDERLINE),
@@ -348,6 +356,18 @@ pub static EXTERNAL_LINK: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></g>"#,
 };
 
+pub static FILE_ARCHIVE: Icon = Icon {
+    name: "lucide-file-archive",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v11.5" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M8 12v-1" /> <path d="M8 18v-2" /> <path d="M8 7V6" /> <circle cx="8" cy="20" r="2" /></g>"#,
+};
+
+pub static FILE_AUDIO: Icon = Icon {
+    name: "lucide-file-audio",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.835V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-.343" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M2 19a2 2 0 0 1 4 0v1a2 2 0 0 1-4 0v-4a6 6 0 0 1 12 0v4a2 2 0 0 1-4 0v-1a2 2 0 0 1 4 0" /></g>"#,
+};
+
 pub static FILE_PLUS: Icon = Icon {
     name: "lucide-file-plus",
     view: 24.0,
@@ -358,6 +378,12 @@ pub static FILE_TEXT: Icon = Icon {
     name: "lucide-file-text",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></g>"#,
+};
+
+pub static FILE_VIDEO: Icon = Icon {
+    name: "lucide-file-video",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M15.033 13.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56v-4.704a.645.645 0 0 1 .967-.56z" /></g>"#,
 };
 
 pub static FILE: Icon = Icon {
@@ -552,6 +578,12 @@ pub static MORE_VERTICAL: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1" /> <circle cx="12" cy="5" r="1" /> <circle cx="12" cy="19" r="1" /></g>"#,
 };
 
+pub static MOVE_HORIZONTAL: Icon = Icon {
+    name: "lucide-move-horizontal",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m18 8 4 4-4 4" /> <path d="M2 12h20" /> <path d="m6 8-4 4 4 4" /></g>"#,
+};
+
 pub static NEWSPAPER: Icon = Icon {
     name: "lucide-newspaper",
     view: 24.0,
@@ -582,10 +614,22 @@ pub static PIN: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></g>"#,
 };
 
+pub static PLAY: Icon = Icon {
+    name: "lucide-play",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></g>"#,
+};
+
 pub static PLUS: Icon = Icon {
     name: "lucide-plus",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /> <path d="M12 5v14" /></g>"#,
+};
+
+pub static PRESENTATION: Icon = Icon {
+    name: "lucide-presentation",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h20" /> <path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3" /> <path d="m7 21 5-5 5 5" /></g>"#,
 };
 
 pub static QUOTE: Icon = Icon {
@@ -616,6 +660,12 @@ pub static SETTINGS: Icon = Icon {
     name: "lucide-settings",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></g>"#,
+};
+
+pub static SHEET: Icon = Icon {
+    name: "lucide-sheet",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /> <line x1="3" x2="21" y1="9" y2="9" /> <line x1="3" x2="21" y1="15" y2="15" /> <line x1="9" x2="9" y1="9" y2="21" /> <line x1="15" x2="15" y1="9" y2="21" /></g>"#,
 };
 
 pub static SHUFFLE: Icon = Icon {
@@ -676,6 +726,12 @@ pub static TABLE: Icon = Icon {
     name: "lucide-table",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18" /> <rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 9h18" /> <path d="M3 15h18" /></g>"#,
+};
+
+pub static TEXT: Icon = Icon {
+    name: "lucide-text",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H3" /> <path d="M15 12H3" /> <path d="M17 19H3" /></g>"#,
 };
 
 pub static TRASH_2: Icon = Icon {

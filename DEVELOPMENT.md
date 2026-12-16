@@ -70,8 +70,32 @@ The `blocks` scene shows every editor block type (callouts, quotes, code, lists,
 bookmark, toggles, synced blocks); `app/scripts/blocks-code.json` (code: typing, Tab, language
 picker) and `blocks-equation.json` (equation editing, slash menu) drive it, e.g.
 `--scene blocks --script app/scripts/blocks-code.json --at mark:menu`; `blocks-paste.json` pastes
-Rotion's own block payload and Notion's clipboard HTML into new lines (marks `rotion`, `notion`, `undo`;
+Rotion's own block payload and Notion's clipboard HTML into new lines (marks `rotion`, `notion`, `undo`);
 it taps blocks far down the page, so run it with `--size 1280x1800 --scale 1`).
+
+Table of contents (`table_of_contents` block, `render/toc_view.rs`, and the page's floating
+minimal outline, `render/toc_float.rs`): the block lists every heading in document order,
+including headings inside columns and closed toggles, indented relative to the shallowest
+heading present, with hover rows and Notion's faint underline (empty pages show the muted
+hint). Clicking an entry scrolls the heading near the top and opens its closed toggles without
+moving the caret. The slash command `Table of contents` replaces an empty block with
+`format.block_color = "gray"`. The floating outline (page setting
+`format.page_floating_table_of_contents`, missing = shown, `{"state":"off"}` hides it) draws
+the right-edge dashes for pages with at least two headings when the viewport is wide enough;
+the current section is dark, hovering opens the heading card, and clicking an entry scrolls.
+Scene `toc` with `app/scripts/toc.json` (marks `hover`, `scrolled`); tests:
+`cargo test -p notion-editor toc`.
+
+Columns (`column_list` / `column`): the `columns` scene shows a two-column layout and a
+three-column layout with 0.5/0.25/0.25 ratios. Columns render side by side (46 pt gap, widths from
+`format.column_ratio`, missing ratios share equally, 12 pt top/bottom padding, top aligned) and
+rows inside a column wrap to the column's width; containers (callouts, lists, tables, media) work
+nested. Enter, typing and paste stay inside the column; deleting or moving away a column's last
+block removes the column and redistributes ratios, and the last remaining column unwraps its
+blocks in the `column_list`'s place (all undoable). The slash menu offers "2 columns" …
+"5 columns" (`actions::create_columns`), and dragging the thin handle in a gap resizes the two
+neighbouring columns (`actions::resize_columns`, one undoable transaction). Tests:
+`cargo test -p notion-model columns`, `cargo test -p notion-editor columns`.
 Copy writes markdown (plain text), Notion-style HTML and, in a `data-rotion-blocks` attribute of that
 HTML, the block tree (types, checked, language, colours, icons, children); paste reads that, then
 other HTML, then markdown (`crates/notion-editor/src/input/clipboard*`; tests:
@@ -91,9 +115,11 @@ drawings load from notion.so through the icon cache and are not in the repo. Sce
 Image icons come from the app's icon cache through `EditorHooks::icon` (decoded at 24 or 80 pt).
 Scene `page-icon-image` shows an image icon offline; tests: `cargo test -p notion-editor icon`.
 
-The slash menu offers `/image` and `/file`: each creates an empty media block with
-a clickable native file picker and an in-place drop target. Image blocks accept
-images only; file blocks keep their file type even when uploading an image or PDF.
+The slash menu offers `/image`, `/file`, `/video` and `/audio`: each creates an empty media
+block with a clickable native file picker and an in-place drop target. Image, video and audio
+blocks accept only their kind; file blocks keep their file type even when uploading an image or
+PDF. Drops and pastes pick the block kind from the extension (MP4/MOV/M4V/WebM/MKV video blocks,
+MP3/M4A/WAV/AAC/OGG/FLAC audio blocks, PDFs as `pdf` blocks, office/text/archive files as `file`).
 Rune's `native-file-dialog` feature must stay enabled in the workspace dependency:
 headless scripted file-picker tests also pass without the native dialog backend.
 Local images, PDFs and other files can be dropped onto a block (insert after it) or
@@ -109,31 +135,84 @@ Tests: `cargo test -p notion-editor uploads`.
 
 Image blocks (`app/src/image_blocks.rs`, drawn by `crates/notion-editor/src/render/image_view.rs`
 through `EditorHooks::image`) show at Notion's size (`block_width`, `block_aspect_ratio`,
-full width, alignment) with their caption. The disk cache is keyed `img-<block>@<hash>` of what
+`block_full_width`, `block_page_width`, alignment) with their caption. A top-level image with a
+`block_width` wider than the text column is drawn at that width, centred on the column and
+overflowing both margins, clamped only to the editor frame (viewport minus 8 pt per side);
+`block_full_width` spans the whole editor viewport edge to edge, and `block_page_width` (without
+a `block_width`) is the text column. Left/right alignment only applies while the image is
+narrower than the column; images inside columns, callouts, quotes, toggles, lists and synced
+blocks clamp to their own available width. The host decodes for the drawn width (capped at
+4096 px longest side at 2×). The disk cache is keyed `img-<block>@<hash>` of what
 names the file without its signature (`attachment:<file id>`, a Notion file URL without its
 query, else the URL); a new file in the block replaces the old one on disk
 (`StoreHandle::image_replace`). A click shows the picture large over the window (Esc or a click
-closes). On hover, handles on its left and right edges resize it (`format.block_width`, a centred
-image by twice the drag; `actions::set_image_width`). A "Caption" button on hover (and a click on
+closes). On hover, handles on its left and right edges resize it (a centred or wide image grows
+on both sides by twice the drag, clamped to the frame; reaching the frame edge snaps to full
+width; `actions::set_image_width` / `set_image_full_width`, both Notion's
+`BlockResizer.handleDragEnd` shape with `block_height: null`). A "Caption" button on hover (and a click on
 the caption) opens a field under the picture: Enter or leaving it saves (`properties.caption`,
-`actions::set_image_caption`; empty removes it), Esc cancels. Scenes `images` and `image-viewer`; script `app/scripts/image-viewer.json`
+`actions::set_image_caption`; empty removes it), Esc cancels. Scenes `images`, `images-wide` and
+`image-viewer`; scripts `app/scripts/image-viewer.json`
 (marks `open`, `closed`, `small`, `end`), `app/scripts/image-resize.json` (marks `hover`, `dragging`,
-`resized`), `app/scripts/image-caption.json` (marks `editing`, `saved`, `hover`, `empty`, `added`).
+`resized`), `app/scripts/image-resize-wide.json` (marks `dragging`, `resized`, `full`),
+`app/scripts/image-caption.json` (marks `editing`, `saved`, `hover`, `empty`, `added`).
+Page covers ("hero images", `format.page_cover` / `format.page_cover_position`) are drawn by
+`crates/notion-editor/src/render/cover_view.rs` at the very top of the page, edge to edge, 30% of the
+editor viewport tall (at least 120 pt) with `object-fit: cover` and the vertical crop `(1 − position)`
+(missing position = 60% from the top). The 78 pt icon overlaps the cover's bottom edge by 41 pt; without an
+icon the title sits 40 pt below it. Hovering the cover shows "Change cover" | "Reposition" at its top right
+(hidden when read-only); hovering a header without a cover shows "Add cover" next to "Add icon" and sets a
+random gallery cover. The picker has Gallery (Notion's sections with thumbnails), Upload (native image picker
+or drop, stored as `attachment:<uuid>:<name>` with position 0.5), Link and Remove. Reposition drags the
+picture vertically (proportional to the overflow) until Save writes `page_cover_position` or Cancel/Esc
+restores it. Pictures and gallery thumbnails come from the host through `EditorHooks::cover`
+(`app/src/covers.rs`, disk cache key `cover-<owner>@<hash>`, covers decoded at the drawn width up to 2880 px); model actions live in `actions::set_page_cover`, `set_page_cover_position`,
+`set_uploaded_cover` and are undoable. Scenes `cover`, `cover-hover`, `cover-picker`,
+`cover-reposition` and `cover-add` (offline generated gradients); script `app/scripts/cover-hover.json`
+(marks `hover`, `control`, `picker`, `closed`) and `app/scripts/cover-reposition.json` (marks `dragging`,
+`dragged`, `saved`); tests: `cargo test -p notion-editor cover`, `cargo test -p notion-model cover`,
+`cargo test -p rotion covers`.
 
-PDF and file blocks (`pdf`, `file`; `crates/notion-editor/src/render/file_view.rs`, host side
-`app/src/file_blocks.rs` through `EditorHooks::file`) draw as a card as wide as the text column
-with 6 pt corners: a line with a file icon, the name and the size (`properties.size`); a PDF shows the top of
-its first page above it (at most 240 pt tall). The page is drawn by CoreGraphics (`app/src/pdf_page.rs`,
-1440 px wide, at most 1.6 × as tall) from the file (downloaded for this only up to 40 MB) and cached as a
-PNG keyed `pdfpage-<block>@<file id hash>`; it goes through the image pipeline (`EditorHooks::image`
-answers a `pdf` block with its page). A PDF whose page can't be drawn shows just the line. A click
-(`EditorEffect::OpenFile`) downloads the file once (signed like pictures, cookies only for Notion
-hosts, at most 512 MB) into the store's file cache keyed `file-<block>@<file id hash>`, copies it under
-its own name to `$TMPDIR/rotion-files/` and shows it in Quick Look (`app/src/quick_look.rs`: the
-shared `QLPreviewPanel` gets its data source directly; a winit window offers no controller, and
-without a data source the panel shows "No items selected"). While it downloads a spinner replaces the icon and a thin bar fills along the bottom. Logout closes the panel
-and deletes the copies. Scene `files`; script `app/scripts/file-blocks.json` (marks `hover`, `clicked`:
-offline the click ends in a "Couldn't open" toast).
+PDF, file, video and audio blocks (`crates/notion-editor/src/render/file_view.rs`, host side
+`app/src/file_blocks.rs` through `EditorHooks::file`) draw like Notion's media cards:
+`pdf` and `file` blocks are a card as wide as the text column with 6 pt corners: a line with a
+type icon (file-text, presentation, sheet, file-video, file-audio, file-archive, image), the name
+and the size (`properties.size`). A PDF shows the top of its first page above the line (at most
+240 pt tall), drawn by CoreGraphics (`app/src/preview.rs`, 1440 px wide, at most 1.6 × as tall)
+and cached as PNG `pdfpage-<block>@<file id hash>`. Other previewable file types
+(pptx/key, docx/pages/rtf, xlsx/csv, txt/md, images, html, …) show the same frame from a macOS
+Quick Look thumbnail (`QLThumbnailGenerator`, type .thumbnail only, never the generic icon),
+cached as `filepreview-<block>@<file id hash>`; archives and unknown types show the plain line.
+Previews pass through the image pipeline (`EditorHooks::image`) and download the file for a
+preview only up to 40 MB. `video` blocks show a 16:9 frame as wide as the text column (or
+`block_width` when smaller) with `format.video_thumbnail` (or a Quick Look frame of the video
+when missing), a centred play glyph and the name/size line; `audio` blocks are a 52 pt rounded
+card with a play icon, name and size. Finalised uploads write Notion's formats (PDF/video
+708 × 320, audio full column). A click (`EditorEffect::OpenFile`) downloads the file once (signed
+like pictures, cookies only for Notion hosts, at most 512 MB) into the store's file cache keyed
+`file-<block>@<file id hash>`, copies it under its own name to `$TMPDIR/rotion-files/` and shows
+it in Quick Look (`app/src/quick_look.rs`: the shared `QLPreviewPanel` gets its data source
+directly; a winit window offers no controller, and without a data source the panel shows "No items
+selected"); videos and audio play there. While it downloads a spinner replaces the icon and a thin
+bar fills along the bottom. Logout closes the panel and deletes the copies. Scene `files`;
+script `app/scripts/file-blocks.json` (marks `hover`, `clicked`: offline the click ends in a
+"Couldn't open" toast). Real Quick Look previews can be checked with the ignored test
+`quick_look_real_files` (`ROTION_PREVIEW_FIXTURES`, `ROTION_PREVIEW_OUT`).
+
+Full-width pages (`format.page_full_width`; `notion_editor::page_content_width(records, page_id, viewport_width)` /
+`Editor::content_max_width(records)`): a normal page keeps Notion's 708 pt text column
+(`EditorMetrics::CONTENT_MAX_WIDTH`) plus 96 pt side padding; a full-width page uses the whole editor
+width minus 96 pt on each side with no maximum, and its title, properties, blocks, tables, images and
+inline databases all follow it live when the format changes (from the toggle or a sync). The page
+header's ••• menu (`page-more`) has a flat Appearance & layout section for the open, editable page:
+Full width (`actions::set_page_full_width`) and Table of contents (`actions::set_page_floating_toc`,
+writing `page_floating_table_of_contents.state` `minimal`/`off`; missing counts as on) with
+macOS-like switches (`widgets::switch`, 28×16 pt, 0.15 s ease) that toggle in place without closing
+the menu; both commit through the write queue as `update format` with userAction
+`actionRegistry.createToggleAction` and are undoable in the model. Database row pages and second
+windows use the same editor and menu. Scenes `full-width` and `page-menu` (`app/src/page_scene.rs`);
+`app/scripts/page-menu.json` on `--scene page-menu` (marks `menu`, `full-width`, `toc-off`); tests `cargo test -p notion-model page`
+and `cargo test -p notion-editor page_width`.
 
 Simple tables edit like Confluence (`crates/notion-editor/src/table.rs`, `render/table_view.rs`):
 while a table is hovered or edited, a rail runs above the columns and left of the rows, with a

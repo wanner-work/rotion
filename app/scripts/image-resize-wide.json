@@ -1,0 +1,11 @@
+[
+ {"t":0.15,"type":"move","key":"image-wide-over"},
+ {"t":0.4,"type":"drag","key":"image-resize-right-wide-over","dx":24,"dy":0,"dur":0.4},
+ {"t":0.55,"type":"mark","name":"dragging"},
+ {"t":0.85,"type":"mark","name":"resized"},
+ {"t":1.0,"type":"drag","key":"image-resize-right-wide-over","dx":60,"dy":0,"dur":0.4},
+ {"t":1.5,"type":"mark","name":"full"},
+ {"t":1.6,"type":"drag","key":"image-resize-right-wide-over","dx":-260,"dy":0,"dur":0.4},
+ {"t":2.15,"type":"mark","name":"inward"},
+ {"t":2.3,"type":"mark","name":"end"}
+]

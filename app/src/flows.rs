@@ -31,13 +31,19 @@ impl AppState {
                     if !self.records.block(&block).is_some_and(|b| b.alive()) { continue; }
                     match result {
                         Ok((source, kind, size)) => {
-                            let action = notion_model::actions::finish_attachment(&self.records, &self.edit_context(), &block, &source, &kind, size);
-                            match action {
-                                Ok(action) => {
-                                    if let Err(e) = self.apply_action(&action, tx) { self.error("Upload", e.to_string(), tx); }
-                                    self.blocks_changed(&[block.clone()]);
+                            if kind == "cover" {
+                                let ctx = self.edit_context();
+                                let action = notion_model::actions::set_uploaded_cover(&self.records, &ctx, &block, &source);
+                                crate::covers::commit_cover(self, &block, action, tx);
+                            } else {
+                                let action = notion_model::actions::finish_attachment(&self.records, &self.edit_context(), &block, &source, &kind, size);
+                                match action {
+                                    Ok(action) => {
+                                        if let Err(e) = self.apply_action(&action, tx) { self.error("Upload", e.to_string(), tx); }
+                                        self.blocks_changed(&[block.clone()]);
+                                    }
+                                    Err(e) => self.error("Upload", e.to_string(), tx),
                                 }
-                                Err(e) => self.error("Upload", e.to_string(), tx),
                             }
                         }
                         Err(e) => {
@@ -275,6 +281,7 @@ impl AppState {
                     self.open_file(&block_id, tx);
                 }
                 UploadImage { block_id, path } => self.upload_attachment(block_id, path, tx),
+                UploadCover { page_id, path } => self.upload_cover(page_id, path, tx),
                 Toast(message) => {
                     // Editor toasts report a command that could not run: keep a record.
                     let page = self.current_page().map(str::to_owned);

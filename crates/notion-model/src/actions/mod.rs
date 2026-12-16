@@ -2,9 +2,15 @@
 
 mod attachment;
 pub use attachment::{create_attachment, create_media_block, fail_attachment, finish_attachment, prepare_attachment};
+mod columns;
+pub use columns::{create_columns, resize_columns};
+mod cover;
+pub use cover::{set_page_cover, set_page_cover_position, set_uploaded_cover};
 
 mod database;
 pub use database::{create_database_page, edit_database_property, resize_database_column};
+mod page;
+pub use page::{TOGGLE_ACTION as PAGE_TOGGLE_ACTION, page_floating_toc, page_is_full_width, set_page_floating_toc, set_page_full_width};
 mod favorites;
 mod sidebar;
 pub use sidebar::{SIDEBAR_DROP_ACTION, SidebarParent, SidebarPosition, move_sidebar_page, reorder_favorite, sidebar_parent};
@@ -34,7 +40,7 @@ pub use text::{
     annotate_selection, delete_range, insert_mention, remove_annotation, replace_text,
     toggle_annotation, type_text,
 };
-pub use transform::{markdown_prefix_shortcut, markdown_shortcut, set_code_language, set_image_caption, set_image_width, set_page_icon, slash_replace, toggle_todo, turn_into};
+pub use transform::{markdown_prefix_shortcut, markdown_shortcut, set_code_language, set_image_caption, set_image_full_width, set_image_width, set_page_icon, slash_replace, toggle_todo, turn_into};
 
 /// Reconstructed ancestor rule (J1-J5): a parent page's `last_edited_time` is
 /// refreshed by an edit only when it is more than this far behind. Observed

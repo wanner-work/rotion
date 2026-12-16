@@ -1,3 +1,4 @@
+mod columns;
 mod favorites;
 mod golden;
 

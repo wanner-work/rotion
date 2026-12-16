@@ -82,7 +82,7 @@ fn entry(key: impl Into<String>, label: impl Into<String>, hint: Option<&'static
 pub(crate) fn turn_entries() -> Vec<MenuEntry> {
     crate::menus::COMMANDS
         .iter()
-        .filter(|c| !matches!(c.kind, "table" | "image" | "file"))
+        .filter(|c| !matches!(c.kind, "table" | "image" | "file") && !c.kind.starts_with("columns_"))
         .map(|c| entry(format!("block-turn-{}", c.kind), c.title, None, MenuAct::Turn(c.kind), 0, None))
         .collect()
 }

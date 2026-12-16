@@ -36,8 +36,8 @@ pub(super) fn link_icon(r: &Row, p: &Pal, image: &dyn Fn(&str, f32) -> Option<El
     }
 }
 
-/// The header above the page title: the icon (click: picker) or, on hover, "Add icon".
-/// The caller appends the title text.
+/// The header above the page title: the icon (click: picker) or, on hover, "Add icon" and
+/// "Add cover". The caller appends the title text.
 pub(super) fn title_header<S: 'static>(
     r: &Row,
     p: &Pal,
@@ -46,7 +46,9 @@ pub(super) fn title_header<S: 'static>(
     image: &dyn Fn(&str, f32) -> Option<El>,
     root: &str,
 ) -> El {
-    let top = if r.cover { 24.0 } else { M::TITLE_TOP_PADDING };
+    // With a cover: no icon leaves ~40 pt above the title; the 78 pt icon overlaps the cover's
+    // bottom edge by 41 pt (icon top = cover bottom - 41).
+    let top = if r.cover { 40.0 } else { M::TITLE_TOP_PADDING };
     let icon = r.icon.as_deref().filter(|i| !i.is_empty());
     let mut header = col().w_full().pb(24.0).hover_group();
     let Some(current) = icon else {
@@ -60,7 +62,19 @@ pub(super) fn title_header<S: 'static>(
             icon::add_random(lens(s), &id, tx.clock());
             tx.instant();
         });
-        return header.child(row().key("page-controls").h(28.0).mb(4.0).gap(2.0).center_y().group_opacity(0.0, 1.0).child(add));
+        let mut controls = row().key("page-controls").h(28.0).mb(4.0).gap(2.0).center_y().child(add);
+        if !r.cover {
+            let cover_id = r.id.clone();
+            let add_cover = control(p, &icons::IMAGE, "Add cover").key("page-add-cover").on_press_tx(move |s: &mut S, tx| {
+                super::cover_view::add_random(lens(s), &cover_id, tx.clock());
+                tx.instant();
+            });
+            controls = controls.child(add_cover);
+        }
+        if !r.hint_controls {
+            controls = controls.group_opacity(0.0, 1.0);
+        }
+        return header.child(controls);
     };
     let content = if icon::is_emoji(current) {
         emoji_text(current, TITLE_ICON)
@@ -79,7 +93,30 @@ pub(super) fn title_header<S: 'static>(
             .label("Change icon")
             .on_press_tx(move |s: &mut S, tx| toggle_picker(lens(s).editor, &id, Some(&current), &root, tx));
     }
-    header.pt(icon_top(r)).child(button).child(el().h(10.0))
+    // With a cover the whole header moves up so the icon overlaps the cover's bottom edge.
+    if r.cover {
+        header = header.mt(-41.0).pt(0.0);
+    } else {
+        header = header.pt(icon_top(r));
+    }
+    header = header.child(button).child(el().h(10.0));
+    if !r.cover && !read_only {
+        let cover_id = r.id.clone();
+        let mut add_cover = row()
+            .key("page-controls")
+            .pin(None, Some(0.0), Some(0.0), None)
+            .h(28.0)
+            .center_y()
+            .child(control(p, &icons::IMAGE, "Add cover").key("page-add-cover").on_press_tx(move |s: &mut S, tx| {
+                super::cover_view::add_random(lens(s), &cover_id, tx.clock());
+                tx.instant();
+            }));
+        if !r.hint_controls {
+            add_cover = add_cover.group_opacity(0.0, 1.0);
+        }
+        header = header.child(add_cover);
+    }
+    header
 }
 
 /// A click on an icon: open the picker on it, or close it when it is already open there.
@@ -161,10 +198,13 @@ pub(super) fn callout_icon<S: 'static>(
     Some(icon)
 }
 
-/// Top of the page icon inside the title row.
+/// Top of the page icon inside the title row (negative under a cover: it overlaps its edge).
 fn icon_top(r: &Row) -> f32 {
-    let top = if r.cover { 24.0 } else { M::TITLE_TOP_PADDING };
-    (top - 24.0).max(0.0)
+    if r.cover {
+        -41.0
+    } else {
+        M::TITLE_TOP_PADDING - 24.0
+    }
 }
 
 /// The open picker, positioned under the title row's icon. Built outside the row's memo, so

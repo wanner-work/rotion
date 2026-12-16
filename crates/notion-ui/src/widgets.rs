@@ -1,7 +1,7 @@
 //! Stateless chrome. The host owns focus, menus and their selection; no widget performs I/O.
 use crate::{Pal, TextStyles as T, icons};
 use crate::style::HOVER_FADE;
-use rune::{Color, Cursor, El, Key, Shadow, TextEdit, Tx, col, row, text, text_input};
+use rune::{Anim, Color, Curve, Cursor, Easing, El, Key, Shadow, Spring, TextEdit, Tx, col, row, text, text_input};
 use std::rc::Rc;
 
 /// Compact target with keyboard focus ring and press feedback. The glyph may be an SVG or text.
@@ -28,6 +28,34 @@ pub fn icon_button<S: 'static>(
         .cursor(Cursor::Pointer)
         .cursor(rune::Cursor::Pointer).on_press_tx(press)
         .child(glyph)
+}
+
+/// A macOS-style switch (28×16 pt) for a boolean setting: accent track when on, a
+/// white knob that eases across in 0.15 s. Pure display: attach the press handler to the
+/// row around it and use `tx.animated()` so the knob slides instead of jumping.
+pub const SWITCH_EASE: Anim = Anim::new(Curve::tween(0.15, Easing::EASE));
+pub fn switch(p: &Pal, on: bool) -> El {
+    row()
+        .size(28.0, 16.0)
+        .padding(2.0)
+        .radius(8.0)
+        .fill(if on { p.accent } else { p.border_strong })
+        .motion(Spring::new(0.16, 0.0))
+        .child(
+            row()
+                .size(12.0, 12.0)
+                .radius(6.0)
+                .fill(Color::WHITE)
+                .box_shadow(Shadow {
+                    y: 1.0,
+                    blur: 2.0,
+                    spread: 0.0,
+                    color: Color::BLACK.alpha(if p.dark { 0.35 } else { 0.18 }),
+                    ..Shadow::default()
+                })
+                .offset(if on { 12.0 } else { 0.0 }, 0.0)
+                .offset_motion(SWITCH_EASE),
+        )
 }
 
 pub fn kbd(p: &Pal, shortcut: &str) -> El {

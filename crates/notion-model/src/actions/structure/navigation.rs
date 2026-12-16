@@ -1,6 +1,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::*;
+use super::columns::cleanup_empty_columns;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction { Up, Down }
@@ -79,6 +80,8 @@ pub fn drop_blocks(map: &RecordMap, context: &EditContext, ids: &[&str], target:
     let mut ops = Vec::new();
     let mut touched = Vec::new();
     let mut moved = Vec::new();
+    let mut column_candidates = Vec::new();
+    let mut gone = FxHashSet::default();
     for child in selected {
         let old = parent(map, context, child)?;
         ops.extend(remove(context, child.id, old.id));
@@ -89,8 +92,15 @@ pub fn drop_blocks(map: &RecordMap, context: &EditContext, ids: &[&str], target:
         moved.push(child.id.to_owned());
         touched.push(child.id);
         if old.block_type() != "page" { touched.push(old.id); }
+        if old.block_type() == "column" && old.id != destination.id {
+            column_candidates.push(old.id.to_owned());
+            gone.insert(child.id.to_owned());
+        }
     }
     if destination.block_type() != "page" { touched.push(destination.id); }
+    let mut cleaned = Vec::new();
+    cleanup_empty_columns(map, context, &column_candidates, &gone, &mut ops, &mut cleaned);
+    touched.extend(cleaned.iter().map(String::as_str));
     build(map, context, "selectableBlockActions.moveBlocks", ops, &touched, CaretHint::Blocks(moved))
 }
 
@@ -113,8 +123,10 @@ fn relocate(map: &RecordMap, context: &EditContext, ids: &[&str], action: Placem
     let selected = selected_roots(map, context, ids)?;
     let selected_ids: FxHashSet<_> = selected.iter().map(|block| block.id).collect();
     let mut ops = Vec::new();
-    let mut touched = Vec::new();
-    let mut placements = FxHashMap::default();
+    let mut touched: Vec<String> = Vec::new();
+    let mut placements: FxHashMap<(String, &'static str, Option<String>), &str> = FxHashMap::default();
+    let mut column_candidates = Vec::new();
+    let mut gone = FxHashSet::default();
 
     for child in selected {
         let parent = parent(map, context, child)?;
@@ -126,44 +138,75 @@ fn relocate(map: &RecordMap, context: &EditContext, ids: &[&str], action: Placem
         while let Some(id) = next.filter(|id| selected_ids.contains(id)) {
             next = next_block(parent, id);
         }
+        let in_column = parent.block_type() == "column";
+        // A block at the edge of a column steps out beside the whole column_list, never
+        // into it (column_list may only contain column blocks).
+        let outside_column: Option<(String, String)> = in_column
+            .then(|| {
+                let list_id = parent.parent_id()?;
+                let list = map.block(list_id).filter(|b| b.block_type() == "column_list")?;
+                if list.parent_table().is_some_and(|t| t != "block") { return None; }
+                let outer = list.parent_id()?;
+                map.block(outer)?;
+                Some((outer.to_owned(), list.id.to_owned()))
+            })
+            .flatten();
         let grandparent = parent.parent_id().filter(|_| parent.parent_table() == Some("block") && parent.block_type() != "page");
-        let placement = match action {
-            Placement::Indent => previous.map(|id| (id, "listAfter", None)),
-            Placement::Outdent => grandparent.map(|id| (id, "listAfter", Some(parent.id))),
+        let placement: Option<(String, &'static str, Option<String>)> = match action {
+            Placement::Indent => previous.map(|id| (id.to_owned(), "listAfter", None)),
+            Placement::Outdent => match &outside_column {
+                Some((outer, list)) => Some((outer.clone(), "listAfter", Some(list.clone()))),
+                None => grandparent.map(|id| (id.to_owned(), "listAfter", Some(parent.id.to_owned()))),
+            },
             Placement::Move(Direction::Up) => match previous {
-                Some(id) if nest_on_move(map, id, child) => Some((id, "listBefore", None)),
-                Some(id) => Some((parent.id, "listBefore", Some(id))),
-                None => grandparent.map(|id| (id, "listBefore", Some(parent.id))),
+                Some(id) if nest_on_move(map, id, child) => Some((id.to_owned(), "listBefore", None)),
+                Some(id) => Some((parent.id.to_owned(), "listBefore", Some(id.to_owned()))),
+                None => match &outside_column {
+                    Some((outer, list)) => Some((outer.clone(), "listBefore", Some(list.clone()))),
+                    None => grandparent.map(|id| (id.to_owned(), "listBefore", Some(parent.id.to_owned()))),
+                },
             },
             Placement::Move(Direction::Down) => match next {
-                Some(id) if nest_on_move(map, id, child) => Some((id, "listBefore", None)),
-                Some(id) => Some((parent.id, "listAfter", Some(id))),
-                None => grandparent.map(|id| (id, "listAfter", Some(parent.id))),
+                Some(id) if nest_on_move(map, id, child) => Some((id.to_owned(), "listBefore", None)),
+                Some(id) => Some((parent.id.to_owned(), "listAfter", Some(id.to_owned()))),
+                None => match &outside_column {
+                    Some((outer, list)) => Some((outer.clone(), "listAfter", Some(list.clone()))),
+                    None => grandparent.map(|id| (id.to_owned(), "listAfter", Some(parent.id.to_owned()))),
+                },
             },
         };
         let Some((destination, command, anchor)) = placement else { continue };
-        block(map, context, destination)?;
-        let prior = placements.insert((destination, command, anchor), child.id);
-        let (command, anchor) = prior.map_or((command, anchor), |id| ("listAfter", Some(id)));
+        block(map, context, &destination)?;
+        let key = (destination.clone(), command, anchor.clone());
+        let prior = placements.insert(key, child.id);
+        let (command, anchor) = prior.map_or((command, anchor.as_deref()), |id| ("listAfter", Some(id)));
 
         ops.extend(remove(context, child.id, parent.id));
-        ops.push(set_parent(context, child.id, destination));
-        ops.push(list(context, destination, command, child.id, anchor));
-        touched.push(child.id);
+        ops.push(set_parent(context, child.id, &destination));
+        ops.push(list(context, &destination, command, child.id, anchor));
+        touched.push(child.id.to_owned());
         // Include the list container affected by an indent/outdent. Page touches
         // in captures are throttled independently from the structural operations.
-        if parent.block_type() != "page" || matches!(action, Placement::Move(Direction::Up)) { touched.push(parent.id); }
-        if map.block(destination).is_some_and(|block| block.block_type() != "page") {
-            touched.push(destination);
+        if parent.block_type() != "page" || matches!(action, Placement::Move(Direction::Up)) { touched.push(parent.id.to_owned()); }
+        if map.block(&destination).is_some_and(|block| block.block_type() != "page") {
+            touched.push(destination.clone());
+        }
+        if in_column && destination != parent.id {
+            column_candidates.push(parent.id.to_owned());
+            gone.insert(child.id.to_owned());
         }
     }
     if ops.is_empty() { return Err(ModelError::NoOp("no move destination")); }
+    let mut cleaned = Vec::new();
+    cleanup_empty_columns(map, context, &column_candidates, &gone, &mut ops, &mut cleaned);
+    touched.extend(cleaned);
     let name = match action {
         Placement::Indent => "Text.handleTab",
         Placement::Outdent => "Text.handleUntab",
         Placement::Move(Direction::Up) => "Text.handleMoveUp",
         Placement::Move(Direction::Down) => "Text.handleMoveDown",
     };
+    let touched: Vec<&str> = touched.iter().map(String::as_str).collect();
     build(map, context, name, ops, &touched, CaretHint::Keep)
 }
 

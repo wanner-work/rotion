@@ -6,8 +6,9 @@ use crate::gutter::{self, BlockDrag, BlockMenu, DropSide, MenuSection};
 /// Like Notion, only the pointer's height picks the drop target: beside the column (in the
 /// margin left of the handles, or right of the text) the block at that height is probed at
 /// the column's middle, which also reaches rows inside callouts and quotes.
-pub(crate) fn drag_probe_x(viewport: [f32; 4], x: f32) -> (f32, bool) {
-    let width = (viewport[2] - M::SIDE_PADDING * 2.0).clamp(0.0, M::CONTENT_MAX_WIDTH);
+/// `content_width` is the page's effective text column width (`page_content_width`).
+pub(crate) fn drag_probe_x(viewport: [f32; 4], x: f32, content_width: f32) -> (f32, bool) {
+    let width = content_width.clamp(0.0, viewport[2].max(0.0));
     let middle = viewport[0] + viewport[2] / 2.0;
     let (left, right) = (middle - width / 2.0, middle + width / 2.0);
     if viewport[2] <= 0.0 || (left..right).contains(&x) {
@@ -24,8 +25,9 @@ pub(crate) fn pick_block<S: 'static>(
     source: String,
     lens: fn(&mut S) -> EditorMut<'_>,
     viewport: [f32; 4],
+    content_width: f32,
 ) {
-    let (probe_x, over_column) = drag_probe_x(viewport, point[0]);
+    let (probe_x, over_column) = drag_probe_x(viewport, point[0], content_width);
     tx.elements_at_in(root, probe_x, point[1], move |s: &mut S, picked, tx| {
         let state = lens(s);
         if !state
@@ -429,11 +431,12 @@ pub(super) fn wrap<S: 'static>(
                         if state.editor.drag_point.is_none() {
                             state.editor.selection = Some(Selection::Blocks(gutter::targets(&state, &source)));
                         }
+                        let content_width = crate::page_content_width(state.records, state.editor.page_id(), state.editor.viewport[2]);
                         let editor = state.editor;
                         editor.drag_point = Some(point);
                         let viewport = editor.viewport;
                         tx.wake_after(std::time::Duration::from_millis(16));
-                        pick_block(tx, handle_root.clone(), point, source, lens, viewport);
+                        pick_block(tx, handle_root.clone(), point, source, lens, viewport, content_width);
                     }
                     rune::Phase::Up => {
                         let mut state = lens(s);

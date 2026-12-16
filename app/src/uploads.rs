@@ -22,7 +22,30 @@ fn file_type(path: &std::path::Path) -> (&'static str, &'static str) {
         "bmp" => ("image/bmp", "image"),
         "tif" | "tiff" => ("image/tiff", "image"),
         "pdf" => ("application/pdf", "pdf"),
+        "mp4" => ("video/mp4", "video"),
+        "mov" => ("video/quicktime", "video"),
+        "m4v" => ("video/x-m4v", "video"),
+        "webm" => ("video/webm", "video"),
+        "mkv" => ("video/x-matroska", "video"),
+        "mp3" => ("audio/mpeg", "audio"),
+        "m4a" => ("audio/mp4", "audio"),
+        "wav" => ("audio/wav", "audio"),
+        "aac" => ("audio/aac", "audio"),
+        "ogg" => ("audio/ogg", "audio"),
+        "flac" => ("audio/flac", "audio"),
+        "pptx" => ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "file"),
+        "ppt" => ("application/vnd.ms-powerpoint", "file"),
+        "key" => ("application/vnd.apple.keynote", "file"),
+        "docx" => ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "file"),
+        "doc" => ("application/msword", "file"),
+        "pages" => ("application/vnd.apple.pages", "file"),
+        "rtf" => ("application/rtf", "file"),
+        "xlsx" => ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "file"),
+        "xls" => ("application/vnd.ms-excel", "file"),
+        "numbers" => ("application/vnd.apple.numbers", "file"),
+        "csv" => ("text/csv", "file"),
         "txt" | "md" => ("text/plain", "file"),
+        "html" | "htm" => ("text/html", "file"),
         "zip" => ("application/zip", "file"),
         _ => ("application/octet-stream", "file"),
     }
@@ -50,6 +73,10 @@ fn xml_text(body: &str, tag: &str) -> Option<String> {
 
 impl AppState {
     pub(crate) fn attachment_failed(&mut self, block: &str, tx: &mut Tx) {
+        // A page cover's "block" is the page itself: never write upload status into its format.
+        if self.records.block(block).is_some_and(|b| b.block_type() == "page") {
+            return;
+        }
         if let Ok(action) =
             notion_model::actions::fail_attachment(&self.records, &self.edit_context(), block)
         {
@@ -96,13 +123,15 @@ impl AppState {
             self.error("Upload", "Sign in to upload files", tx);
             return;
         };
-        let requested_kind = self
-            .records
-            .block(&block)
-            .map(|b| b.block_type().to_owned())
-            .filter(|kind| matches!(kind.as_str(), "image" | "file" | "pdf"));
+        let block_type = self.records.block(&block).map(|b| b.block_type().to_owned());
+        let cover = block_type.as_deref() == Some("page");
+        let requested_kind = if cover {
+            Some("cover".to_owned())
+        } else {
+            block_type.filter(|kind| matches!(kind.as_str(), "image" | "file" | "pdf" | "video" | "audio"))
+        };
         let space = self.edit_context().space_id;
-        self.toast("Uploading file…", tx);
+        self.toast(if cover { "Uploading cover…" } else { "Uploading file…" }, tx);
         std::thread::spawn(move || {
             let result = (|| -> Result<_, String> {
                 if client.is_read_only() {
@@ -172,13 +201,30 @@ mod tests {
     }
     #[test]
     fn classifies_attachments() {
-        for (name, kind) in [
-            ("Photo.PNG", "image"),
-            ("scan.PDF", "pdf"),
-            ("archive.zip", "file"),
-            ("no-extension", "file"),
+        for (name, mime, kind) in [
+            ("Photo.PNG", "image/png", "image"),
+            ("scan.PDF", "application/pdf", "pdf"),
+            ("archive.zip", "application/zip", "file"),
+            ("no-extension", "application/octet-stream", "file"),
+            ("Clip.MP4", "video/mp4", "video"),
+            ("Phone.mov", "video/quicktime", "video"),
+            ("Clip.m4v", "video/x-m4v", "video"),
+            ("Clip.webm", "video/webm", "video"),
+            ("Voice Memo.mp3", "audio/mpeg", "audio"),
+            ("Voice Memo.m4a", "audio/mp4", "audio"),
+            ("Voice Memo.wav", "audio/wav", "audio"),
+            ("Voice Memo.aac", "audio/aac", "audio"),
+            ("Voice Memo.ogg", "audio/ogg", "audio"),
+            ("Voice Memo.flac", "audio/flac", "audio"),
+            ("Quarterly Review.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "file"),
+            ("Meeting Notes.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "file"),
+            ("Budget 2027.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "file"),
+            ("Deck.key", "application/vnd.apple.keynote", "file"),
+            ("Letter.pages", "application/vnd.apple.pages", "file"),
+            ("Sheet.numbers", "application/vnd.apple.numbers", "file"),
+            ("notes.md", "text/plain", "file"),
         ] {
-            assert_eq!(file_type(std::path::Path::new(name)).1, kind);
+            assert_eq!(file_type(std::path::Path::new(name)), (mime, kind), "{name}");
         }
     }
 }

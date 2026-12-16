@@ -58,6 +58,7 @@ pub fn page_view(s: &AppState, cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
                     icon: Some(crate::icon_view::editor_image),
                     image: Some(crate::image_blocks::editor_image),
                     file: Some(crate::file_blocks::editor_file),
+                    cover: Some(crate::covers::editor_cover),
                     menus_at_root: true,
                 })
             } else {
@@ -237,6 +238,8 @@ fn fallback_page(s: &AppState, page_id: &str, pal: &'static Pal) -> El {
 
     let blocks = s.flattened.clone();
     let block_count = blocks.len();
+    let viewport = s.tabs.active_tab().map_or(0.0, |tab| tab.editor.viewport_width());
+    let content_width = notion_editor::page_content_width(&s.records, page_id, viewport);
 
     let title_area = col()
         .key("page-title")
@@ -272,7 +275,7 @@ fn fallback_page(s: &AppState, page_id: &str, pal: &'static Pal) -> El {
                     col()
                         .key("page-column")
                         .w_full()
-                        .max_w(EditorMetrics::CONTENT_MAX_WIDTH)
+                        .max_w(content_width)
                         .gap(4.0)
                         .child(title_area)
                         .child(

@@ -519,6 +519,12 @@ pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
     // The page header's menu searches the open page (⌘F); sidebar rows' menus don't.
     let find = menu.row_key == "page-more"
         && matches!(s.tabs.active_tab().and_then(|t| t.current()).map(|e| &e.location), Some(Location::Page(id)) if *id == menu.page_id);
+    // Appearance & layout applies to the open page, read-only pages keep the plain menu.
+    let appearance = find && !s.read_only();
+    let full_width = notion_model::actions::page_is_full_width(&s.records, &menu.page_id);
+    let floating_toc = notion_model::actions::page_floating_toc(&s.records, &menu.page_id);
+    let full_width_id = menu.page_id.clone();
+    let floating_toc_id = menu.page_id.clone();
     widgets::popover(pal)
         .key("row-menu")
         .w(208.0)
@@ -549,6 +555,48 @@ pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
             })
         }))
         .children((s.active_space_view_id().is_some() && !s.read_only()).then(|| menu_separator(pal)))
+        .children(appearance.then(|| {
+            let width_id = full_width_id.clone();
+            let toc_id = floating_toc_id.clone();
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(
+                    row()
+                        .w_full()
+                        .h(24.0)
+                        .px(8.0)
+                        .center_y()
+                        .child(
+                            text("Appearance & layout")
+                                .font(T::CHROME_SMALL)
+                                .color(pal.text_faint)
+                                .truncate()
+                                .grow(1.0),
+                        ),
+                )
+                .child(menu_switch_row(
+                    pal,
+                    "menu-full-width",
+                    icons::ic(&icons::MOVE_HORIZONTAL, 15.0, pal.text_muted),
+                    "Full width",
+                    full_width,
+                    move |s: &mut AppState, tx| {
+                        set_page_full_width_app(s, &width_id, !full_width, tx);
+                    },
+                ))
+                .child(menu_switch_row(
+                    pal,
+                    "menu-table-of-contents",
+                    icons::ic(&icons::LIST, 15.0, pal.text_muted),
+                    "Table of contents",
+                    floating_toc,
+                    move |s: &mut AppState, tx| {
+                        set_page_floating_toc_app(s, &toc_id, !floating_toc, tx);
+                    },
+                ))
+        }))
+        .children(appearance.then(|| menu_separator(pal)))
         .child(
             menu_row(
                 pal,
@@ -594,6 +642,76 @@ pub fn row_menu(s: &AppState, menu: &RowMenu, pal: &'static Pal) -> El {
                 s.archive_page(&page_id, tx);
             }),
         )
+}
+
+/// A compact menu row with a switch on the right (the page menu's layout toggles).
+/// Clicking toggles in place and leaves the menu open so the switch animates.
+fn menu_switch_row<S: 'static>(
+    pal: &'static Pal,
+    key: &'static str,
+    icon: El,
+    label: &str,
+    on: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("menuitem")
+        .label(label)
+        .w_full()
+        .h(32.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(pal.hover)
+        .hover_motion(HOVER_FADE, HOVER_FADE)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(press)
+        .child(icon)
+        .child(
+            text(label)
+                .font(T::CHROME)
+                .color(pal.text_muted)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(widgets::switch(pal, on))
+}
+
+fn set_page_full_width_app(s: &mut AppState, page_id: &str, full_width: bool, tx: &mut rune::Tx) {
+    let ctx = s.edit_context();
+    let action = match notion_model::actions::set_page_full_width(&s.records, &ctx, page_id, full_width) {
+        Ok(action) => action,
+        Err(err) => {
+            s.error("Pages", format!("Could not change page width: {err}"), tx);
+            return;
+        }
+    };
+    if let Err(err) = s.apply_action(&action, tx) {
+        s.error("Pages", format!("Could not change page width: {err}"), tx);
+        return;
+    }
+    tx.motion_curve(widgets::SWITCH_EASE);
+}
+
+fn set_page_floating_toc_app(s: &mut AppState, page_id: &str, shown: bool, tx: &mut rune::Tx) {
+    let ctx = s.edit_context();
+    let action = match notion_model::actions::set_page_floating_toc(&s.records, &ctx, page_id, shown) {
+        Ok(action) => action,
+        Err(err) => {
+            s.error("Pages", format!("Could not change table of contents: {err}"), tx);
+            return;
+        }
+    };
+    if let Err(err) = s.apply_action(&action, tx) {
+        s.error("Pages", format!("Could not change table of contents: {err}"), tx);
+        return;
+    }
+    tx.motion_curve(widgets::SWITCH_EASE);
 }
 
 /// Notion's favorite star: an outline when off, filled yellow when on.

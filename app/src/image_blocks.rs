@@ -21,13 +21,13 @@ use rune::{Color, El, Tx, col, el, row, text};
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 /// A picture that failed to load (offline, say) is tried again after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(20);
-/// A PDF's page that failed (too large, locked, offline) is tried again after this long: each
+/// A preview that failed (too large, locked, offline) is tried again after this long: each
 /// try may download the file.
-const PDF_RETRY_AFTER: Duration = Duration::from_secs(300);
-/// Largest PDF downloaded just for its preview (a click still opens larger ones).
-const MAX_PREVIEW_PDF_BYTES: u64 = 40 * 1024 * 1024;
-/// Width in pixels the first page of a PDF is drawn at: the text column's width at 2×.
-const PDF_PAGE_PX: u32 = 1440;
+const PREVIEW_RETRY_AFTER: Duration = Duration::from_secs(300);
+/// Largest file downloaded just for a preview (a click still opens larger ones).
+const MAX_PREVIEW_BYTES: u64 = 40 * 1024 * 1024;
+/// Width in pixels a preview is drawn at: the text column's width at 2×.
+const PREVIEW_PX: u32 = crate::preview::PREVIEW_PX;
 /// Decoded page pictures kept in memory (drawn ones stay alive anyway).
 const MAX_ENTRIES: usize = 48;
 /// Device pixels per point the page pictures decode at.
@@ -43,13 +43,23 @@ enum Decode {
     Full,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewKind {
+    /// An uploaded picture.
+    Image,
+    /// The first page of a PDF block, drawn with CoreGraphics.
+    PdfPage,
+    /// A Quick Look thumbnail of a file or video block.
+    QuickLook,
+    /// A page cover or a cover-picker gallery thumbnail.
+    Cover,
+}
 struct Task {
     key: String,
     generation: u64,
     block_id: String,
     source: String,
-    /// The first page of a PDF block's file, not a picture.
-    pdf: bool,
+    preview: PreviewKind,
     space: String,
     store: Option<notion_store::StoreHandle>,
     client: Option<Arc<notion_api::Client>>,
@@ -74,6 +84,8 @@ struct Entry {
 pub struct ImageBlocks {
     cache: rune::ImageCache,
     entries: RefCell<HashMap<String, Entry>>,
+    /// Offline scene pictures by disk cache key: any decode width is served from these.
+    fixtures: RefCell<HashMap<String, Vec<u8>>>,
     clock: RefCell<u64>,
     generation: Arc<AtomicU64>,
     tasks: Option<crossbeam_channel::Sender<Task>>,
@@ -84,6 +96,7 @@ impl Default for ImageBlocks {
         Self {
             cache: rune::ImageCache::new(Arc::new(|| {})),
             entries: RefCell::new(HashMap::new()),
+            fixtures: RefCell::new(HashMap::new()),
             clock: RefCell::new(0),
             generation: Arc::new(AtomicU64::new(0)),
             tasks: None,
@@ -126,11 +139,17 @@ impl ImageBlocks {
         self.results = Some(done_rx);
     }
 
-    /// The picture of `block_id` showing `source` (for a PDF, its first page), decoded for
-    /// `decode`; queues the load.
-    fn picture(&self, s: &AppState, block_id: &str, source: &str, decode: Decode, pdf: bool) -> HostImage {
-        let key = format!("{}\0{decode:?}", if pdf { pdf_disk_key(block_id, source) } else { disk_key(block_id, source) });
-        let retry = if pdf { PDF_RETRY_AFTER } else { RETRY_AFTER };
+    /// The picture of `block_id` showing `source` (a picture, a PDF page or a Quick Look
+    /// preview), decoded for `decode`; queues the load.
+    fn picture(&self, s: &AppState, block_id: &str, source: &str, decode: Decode, preview: PreviewKind) -> HostImage {
+        let cache_key = match preview {
+            PreviewKind::Image => disk_key(block_id, source),
+            PreviewKind::PdfPage => crate::preview::pdf_disk_key(block_id, source),
+            PreviewKind::QuickLook => crate::preview::preview_disk_key(block_id, source),
+            PreviewKind::Cover => cover_disk_key(block_id, source),
+        };
+        let key = format!("{cache_key}\0{decode:?}");
+        let retry = if matches!(preview, PreviewKind::Image | PreviewKind::Cover) { RETRY_AFTER } else { PREVIEW_RETRY_AFTER };
         let mut now = self.clock.borrow_mut();
         *now += 1;
         let mut entries = self.entries.borrow_mut();
@@ -143,6 +162,21 @@ impl ImageBlocks {
                     entries.remove(&key);
                 }
                 _ => return HostImage::Loading,
+            }
+        }
+        // Headless scenes: decode an offline fixture on demand for whatever width the
+        // layout drew at (wide and full-width images change with the window and resize).
+        if matches!(preview, PreviewKind::Image) {
+            let fixture = self.fixtures.borrow().get(&cache_key).cloned();
+            if let Some(bytes) = fixture {
+                let image = match decode {
+                    Decode::Page(side) => self.cache.load_scaled(bytes, side as f32, SCALE),
+                    Decode::Full => self.cache.load(bytes),
+                };
+                if image.wait().is_ok() && image.error().is_none() {
+                    entries.insert(key.clone(), Entry { status: Status::Ready(image.clone()), used: *now, decode });
+                    return HostImage::Ready(image);
+                }
             }
         }
         let Some(tasks) = &self.tasks else { return HostImage::Loading };
@@ -165,7 +199,7 @@ impl ImageBlocks {
             generation: self.generation.load(Ordering::Relaxed),
             block_id: block_id.to_owned(),
             source: source.to_owned(),
-            pdf,
+            preview,
             space: space_of(s, block_id),
             store: s.store.as_ref().map(|store| store.handle().clone()),
             client: s.sync.client.clone(),
@@ -241,19 +275,55 @@ impl ImageBlocks {
 
     /// Headless scenes: a PDF block's first page, from PDF bytes.
     pub fn fixture_pdf(&self, block_id: &str, source: &str, pdf: &[u8], width: f32) {
-        let Some(png) = crate::pdf_page::first_page_png(pdf, PDF_PAGE_PX) else { return };
+        let Some(png) = crate::preview::first_page_png(pdf, PREVIEW_PX) else { return };
+        self.fixture_page(crate::preview::pdf_disk_key(block_id, source), png, width);
+    }
+
+    /// Headless scenes: a file or video block's preview picture, from PNG bytes.
+    pub fn fixture_preview(&self, block_id: &str, source: &str, png: &[u8], width: f32) {
+        self.fixture_page(crate::preview::preview_disk_key(block_id, source), png.to_vec(), width);
+    }
+
+    fn fixture_page(&self, key: String, png: Vec<u8>, width: f32) {
         let decode = Decode::Page((width * 1.6).ceil() as u32);
         let image = self.cache.load_scaled(png, width * 1.6, SCALE);
         if image.wait().is_ok() {
             self.entries.borrow_mut().insert(
-                format!("{}\0{decode:?}", pdf_disk_key(block_id, source)),
+                format!("{key}\0{decode:?}"),
                 Entry { status: Status::Ready(image), used: 0, decode },
             );
         }
     }
 
+    /// A page cover or gallery thumbnail decoded for a longest side of `side` points.
+    pub(crate) fn cover_picture(&self, s: &AppState, owner: &str, source: &str, side: f32) -> HostImage {
+        let side = side.round().clamp(64.0, 1440.0) as u32;
+        self.picture(s, owner, source, Decode::Page(side), PreviewKind::Cover)
+    }
+
+    /// Headless scenes: offline cover pictures decoded once and shared across `sides`
+    /// (the cover asks for a width-dependent step; thumbnails ask for their fixed side).
+    pub fn fixture_cover(&self, owner: &str, source: &str, bytes: &[u8], sides: &[f32]) {
+        let max = sides.iter().copied().filter(|side| side.is_finite()).fold(0.0f32, f32::max);
+        if max <= 0.0 {
+            return;
+        }
+        let image = self.cache.load_scaled(bytes.to_vec(), max, SCALE);
+        if image.wait().is_ok() {
+            let mut entries = self.entries.borrow_mut();
+            for &side in sides {
+                let decode = Decode::Page(side.round().clamp(64.0, 1440.0) as u32);
+                entries.insert(
+                    format!("{}\0{decode:?}", cover_disk_key(owner, source)),
+                    Entry { status: Status::Ready(image.clone()), used: 0, decode },
+                );
+            }
+        }
+    }
+
     /// Deterministic, offline picture for headless scenes.
     pub fn fixture(&self, block_id: &str, source: &str, bytes: &[u8], width: f32, aspect: Option<f32>) {
+        self.fixtures.borrow_mut().insert(disk_key(block_id, source), bytes.to_vec());
         for decode in [page_decode(width, aspect), Decode::Full] {
             let image = match decode {
                 Decode::Page(side) => self.cache.load_scaled(bytes.to_vec(), side as f32, SCALE),
@@ -266,6 +336,21 @@ impl ImageBlocks {
                 );
             }
         }
+    }
+}
+
+/// Widest image block width decoded in points: enough for a 1400 pt picture at 2× (rounded
+/// to the 256 pt step) without decoding huge images at full source resolution.
+const MAX_IMAGE_DECODE_WIDTH: f32 = 1800.0;
+/// Longest side of an image block's decode in points (4096 px at 2×), keeping tall photos'
+/// memory sane while staying sharp at normal window widths.
+const MAX_IMAGE_DECODE_SIDE: u32 = 2048;
+
+/// The decode for an image block's picture at its drawn width and aspect.
+fn image_decode(width: f32, aspect: Option<f32>) -> Decode {
+    match page_decode(width.min(MAX_IMAGE_DECODE_WIDTH), aspect) {
+        Decode::Page(side) => Decode::Page(side.min(MAX_IMAGE_DECODE_SIDE)),
+        Decode::Full => Decode::Full,
     }
 }
 
@@ -323,29 +408,38 @@ pub(crate) fn is_notion_host(url: &str) -> bool {
 fn disk_prefix(block_id: &str) -> String {
     format!("img-{block_id}@")
 }
-/// `pdfpage-<block>@`: every cached first page of a PDF block starts with it.
-fn pdf_disk_prefix(block_id: &str) -> String {
-    format!("pdfpage-{block_id}@")
-}
-/// The disk cache key of a PDF block's first page (and the width it was drawn at, so a sharper
-/// drawing replaces an older one).
-fn pdf_disk_key(block_id: &str, source: &str) -> String {
-    let hash = blake3::hash(format!("{}@{PDF_PAGE_PX}", stable_id(source)).as_bytes()).to_hex();
-    format!("{}{}", pdf_disk_prefix(block_id), &hash[..24])
-}
 /// The disk cache key of a block's picture: the block and its file, never a signature.
 fn disk_key(block_id: &str, source: &str) -> String {
     let hash = blake3::hash(stable_id(source).as_bytes()).to_hex();
     format!("{}{}", disk_prefix(block_id), &hash[..24])
 }
+/// `cover-<owner>@`: every cached version of a page cover (or a gallery thumbnail) starts
+/// with it, so a new cover replaces the old one on disk.
+pub(crate) fn cover_disk_prefix(owner: &str) -> String {
+    format!("cover-{owner}@")
+}
+/// The disk cache key of a page cover: the page (or thumbnail owner) and its source without
+/// a signature.
+pub(crate) fn cover_disk_key(owner: &str, source: &str) -> String {
+    let hash = blake3::hash(stable_id(source).as_bytes()).to_hex();
+    format!("{}{}", cover_disk_prefix(owner), &hash[..24])
+}
 
 /// The picture's bytes: from the disk cache, else downloaded (signed first when Notion
 /// keeps the file private) and cached, replacing the block's older picture.
 fn load(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
-    if task.pdf {
-        return load_pdf_page(task);
+    match task.preview {
+        PreviewKind::PdfPage => return load_pdf_page(task),
+        PreviewKind::QuickLook => return load_quick_look_preview(task),
+        PreviewKind::Image | PreviewKind::Cover => {}
     }
-    let key = disk_key(&task.block_id, &task.source);
+    let (key, prefix) = match task.preview {
+        PreviewKind::Cover => (
+            cover_disk_key(&task.block_id, &task.source),
+            cover_disk_prefix(&task.block_id),
+        ),
+        _ => (disk_key(&task.block_id, &task.source), disk_prefix(&task.block_id)),
+    };
     if let Some(store) = &task.store
         && let Some(path) = store.image_path(&key).ok().flatten()
         && let Ok(bytes) = std::fs::read(path)
@@ -383,22 +477,22 @@ fn load(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
         return None;
     }
     if let Some(store) = &task.store {
-        store.image_replace(&key, &disk_prefix(&task.block_id), bytes.clone());
+        store.image_replace(&key, &prefix, bytes.clone());
     }
     Some(bytes)
 }
 
-/// A PDF block's first page as a PNG: cached, else drawn from its file (cached or downloaded,
-/// when it isn't too large for a preview).
-fn load_pdf_page(task: &Task) -> Option<Vec<u8>> {
-    let key = pdf_disk_key(&task.block_id, &task.source);
-    if let Some(store) = &task.store
-        && let Some(path) = store.image_path(&key).ok().flatten()
-        && let Ok(bytes) = std::fs::read(path)
-    {
-        store.image_touch(&key);
-        return Some(bytes);
-    }
+/// A cached preview picture, when the store has it.
+fn cached_preview(task: &Task, key: &str) -> Option<Vec<u8>> {
+    let store = task.store.as_ref()?;
+    let path = store.image_path(key).ok().flatten()?;
+    let bytes = std::fs::read(path).ok()?;
+    store.image_touch(key);
+    Some(bytes)
+}
+
+/// The block's file bytes, downloaded (and cached) only when it is small enough for a preview.
+fn preview_file(task: &Task) -> Option<Vec<u8>> {
     let file = crate::file_blocks::FileRef {
         block_id: &task.block_id,
         source: &task.source,
@@ -406,18 +500,65 @@ fn load_pdf_page(task: &Task) -> Option<Vec<u8>> {
         store: task.store.as_ref(),
         client: task.client.as_ref(),
     };
-    let pdf = match file.bytes(MAX_PREVIEW_PDF_BYTES) {
-        Ok(pdf) => pdf,
+    match file.bytes(MAX_PREVIEW_BYTES) {
+        Ok(bytes) => Some(bytes),
         Err(e) => {
-            log::warn!("pdf preview {}: {e}", task.block_id);
-            return None;
+            log::warn!("preview {}: {e}", task.block_id);
+            None
         }
-    };
-    let png = crate::pdf_page::first_page_png(&pdf, PDF_PAGE_PX)?;
+    }
+}
+
+/// A PDF block's first page as a PNG: cached, else drawn from its file (cached or downloaded,
+/// when it isn't too large for a preview).
+fn load_pdf_page(task: &Task) -> Option<Vec<u8>> {
+    let key = crate::preview::pdf_disk_key(&task.block_id, &task.source);
+    if let Some(bytes) = cached_preview(task, &key) {
+        return Some(bytes);
+    }
+    let pdf = preview_file(task)?;
+    let png = crate::preview::first_page_png(&pdf, PREVIEW_PX)?;
     if let Some(store) = &task.store {
-        store.image_replace(&key, &pdf_disk_prefix(&task.block_id), png.clone());
+        store.image_replace(&key, &crate::preview::pdf_disk_prefix(&task.block_id), png.clone());
     }
     Some(png)
+}
+
+/// A file or video block's Quick Look thumbnail as a PNG: cached, else generated from its
+/// file (cached or downloaded, when it isn't too large for a preview).
+fn load_quick_look_preview(task: &Task) -> Option<Vec<u8>> {
+    let key = crate::preview::preview_disk_key(&task.block_id, &task.source);
+    if let Some(bytes) = cached_preview(task, &key) {
+        return Some(bytes);
+    }
+    let bytes = preview_file(task)?;
+    let png = quick_look_bytes(task, &bytes)?;
+    if let Some(store) = &task.store {
+        store.image_replace(&key, &crate::preview::preview_disk_prefix(&task.block_id), png.clone());
+    }
+    Some(png)
+}
+
+/// Writes the file under its own name in a temp folder (Quick Look reads the type from the
+/// extension), asks Quick Look for a thumbnail and removes the copy again.
+fn quick_look_bytes(task: &Task, bytes: &[u8]) -> Option<Vec<u8>> {
+    let name = crate::file_blocks::safe_name(&notion_editor::file_name_of(&task.source), "Preview");
+    let folder = std::env::temp_dir()
+        .join("rotion-previews")
+        .join(format!("{}-{}", quick_look_tag(&task.block_id), quick_look_tag(&task.key)));
+    let path = folder.join(&name);
+    let generated = (|| {
+        std::fs::create_dir_all(&folder).ok()?;
+        std::fs::write(&path, bytes).ok()?;
+        crate::preview::quick_look_png(&path, PREVIEW_PX)
+    })();
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir(&folder);
+    generated
+}
+
+fn quick_look_tag(text: &str) -> String {
+    text.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
 /// An image block's source (`format.display_source`, else `properties.source`).
@@ -430,16 +571,38 @@ fn source_of(s: &AppState, block_id: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The image block hook (`notion_editor::EditorHooks::image`).
-/// For a PDF block, its first page (`width` is the block's width then).
+/// The preview decode for a column `width` points wide: page-like previews are at most 1.6
+/// times as tall as wide; a Quick Look page can be slightly taller.
+fn preview_decode(width: f32) -> Decode {
+    Decode::Page((width * 1.6).ceil() as u32)
+}
+
+/// The image hook (`notion_editor::EditorHooks::image`): an image block's picture, a PDF
+/// block's first page, a Quick Look preview of a file block, or a video block's thumbnail.
 pub fn editor_image(s: &AppState, block_id: &str, source: &str, width: f32) -> HostImage {
     let block = s.records.block(block_id);
-    if block.is_some_and(|block| block.block_type() == "pdf") {
-        // A page is at most 1.6 times as tall as wide (`pdf_page`); `width` is the column's.
-        return s.images.picture(s, block_id, source, Decode::Page((width * 1.6).ceil() as u32), true);
+    match block.map(|b| b.block_type()) {
+        Some("pdf") => {
+            // A page is at most 1.6 times as tall as wide (`preview`); `width` is the column's.
+            return s.images.picture(s, block_id, source, preview_decode(width), PreviewKind::PdfPage);
+        }
+        Some("file") => {
+            return s.images.picture(s, block_id, source, preview_decode(width), PreviewKind::QuickLook);
+        }
+        Some("video") => {
+            let has_thumbnail = block.is_some_and(|b| {
+                b.format()["video_thumbnail"].as_str().is_some_and(|s| !s.is_empty())
+            });
+            if !has_thumbnail {
+                // No stored thumbnail: Quick Look's frame of the downloaded video.
+                return s.images.picture(s, block_id, source, preview_decode(width), PreviewKind::QuickLook);
+            }
+            return s.images.picture(s, block_id, source, page_decode(width, Some(9.0 / 16.0)), PreviewKind::Image);
+        }
+        _ => {}
     }
     let aspect = block.and_then(|block| block.format()["block_aspect_ratio"].as_f64()).map(|a| a as f32);
-    s.images.picture(s, block_id, source, page_decode(width, aspect), false)
+    s.images.picture(s, block_id, source, image_decode(width, aspect), PreviewKind::Image)
 }
 
 // ----------------------------------------------------------------------
@@ -534,7 +697,7 @@ fn sniff_extension(bytes: &[u8]) -> Option<&'static str> {
 pub fn viewer(s: &AppState, pal: &'static Pal) -> Option<El> {
     let block_id = s.image_viewer.clone()?;
     let source = source_of(s, &block_id)?;
-    let picture = match s.images.picture(s, &block_id, &source, Decode::Full, false) {
+    let picture = match s.images.picture(s, &block_id, &source, Decode::Full, PreviewKind::Image) {
         HostImage::Ready(image) => Some(image),
         // The page's picture stands in while the full size decodes.
         _ => s.images.page_picture(&block_id, &source),
@@ -657,6 +820,35 @@ pub mod scene {
         }}}))
     }
 
+    /// Seed the editor viewport from `--size` (headless frame 0 has no layout rect yet).
+    fn seed_viewport(s: &mut AppState) {
+        let mut size = (1280.0f32, 800.0f32);
+        let args: Vec<String> = std::env::args().collect();
+        let mut i = 0;
+        while i < args.len() {
+            let value = if args[i] == "--size" {
+                i += 1;
+                args.get(i).map(String::as_str)
+            } else {
+                args[i].strip_prefix("--size=")
+            };
+            if let Some((w, h)) = value.and_then(|v| v.split_once('x'))
+                && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+            {
+                size = (w, h);
+            }
+            i += 1;
+        }
+        let gutter = notion_ui::style::SHELL_GUTTER;
+        let x = crate::sidebar::SIDEBAR_W + gutter * 2.0;
+        let y = crate::titlebar::TITLEBAR_H + gutter + 48.0;
+        let width = (size.0 - crate::sidebar::SIDEBAR_W - gutter * 3.0).max(0.0);
+        let height = (size.1 - crate::titlebar::TITLEBAR_H - gutter * 2.0 - 48.0).max(0.0);
+        if let Some(tab) = s.tabs.active_tab_mut() {
+            tab.editor.set_viewport_for_scene([x, y, width, height]);
+        }
+    }
+
     pub fn page(s: &mut AppState) {
         crate::scene::install_world(s);
         let content = ["img-text", "img-wide", "img-small", "img-loading", "img-text-2"];
@@ -676,10 +868,75 @@ pub mod scene {
             blocks.insert(id, value);
         }
         s.merge_records(&json!({"recordMap": {"block": blocks}}));
-        let width = notion_ui::EditorMetrics::CONTENT_MAX_WIDTH;
+        let width = notion_editor::page_content_width(&s.records, "images-page", 0.0);
         s.images.fixture("img-wide", "attachment:file-wide:Mountains.png", LANDSCAPE.as_bytes(), width, Some(0.5625));
         s.images.fixture("img-small", "https://example.com/sketch.svg", PORTRAIT.as_bytes(), width, Some(1.3333));
         crate::flows::set_tab_location(s, Location::Page("images-page".into()));
+        seed_viewport(s);
+        s.flattened = crate::page_host::flattened_blocks(s);
+    }
+
+    /// A flat landscape banner SVG with the exact aspect a wide-image fixture wants.
+    fn banner(w: u32, h: u32, sky: &str, sun: &str, hill1: &str, hill2: &str) -> String {
+        let (wf, hf) = (w as f32, h as f32);
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="{sky}"/><circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="{sun}"/><path d="M0 {h:.0} L{:.1} {:.1} L{:.1} {:.1} L{:.1} {:.1} L{w} {h:.0} Z" fill="{hill1}"/><path d="M0 {h:.0} L{:.1} {:.1} L{:.1} {:.1} L{w} {h:.0} Z" fill="{hill2}"/></svg>"##,
+            wf * 0.76, hf * 0.30, hf * 0.13,
+            wf * 0.18, hf * 0.42, wf * 0.36, hf * 0.70, wf * 0.58, hf * 0.35,
+            wf * 0.42, hf * 0.80, wf * 0.72, hf * 0.55,
+        )
+    }
+
+    /// Notion's wide, full-width, narrow left-aligned and callout-contained images.
+    pub fn wide(s: &mut AppState) {
+        crate::scene::install_world(s);
+        let mut blocks = serde_json::Map::new();
+        blocks.insert("images-page".into(), json!({"value": {"value": {
+            "id": "images-page", "type": "page", "version": 1, "alive": true, "space_id": "space-1",
+            "parent_id": "space-1", "parent_table": "space", "properties": {"title": [["Wide images"]]},
+            "content": ["wide-normal", "wide-over", "wide-full", "wide-left", "wide-callout"],
+            "format": {},
+        }}}));
+        let callout = |id: &str, kind: &str, parent: &str, title: &str, content: &[&str], format: serde_json::Value| {
+            (id.to_owned(), json!({"value": {"value": {
+                "id": id, "type": kind, "version": 1, "alive": true, "space_id": "space-1",
+                "parent_id": parent, "parent_table": "block", "properties": {"title": [[title]]},
+                "content": content, "format": format,
+            }}}))
+        };
+        let mut items = vec![
+            image("wide-normal", "attachment:file-normal:Trail.png", json!({"block_width": 360, "block_aspect_ratio": 0.18}), "A normal image stays in the text column."),
+            image("wide-over", "attachment:file-over:Ridge.png", json!({"block_width": 1100, "block_aspect_ratio": 0.1}), "1100 pt wide, centred over the text column and its margins."),
+            image("wide-full", "attachment:file-full:Valley.png", json!({"block_full_width": true, "block_page_width": false, "block_width": 1400, "block_aspect_ratio": 0.075}), "Full width: edge to edge of the editor viewport."),
+            image("wide-left", "attachment:file-left:Cabin.png", json!({"block_width": 180, "block_aspect_ratio": 0.3, "block_alignment": "left"}), "Left-aligned, narrow."),
+            callout("wide-callout", "callout", "images-page", "", &["wide-callout-text", "wide-callout-img"], json!({"callout_version": 2, "page_icon": "💡", "block_color": "gray_background"})),
+            callout("wide-callout-text", "text", "wide-callout", "Inside a callout", &[], json!({})),
+        ];
+        let (callout_img_id, mut callout_img) = image(
+            "wide-callout-img",
+            "attachment:file-callout:Sketch.png",
+            json!({"block_width": 1000, "block_aspect_ratio": 0.1}),
+            "",
+        );
+        callout_img["value"]["value"]["parent_id"] = json!("wide-callout");
+        items.push((callout_img_id, callout_img));
+        for (id, value) in items {
+            blocks.insert(id, value);
+        }
+        s.merge_records(&json!({"recordMap": {"block": blocks}}));
+        let sources = [
+            ("wide-normal", "attachment:file-normal:Trail.png", 400, 72, ("#9cc6e8", "#fff1c2", "#6d9b6f", "#4f7a56")),
+            ("wide-over", "attachment:file-over:Ridge.png", 1200, 120, ("#8fbfe0", "#fde8b0", "#5d8f86", "#3f6b64")),
+            ("wide-full", "attachment:file-full:Valley.png", 1400, 105, ("#9ed4e6", "#fff0c4", "#d9b07a", "#b48555")),
+            ("wide-left", "attachment:file-left:Cabin.png", 300, 90, ("#d8c9a8", "#fff5d8", "#8e8a63", "#6c6848")),
+            ("wide-callout-img", "attachment:file-callout:Sketch.png", 900, 90, ("#b9dcd0", "#f4ffb8", "#6ea58d", "#4e806c")),
+        ];
+        for (id, source, w, h, colors) in sources {
+            let svg = banner(w, h, colors.0, colors.1, colors.2, colors.3);
+            s.images.fixture(id, source, svg.as_bytes(), w as f32, Some(h as f32 / w as f32));
+        }
+        crate::flows::set_tab_location(s, Location::Page("images-page".into()));
+        seed_viewport(s);
         s.flattened = crate::page_host::flattened_blocks(s);
     }
 
@@ -744,5 +1001,15 @@ mod tests {
         assert_eq!(page_decode(700.0, Some(0.5)), Decode::Page(768));
         assert_eq!(page_decode(700.0, Some(2.0)), Decode::Page(1536));
         assert_eq!(page_decode(700.0, Some(40.0)), Decode::Page(3072));
+    }
+
+    #[test]
+    fn image_decode_keeps_wide_pictures_sharp_and_caps_memory() {
+        // A 1400 pt landscape image needs 1400 pt (2800 px at 2×); the 256 pt step gives 1536.
+        assert_eq!(image_decode(1400.0, Some(0.5625)), Decode::Page(1536));
+        // Wider than the cap and very tall pictures stop at 2048 pt (4096 px at 2×).
+        assert_eq!(image_decode(3000.0, Some(0.5625)), Decode::Page(2048));
+        assert_eq!(image_decode(700.0, Some(40.0)), Decode::Page(2048));
+        assert_eq!(image_decode(700.0, Some(2.0)), Decode::Page(1536));
     }
 }

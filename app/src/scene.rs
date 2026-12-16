@@ -44,6 +44,7 @@ fn all_scenes() -> Vec<(&'static str, fn(&mut AppState))> {
         ("db-props-expanded", crate::db::properties_scene::expanded),
         ("cached", cached),
         ("blocks", crate::blocks_scene::install),
+        ("columns", crate::columns_scene::install),
         ("move-prompt", move_prompt),
         ("showcase", crate::showcase_scene::page),
         ("showcase-db", crate::showcase_scene::database),
@@ -54,8 +55,17 @@ fn all_scenes() -> Vec<(&'static str, fn(&mut AppState))> {
         ("update-ready", update_ready),
         ("whats-new", whats_new),
         ("images", crate::image_blocks::scene::page),
+        ("images-wide", crate::image_blocks::scene::wide),
         ("image-viewer", crate::image_blocks::scene::viewer),
         ("files", crate::file_blocks::scene::page),
+        ("toc", crate::toc_scene::install),
+        ("cover", crate::covers::scene::cover),
+        ("cover-hover", crate::covers::scene::cover_hover),
+        ("cover-picker", crate::covers::scene::cover_picker),
+        ("cover-reposition", crate::covers::scene::cover_reposition),
+        ("cover-add", crate::covers::scene::cover_add),
+        ("full-width", crate::page_scene::full_width),
+        ("page-menu", crate::page_scene::page_menu),
     ];
     scenes.extend_from_slice(crate::db::views_scene::SCENES);
     scenes

@@ -204,12 +204,21 @@ pub(crate) fn accept_slash(mut state: EditorMut<'_>, index: usize, now: f64) {
     state.editor.slash = None;
     let place = caret_place(&state);
     state.editor.note_activity(format!("Chose \"{}\" in the slash menu{place}", command.kind));
-    if matches!(command.kind, "image" | "file") {
+    if matches!(command.kind, "image" | "file" | "video" | "audio") {
         let action = actions::create_media_block(state.records, &state.env.ctx, &menu.block, menu.start..menu.end, command.kind);
         run(&mut state, action, true, now);
         return;
     }
     if command.kind == "table" { table_slash::create(state, &menu, &body, now); return; }
+    if let Some(count) = command.kind.strip_prefix("columns_").and_then(|n| n.parse::<usize>().ok()) {
+        if menu.start != 0 || menu.end != body.len() {
+            state.editor.effects.push(EditorEffect::Toast("Insert columns from an empty block".into()));
+            return;
+        }
+        let action = actions::create_columns(state.records, &state.env.ctx, &menu.block, count);
+        run(&mut state, action, true, now);
+        return;
+    }
     if menu.start == 0 && menu.end == body.len() {
         let action = actions::slash_replace(
             state.records,
@@ -629,7 +638,7 @@ pub(crate) fn key(mut state: EditorMut<'_>, ev: &KeyEvent, now: f64) -> bool {
                 crate::table::enter_table(state.reborrow(), &table);
             }
             Key::Enter if !state.env.read_only && ids.len() == 1
-                && state.records.block(&ids[0]).is_some_and(|b| matches!(b.block_type(), "image" | "file" | "pdf" | "embed")) => {
+                && state.records.block(&ids[0]).is_some_and(|b| matches!(b.block_type(), "image" | "file" | "pdf" | "video" | "audio" | "embed")) => {
                 let action = crate::gutter::insert_after_action(state.records, &state.env.ctx, &ids[0]).map(|(action, _)| action);
                 run(&mut state, action, true, now);
             }

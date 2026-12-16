@@ -8,8 +8,10 @@ mod notion_icons;
 mod input;
 mod mention;
 mod menus;
+mod page_width;
 mod render;
 mod table;
+pub use page_width::{page_content_width, page_is_full_width};
 
 pub struct EditorEnv<'a> {
     pub ctx: &'a EditContext,
@@ -110,24 +112,25 @@ impl EditorMut<'_> {
             ));
             return;
         }
-        let image_only = self
+        let block_kind = self
             .records
             .block(block)
-            .is_some_and(|b| b.block_type() == "image");
+            .map(|b| b.block_type().to_owned());
         let extension = path
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if image_only
-            && !matches!(
-                extension.as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp" | "tif" | "tiff"
-            )
+        let allowed = match block_kind.as_deref() {
+            Some("image") => Some((render::file_view::IMAGE_EXTENSIONS, "Choose an image for an image block")),
+            Some("video") => Some((render::file_view::VIDEO_EXTENSIONS, "Choose a video for a video block")),
+            Some("audio") => Some((render::file_view::AUDIO_EXTENSIONS, "Choose an audio file for an audio block")),
+            _ => None,
+        };
+        if let Some((extensions, message)) = allowed
+            && !extensions.contains(&extension.as_str())
         {
-            self.editor.effects.push(EditorEffect::Toast(
-                "Choose an image for an image block".into(),
-            ));
+            self.editor.effects.push(EditorEffect::Toast(message.into()));
             return;
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -203,6 +206,11 @@ pub enum EditorEffect {
     OpenFile {
         block_id: String,
     },
+    /// A file chosen as the page's cover (the host uploads it and sets `page_cover`).
+    UploadCover {
+        page_id: String,
+        path: PathBuf,
+    },
     Toast(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,6 +238,14 @@ pub enum HostImage {
 }
 /// Loads an image block's picture: (state, block id, source, drawn width in points).
 pub type ImageHook<S> = fn(&S, &str, &str, f32) -> HostImage;
+/// Loads a page cover or gallery thumbnail: (state, owner, source, decode side in points).
+/// `owner` is the page id for a page cover, or [`COVER_GALLERY_OWNER`] for gallery thumbnails.
+pub type CoverHook<S> = fn(&S, &str, &str, f32) -> HostImage;
+/// The `owner` passed to [`CoverHook`] for cover-picker gallery thumbnails.
+pub const COVER_GALLERY_OWNER: &str = render::cover_view::GALLERY_OWNER;
+/// The decode side in points the cover picker asks gallery thumbnails for.
+pub const COVER_THUMB_SIDE: f32 = render::cover_view::THUMB_SIDE;
+pub use render::cover_view::{GalleryItem, GALLERY as COVER_GALLERY, cover_height, cover_position};
 
 /// A file's name from its source (`attachment:<id>:<name>` or a URL's last segment).
 pub use render::file_view::name_of as file_name_of;
@@ -259,6 +275,8 @@ pub struct EditorHooks<S> {
     /// PDF and file blocks (`pdf`, `file`): whether the host is opening the file; without it
     /// they draw as a card too.
     pub file: Option<FileHook<S>>,
+    /// Page covers (`format.page_cover`) and the cover picker's gallery thumbnails.
+    pub cover: Option<CoverHook<S>>,
     /// The host mounts the ⋮⋮ block menu at its root through
     /// [`Editor::block_menu_overlay`] (so a clipping page panel doesn't cut it); the editor
     /// then leaves it out of its own view.
@@ -266,7 +284,7 @@ pub struct EditorHooks<S> {
 }
 impl<S> Default for EditorHooks<S> {
     fn default() -> Self {
-        Self { embed: None, properties: None, icon: None, image: None, file: None, menus_at_root: false }
+        Self { embed: None, properties: None, icon: None, image: None, file: None, cover: None, menus_at_root: false }
     }
 }
 impl<S> Clone for EditorHooks<S> {
@@ -297,7 +315,13 @@ pub struct Editor {
     effects: Vec<EditorEffect>,
     scroll_y: std::rc::Rc<std::cell::Cell<f32>>,
     pending_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    /// A block to reveal after layout on the next poll (table of contents), with retries.
+    pending_scroll_to: std::rc::Rc<std::cell::RefCell<Option<(String, u8)>>>,
+    /// Floating table of contents hover state and cached heading positions.
+    toc_float: std::cell::RefCell<render::toc_float::State>,
     viewport: [f32; 4],
+    /// Effective text column width (page_content_width) of the last render.
+    content_width: std::cell::Cell<f32>,
     drag_point: Option<[f32; 2]>,
     /// The selection rectangle dragged out beside the blocks, from its start to the pointer,
     /// in document coordinates (x from the editor's left, y from the top of the page).
@@ -317,6 +341,11 @@ pub struct Editor {
     code_menu: Option<String>,
     /// The open page icon picker.
     icon_picker: Option<icon::IconPicker>,
+    /// The open page cover picker, the cover reposition mode and a scene-only hover hint.
+    cover_picker: Option<render::cover_view::CoverPicker>,
+    cover_reposition: Option<render::cover_view::CoverReposition>,
+    cover_hint: bool,
+    header_hint: bool,
     focused: bool,
     pending_focus: std::rc::Rc<std::cell::Cell<bool>>,
     select_all_armed: bool,
@@ -333,6 +362,8 @@ pub struct Editor {
     table_menu: Option<table::Menu>,
     table_range: Option<table::RangeSel>,
     table_resize: Option<table::Resize>,
+    /// A gap between two columns being dragged: live widths, saved on release.
+    column_resize: Option<render::columns_view::Resize>,
     /// An image block being resized by its handles: the block, its width when the drag
     /// began and its width now.
     image_resize: Option<(String, f32, f32)>,
@@ -381,7 +412,10 @@ impl Editor {
             activity: Vec::new(),
             scroll_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             pending_scroll: std::rc::Rc::new(std::cell::Cell::new(None)),
+            pending_scroll_to: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            toc_float: std::cell::RefCell::new(render::toc_float::State::default()),
             viewport: [0.0; 4],
+            content_width: std::cell::Cell::new(notion_ui::EditorMetrics::CONTENT_MAX_WIDTH),
             drag_point: None,
             marquee: None,
             block_anchor: None,
@@ -396,6 +430,10 @@ impl Editor {
             slash: None,
             code_menu: None,
             icon_picker: None,
+            cover_picker: None,
+            cover_reposition: None,
+            cover_hint: false,
+            header_hint: false,
             focused: false,
             pending_focus: std::rc::Rc::new(std::cell::Cell::new(false)),
             select_all_armed: false,
@@ -412,6 +450,7 @@ impl Editor {
             table_menu: None,
             table_range: None,
             table_resize: None,
+            column_resize: None,
             image_resize: None,
             image_caption: None,
             table_move: None,
@@ -535,6 +574,25 @@ impl Editor {
     ) -> rune::El {
         render::view(self, records, env, pal, cx, lens, EditorHooks { embed: Some(embed), properties: Some(properties), ..EditorHooks::default() })
     }
+    /// The effective text column width of the open page in this editor's current viewport
+    /// (see [`page_content_width`]): 708 pt on a normal page, the whole viewport minus
+    /// 96 pt padding on each side for a full-width page.
+    pub fn content_max_width(&self, records: &RecordMap) -> f32 {
+        page_content_width(records, &self.page_id, self.viewport[2])
+    }
+    /// The editor's laid-out width in points (its viewport), for clamping media widths.
+    pub fn viewport_width(&self) -> f32 {
+        self.viewport[2]
+    }
+    /// Headless scenes: seed the editor's viewport before the first layout pass, so
+    /// viewport-relative sizes (covers, wide and full-width images) are right on frame 0.
+    pub fn set_viewport_for_scene(&mut self, viewport: [f32; 4]) {
+        self.viewport = viewport;
+    }
+    /// The effective content width used by the last render (cached for drag probing).
+    pub fn content_width(&self) -> f32 {
+        self.content_width.get()
+    }
     /// The page view with every host renderer in [`EditorHooks`].
     pub fn view_with_hooks<S: 'static>(
         &self,
@@ -574,6 +632,26 @@ impl Editor {
             }
         }
     }
+    /// Headless scenes: the page cover's hover controls visible ("Change cover" | "Reposition").
+    pub fn cover_controls_for_scene(&mut self) {
+        self.cover_hint = true;
+    }
+    /// Headless scenes: the cover picker open on its Gallery tab.
+    pub fn cover_picker_for_scene(&mut self) {
+        self.cover_hint = true;
+        self.cover_picker = Some(render::cover_view::CoverPicker::new());
+        self.cover_reposition = None;
+    }
+    /// Headless scenes: the reposition mode active ("Save position" | "Cancel", hint pill).
+    pub fn cover_reposition_for_scene(&mut self) {
+        self.cover_hint = true;
+        self.cover_picker = None;
+        self.cover_reposition = Some(render::cover_view::CoverReposition::new());
+    }
+    /// Headless scenes: the title header's hover controls ("Add icon", "Add cover") visible.
+    pub fn header_controls_for_scene(&mut self) {
+        self.header_hint = true;
+    }
     /// Headless scenes: show the slash menu on `block` with nothing typed yet.
     pub fn open_slash_for_scene(&mut self, block: &str) {
         self.slash = Some(menus::Slash { block: block.into(), start: 0, end: 0, query: String::new(), selected: 0 });
@@ -603,6 +681,11 @@ impl Editor {
         self.scroll_y.set(y);
         self.pending_scroll.set(Some(y));
     }
+    /// Scroll the page so block `id`'s text sits near the top (about 80 pt below the
+    /// viewport edge), applied once layout has the row (the host poll drives it).
+    pub fn scroll_to_block(&mut self, id: &str) {
+        *self.pending_scroll_to.borrow_mut() = Some((id.to_owned(), 0));
+    }
     /// Re-apply the remembered scroll offset when the page view mounts again (e.g. its
     /// tab becomes active), instead of the fresh scroller's top.
     pub fn restore_scroll(&self) {
@@ -622,6 +705,7 @@ impl Editor {
         lens: fn(&mut S) -> EditorMut<'_>,
     ) -> bool {
         render::find::poll_reveal(self, tx, lens);
+        render::toc_view::poll_scroll(self, tx, lens);
         let Some([x, y]) = self.drag_point else {
             return false;
         };
@@ -651,7 +735,7 @@ impl Editor {
             self.marquee = Some((start, end));
             render::select_marquee(tx, key, lens);
         } else if let Some(drag) = &self.block_drag {
-            render::pick_block(tx, key, point, drag.source.clone(), lens, self.viewport);
+            render::pick_block(tx, key, point, drag.source.clone(), lens, self.viewport, self.content_width.get());
         } else {
             render::pick_drag(tx, key, point, lens);
         }
@@ -690,7 +774,8 @@ impl Editor {
                 && (op.args.get("type").is_some()
                     || op.args.get("parent_id").is_some()
                     || op.args.get("alive").is_some()
-                    || op.args.get("list_format").is_some()))
+                    || op.args.get("list_format").is_some()
+                    || op.args.get("column_ratio").is_some()))
             {
                 self.dirty_structure.set(true);
             }
