@@ -221,24 +221,41 @@ fn icon_of(value: &Value) -> Option<String> {
     value["format"]["page_icon"].as_str().map(str::to_owned)
 }
 
-/// Parent titles, closest first, joined with " / ".
+/// Parent page and database titles, closest first, joined with " / ".
+/// Layout blocks (columns, callouts, toggles, …) are skipped, and database
+/// rows continue through their collection to the database block.
 fn breadcrumb_of(s: &AppState, id: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    let mut current = s
-        .records
-        .get("block", id)
-        .and_then(|record| record.value["parent_id"].as_str().map(str::to_owned));
+    let mut current = parent_block(s, &s.records.get("block", id)?.value);
     let mut guard = 0;
     while let Some(parent_id) = current
-        && guard < 8
+        && guard < 32
     {
         guard += 1;
-        let parent = s.records.get("block", &parent_id)?;
-        let title = title_of(&parent.value);
-        if !title.is_empty() {
-            parts.push(title);
+        let Some(parent) = s.records.get("block", &parent_id) else { break };
+        let value = &parent.value;
+        if matches!(value["type"].as_str(), Some("page" | "collection_view" | "collection_view_page")) {
+            let title = crate::db::collection_id(&s.records, &parent_id)
+                .and_then(|collection| s.records.get("collection", &collection))
+                .map(|collection| notion_model::Collection(collection).name())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| title_of(value));
+            if !title.is_empty() {
+                parts.push(title);
+            }
         }
-        current = parent.value["parent_id"].as_str().map(str::to_owned);
+        current = parent_block(s, value);
     }
     if parts.is_empty() { None } else { Some(parts.join(" / ")) }
+}
+
+/// The parent block of a block record, resolving a collection parent to its
+/// database block.
+fn parent_block(s: &AppState, value: &Value) -> Option<String> {
+    let parent = value["parent_id"].as_str()?;
+    match value["parent_table"].as_str() {
+        Some("collection") => s.records.get("collection", parent)?.value["parent_id"].as_str().map(str::to_owned),
+        None | Some("block") => Some(parent.to_owned()),
+        _ => None,
+    }
 }

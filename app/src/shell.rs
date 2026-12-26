@@ -308,16 +308,20 @@ fn breadcrumb_chain_with_origin(s: &AppState, id: &str, origin: Option<&str>) ->
         if !visited.insert(block_id.clone()) || visited.len() > 20 { break; }
         let Some(record) = s.records.get("block", &block_id) else { break };
         let kind = record.value["type"].as_str().unwrap_or_default().to_owned();
-        let title = if matches!(kind.as_str(), "collection_view" | "collection_view_page") {
-            crate::db::collection_id(&s.records, &block_id)
-                .and_then(|collection| s.records.get("collection", &collection))
-                .map(|collection| notion_model::Collection(collection).name())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| s.records.display_title(&block_id))
-        } else {
-            s.records.display_title(&block_id)
-        };
-        chain.push((block_id.clone(), if title.is_empty() { "New page".into() } else { title }));
+        // Layout containers (columns, callouts, toggles, …) are walked through
+        // but never shown: Notion lists only pages and databases.
+        if block_id == id || matches!(kind.as_str(), "page" | "collection_view" | "collection_view_page") {
+            let title = if matches!(kind.as_str(), "collection_view" | "collection_view_page") {
+                crate::db::collection_id(&s.records, &block_id)
+                    .and_then(|collection| s.records.get("collection", &collection))
+                    .map(|collection| notion_model::Collection(collection).name())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| s.records.display_title(&block_id))
+            } else {
+                s.records.display_title(&block_id)
+            };
+            chain.push((block_id.clone(), if title.is_empty() { "New page".into() } else { title }));
+        }
         let parent_table = record.value["parent_table"].as_str();
         let parent = record.value["parent_id"].as_str();
         current = if parent_table == Some("collection") {

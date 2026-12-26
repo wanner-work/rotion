@@ -875,3 +875,48 @@ fn locked_page_editor_ignores_paste() {
     let text = rt.state.records.block("b-intro").unwrap().crdt().unwrap().visible_text();
     assert_eq!(text, "Hello", "a locked page ignores edits");
 }
+
+/// A page inside columns, callouts or toggles: only real pages in the path.
+fn install_nested_subpage(s: &mut AppState, layout: &[(&str, &str)]) {
+    let mut insert = |id: &str, kind: &str, parent: &str, title: &str| {
+        s.records.insert(notion_model::Pointer::block(id, "space-1"), notion_model::Record::new(serde_json::json!({
+            "id": id, "type": kind, "alive": true, "version": 1, "space_id": "space-1",
+            "parent_id": parent, "parent_table": "block", "properties": {"title": [[title]]},
+        }), None));
+    };
+    let mut parent = "page-home";
+    for &(id, kind) in layout {
+        insert(id, kind, parent, "Layout text");
+        parent = id;
+    }
+    insert("page-nested", "page", parent, "D1OSCUR3S");
+}
+
+#[test]
+fn breadcrumb_skips_layout_blocks_around_nested_pages() {
+    for layout in [
+        &[("lay-cols", "column_list"), ("lay-col", "column")][..],
+        &[("lay-callout", "callout")][..],
+        &[("lay-toggle", "toggle"), ("lay-cols", "column_list"), ("lay-col", "column")][..],
+    ] {
+        let mut s = AppState::new();
+        scene::install_world(&mut s);
+        install_nested_subpage(&mut s, layout);
+        let chain = shell::breadcrumb_chain(&s, "page-nested");
+        assert_eq!(chain, vec![("page-home".into(), "Home".into()), ("page-nested".into(), "D1OSCUR3S".into())], "{layout:?}");
+    }
+}
+
+#[test]
+fn quick_find_path_skips_layout_blocks_and_follows_database_rows() {
+    let mut s = AppState::new();
+    scene::install_world(&mut s);
+    install_nested_subpage(&mut s, &[("lay-toggle", "toggle"), ("lay-cols", "column_list"), ("lay-col", "column")]);
+    let hit = crate::quick_find::local_hits(&s, "D1OSCUR3S").into_iter().find(|hit| hit.page_id == "page-nested").unwrap();
+    assert_eq!(hit.breadcrumb.as_deref(), Some("Home"));
+
+    let row_title = s.records.display_title("row-1");
+    let row = crate::quick_find::local_hits(&s, &row_title).into_iter().find(|hit| hit.page_id == "row-1").unwrap();
+    let path = row.breadcrumb.expect("database row path");
+    assert!(path.starts_with("Tasks"), "{path}");
+}
