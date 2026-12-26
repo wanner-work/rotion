@@ -35,9 +35,19 @@ pub struct Drag {
     pub entered: f64,
 }
 
+/// A press on a row that has not moved past the drag threshold yet.
+#[derive(Clone, Debug)]
+pub struct Press {
+    pub source: SidebarRow,
+    pub kind: SectionKind,
+}
+
+const DRAG_THRESHOLD: f32 = 5.0;
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub drag: Option<Drag>,
+    pub press: Option<Press>,
     pub viewport: [f32; 4],
     pub scroll: Rc<Cell<f32>>,
     pub undo: Option<Vec<Operation>>,
@@ -184,9 +194,10 @@ pub fn drag_surface(row: El, s: &AppState, item: &SidebarRow, kind: SectionKind)
     } else {
         rune::Cursor::Pointer
     })
-    .drag_threshold(5.0)
+    .drag_threshold(DRAG_THRESHOLD)
     .on_drag(move |s: &mut AppState, event, tx| {
         if event.cancelled() {
+            s.sidebar.dnd.press = None;
             s.sidebar.dnd.drag = None;
             tx.instant();
             return;
@@ -197,17 +208,30 @@ pub fn drag_surface(row: El, s: &AppState, item: &SidebarRow, kind: SectionKind)
                     return;
                 }
                 s.row_menu = None;
-                s.sidebar.dnd.drag = Some(Drag {
+                s.sidebar.dnd.drag = None;
+                s.sidebar.dnd.press = Some(Press {
                     source: source.clone(),
                     kind,
-                    point: event.window_point(),
-                    target: None,
-                    entered: tx.clock(),
                 });
                 tx.focus("sidebar-scroll", false);
                 tx.instant();
             }
             rune::Phase::Move => {
+                if s.sidebar.dnd.drag.is_none() {
+                    if event.dx.hypot(event.dy) <= DRAG_THRESHOLD {
+                        return;
+                    }
+                    let Some(press) = s.sidebar.dnd.press.take() else {
+                        return;
+                    };
+                    s.sidebar.dnd.drag = Some(Drag {
+                        source: press.source,
+                        kind: press.kind,
+                        point: event.window_point(),
+                        target: None,
+                        entered: tx.clock(),
+                    });
+                }
                 if let Some(drag) = &mut s.sidebar.dnd.drag {
                     drag.point = event.window_point();
                 }
@@ -216,6 +240,7 @@ pub fn drag_surface(row: El, s: &AppState, item: &SidebarRow, kind: SectionKind)
                 tx.instant();
             }
             rune::Phase::Up => {
+                s.sidebar.dnd.press = None;
                 // Re-pick at release rather than trusting the previous move's target.
                 if let Some(drag) = &mut s.sidebar.dnd.drag {
                     drag.point = event.window_point();
@@ -313,13 +338,16 @@ fn pick_with(s: &AppState, tx: &mut Tx, release: bool) {
 }
 
 pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    if s.sidebar_hidden || s.workspace_menu || s.quick_find.open {
+        s.sidebar.dnd.press = None;
+        if s.sidebar.dnd.drag.is_some() {
+            s.sidebar.dnd.drag = None;
+            return true;
+        }
+    }
     let Some(drag) = s.sidebar.dnd.drag.clone() else {
         return false;
     };
-    if s.sidebar_hidden || s.workspace_menu || s.quick_find.open {
-        s.sidebar.dnd.drag = None;
-        return true;
-    }
     if let Some(target) = &drag.target {
         if target.side == Side::Inside && now - drag.entered > 0.65 {
             if let Some(row) = &target.row {
@@ -725,11 +753,40 @@ mod tests {
         let mut rt = runtime();
         let (x, y) = rt.find("sb-Private-page-page-notes").unwrap();
         rt.pointer_down(x, y);
+        rt.frame(0.05);
+        assert!(rt.state.sidebar.dnd.drag.is_none());
+        assert!(rt.find("sidebar-drag-preview").is_none());
         rt.pointer_up(x, y);
         rt.frame(0.1);
         assert_eq!(rt.state.current_page(), Some("page-notes"));
         assert!(rt.state.sidebar.dnd.drag.is_none());
+        assert!(rt.state.sidebar.dnd.press.is_none());
         assert!(rt.state.sidebar.dnd.pending.is_empty());
+    }
+
+    #[test]
+    fn drag_state_starts_only_past_the_threshold() {
+        let mut rt = runtime();
+        let (x, y) = rt.find("sb-Private-page-page-notes").unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.05);
+        assert!(rt.state.sidebar.dnd.drag.is_none());
+        assert!(rt.find("sidebar-drag-preview").is_none());
+        // Movement below the drag threshold stays a press.
+        rt.pointer_move(x + 2.0, y + 2.0);
+        rt.frame(0.1);
+        assert!(rt.state.sidebar.dnd.drag.is_none());
+        assert!(rt.find("sidebar-drag-preview").is_none());
+        // Crossing the threshold starts the drag and shows the ghost.
+        rt.pointer_move(x + 12.0, y);
+        rt.frame(0.2);
+        assert!(rt.state.sidebar.dnd.drag.is_some());
+        assert!(rt.find("sidebar-drag-preview").is_some());
+        rt.pointer_up(x + 12.0, y);
+        rt.frame(0.3);
+        assert!(rt.state.sidebar.dnd.drag.is_none());
+        assert!(rt.state.sidebar.dnd.press.is_none());
+        assert!(rt.find("sidebar-drag-preview").is_none());
     }
 
     #[test]
