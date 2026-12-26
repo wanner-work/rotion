@@ -221,7 +221,11 @@ pub(crate) fn matches(query: &str) -> Vec<Command> {
                 .split_whitespace()
                 .chain(command.aliases.split_whitespace())
                 .collect();
-            let rank = if title == query {
+            // A bare number ("/2") means the heading level first: "Heading 2" and
+            // "Toggle heading 2" end with it, ahead of "2 columns".
+            let level = query.chars().all(|c| c.is_ascii_digit())
+                && title.split_whitespace().last() == Some(query.as_str());
+            let rank = if title == query || level {
                 0
             } else if title.starts_with(&query) {
                 1
@@ -321,6 +325,15 @@ mod tests {
         assert_eq!(matches("").len(), COMMANDS.len());
         assert!(!matches("toggle h").is_empty());
         assert!(matches("zzzz").is_empty());
+    }
+    #[test]
+    fn numbers_suggest_headings_before_columns() {
+        let kinds = |q| matches(q).iter().map(|c| c.kind).collect::<Vec<_>>();
+        assert_eq!(kinds("1")[..2], ["header", "toggle_header"]);
+        assert_eq!(kinds("2")[..3], ["sub_header", "toggle_sub_header", "columns_2"]);
+        assert_eq!(kinds("3")[..3], ["sub_sub_header", "toggle_sub_sub_header", "columns_3"]);
+        assert_eq!(kinds("4")[..3], ["header_4", "toggle_header_4", "columns_4"]);
+        assert_eq!(kinds("5")[0], "columns_5");
     }
     #[test]
     fn toolbar_names_the_actual_block() {
