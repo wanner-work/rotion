@@ -76,7 +76,8 @@ impl SyncEngine {
         self.disconnect();
         self.client = Some(client.clone());
         self.worker = Some(ApiWorker::with_waker(client.clone(), 4, waker.clone()));
-        self.pump = Some(Pump::new(store, client, waker));
+        // A live snapshot (crate::live) never writes to Notion.
+        self.pump = (!crate::live::active()).then(|| Pump::new(store, client, waker));
     }
 
     /// Tears the previous session's plumbing down off the UI thread

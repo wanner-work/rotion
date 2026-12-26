@@ -18,6 +18,7 @@ mod fonts;
 mod fuzzy;
 mod icon_view;
 mod image_blocks;
+mod live;
 mod loading;
 mod move_prompt;
 mod page_find;
@@ -195,6 +196,7 @@ fn main() {
     // never before.
     let handle = app.handle();
     windows::set_main_app(handle.clone());
+    let app = app.settle_ready(std::time::Duration::from_secs(90), live::ready);
     app.on_ready(move |window| {
         windows::set_main_window(window.clone());
         handle.update(|s: &mut AppState, tx: &mut Tx| {
@@ -255,6 +257,7 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed |= sync_progress::poll(s, now, tx);
     changed |= sidebar_dnd::poll(s, now, tx);
     changed |= updater::poll(s, now, tx);
+    changed |= live::poll(s, tx);
     changed
 }
 

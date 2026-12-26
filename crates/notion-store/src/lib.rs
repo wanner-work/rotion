@@ -60,6 +60,10 @@ pub enum Error {
 
 /// The application-support data directory: ~/Library/Application Support/com.wanner.rotion.
 pub fn data_dir() -> Option<PathBuf> {
+    // Headless live snapshots run on a copy of the data (app/src/live.rs).
+    if let Some(dir) = std::env::var_os("ROTION_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     ProjectDirs::from("com", "wanner", "rotion").map(|dirs| dirs.data_dir().to_path_buf())
 }
 

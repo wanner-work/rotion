@@ -219,6 +219,11 @@ impl ImageBlocks {
         })
     }
 
+    /// Whether a picture is still downloading or decoding (live snapshots wait for it).
+    pub fn busy(&self) -> bool {
+        self.entries.borrow().values().any(|entry| matches!(entry.status, Status::Pending | Status::Decoding(_)))
+    }
+
     /// Applies finished downloads and decodes; true when a picture changed.
     pub fn poll(&self) -> bool {
         let mut changed = false;

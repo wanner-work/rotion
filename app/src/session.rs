@@ -67,7 +67,11 @@ impl AppState {
             .name("notion-startup".into())
             .spawn(move || {
                 crate::fonts::prepare_editor_fonts();
-                match keychain::load_session() {
+                let stored = match crate::live::session() {
+                    Some(live) => live.map(Some).map_err(|e| notion_api::Error::Keychain(e)),
+                    None => keychain::load_session(),
+                };
+                match stored {
                     // Straight on to the store in this thread: no round trip through the UI
                     // thread, and no keychain write for a session that is already stored.
                     Ok(Some(session)) => {
@@ -230,6 +234,7 @@ impl AppState {
         // instead of at the top and then jumping down.
         self.restore_active_scroll(tx);
         self.open_current_page(tx);
+        crate::live::open(self, tx);
         tx.instant();
     }
 
