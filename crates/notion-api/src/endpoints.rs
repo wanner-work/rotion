@@ -189,6 +189,20 @@ impl Client {
         self.follow_fanout(response, &headers)
     }
 
+    /// The image URL of a workspace's custom emoji (record `custom_emoji`, field `url`),
+    /// referenced as `notion://custom_emoji/<space_id>/<emoji_id>` in icons.
+    /// `None` when the record is missing or has no URL.
+    pub fn custom_emoji_url(&self, space_id: &str, emoji_id: &str) -> Result<Option<String>, Error> {
+        let request = SyncRecordRequest::new("custom_emoji", emoji_id, Some(space_id.to_owned()), -1);
+        let response = self.sync_record_values_for_space(space_id, &[request])?;
+        Ok(response["recordMap"]["custom_emoji"]
+            .get(emoji_id)
+            .and_then(record_value)
+            .and_then(|value| value["url"].as_str())
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned))
+    }
+
     /// Follows the 'fanoutData' array of an empty syncRecordValues response.
     /// Each entry carries the next request body and extra headers (at least
     /// 'x-notion-cell'); responses merge into one recordMap.

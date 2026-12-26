@@ -19,7 +19,26 @@ enum IconKind<'a> {
     Url,
     Builtin,
     Attachment,
+    /// A workspace's custom emoji: `notion://custom_emoji/<space_id>/<emoji_id>`.
+    CustomEmoji,
     None,
+}
+
+const CUSTOM_EMOJI: &str = "notion://custom_emoji/";
+
+/// `notion://custom_emoji/<space_id>/<emoji_id>` → (space, emoji).
+fn custom_emoji(icon: &str) -> Option<(&str, &str)> {
+    let (space, emoji) = icon.strip_prefix(CUSTOM_EMOJI)?.split_once('/')?;
+    let id = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    (id(space) && id(emoji)).then_some((space, emoji))
+}
+
+/// Whether `icon` is drawn as an image (and not as emoji text).
+pub(crate) fn is_image(icon: &str) -> bool {
+    matches!(
+        classify(Some(icon)),
+        IconKind::Url | IconKind::Builtin | IconKind::Attachment | IconKind::CustomEmoji
+    ) || icon.starts_with("notion://")
 }
 
 fn classify(icon: Option<&str>) -> IconKind<'_> {
@@ -32,6 +51,8 @@ fn classify(icon: Option<&str>) -> IconKind<'_> {
         IconKind::Builtin
     } else if icon.starts_with("attachment:") {
         IconKind::Attachment
+    } else if custom_emoji(icon).is_some() {
+        IconKind::CustomEmoji
     } else if icon.chars().any(|c| (c as u32) >= 0x2000) && !icon.chars().any(char::is_whitespace) {
         IconKind::Emoji(icon)
     } else {
@@ -299,22 +320,29 @@ fn fetch(agent: &ureq::Agent, task: &Task) -> Option<Vec<u8>> {
             return Some(bytes);
         }
     }
-    let url = if needs_signature(&task.url) {
-        let req = notion_api::bodies::signed_file_url_request(
-            &task.url,
-            &task.table,
-            &task.id,
-            &task.space,
-        );
+    // A custom emoji resolves to its record's image, signed against that record.
+    let (source, table, id, space) = match custom_emoji(&task.url) {
+        Some((space, emoji)) => (
+            task.client.custom_emoji_url(space, emoji).ok().flatten()?,
+            "custom_emoji",
+            emoji,
+            space,
+        ),
+        None => (task.url.clone(), task.table.as_str(), task.id.as_str(), task.space.as_str()),
+    };
+    let url = if needs_signature(&source) {
+        let req = notion_api::bodies::signed_file_url_request(&source, table, id, space);
         let response = task
             .client
-            .get_signed_file_urls_for_space(&task.space, &[req])
+            .get_signed_file_urls_for_space(space, &[req])
             .ok()?;
         signed_url(&response)?.to_owned()
-    } else if task.url.starts_with("/icons/") {
-        format!("https://www.notion.so{}", task.url)
+    } else if source.starts_with("/icons/") {
+        format!("https://www.notion.so{source}")
+    } else if source.starts_with("https://") || source.starts_with("http://") {
+        source
     } else {
-        task.url.clone()
+        return None;
     };
     let mut request = agent.get(&url);
     // Notion's file host wants the session's cookies with its signed URLs (only Notion's hosts get them).
@@ -346,7 +374,7 @@ fn rendered(s: &AppState, icon: &str, table: &str, id: &str, space: &str, size: 
 /// An image page icon for the editor (`notion_editor::EditorHooks::icon`): `None` while it
 /// loads or when `icon` is not an image.
 pub fn editor_image(s: &AppState, icon: &str, block_id: &str, size: f32, dark: bool) -> Option<El> {
-    if !matches!(classify(Some(icon)), IconKind::Url | IconKind::Builtin | IconKind::Attachment) {
+    if !matches!(classify(Some(icon)), IconKind::Url | IconKind::Builtin | IconKind::Attachment | IconKind::CustomEmoji) {
         return None;
     }
     let space = s
@@ -380,7 +408,7 @@ pub fn record(
 ) -> El {
     let content = match classify(icon) {
         IconKind::Emoji(icon) => text(icon.to_owned()).font(T::CHROME),
-        IconKind::Url | IconKind::Builtin | IconKind::Attachment => rendered(
+        IconKind::Url | IconKind::Builtin | IconKind::Attachment | IconKind::CustomEmoji => rendered(
             s,
             &themed(icon.unwrap_or_default(), pal.dark),
             table,
@@ -449,7 +477,7 @@ fn badge(
     };
     let content = match classify(icon) {
         IconKind::Emoji(icon) => text(icon.to_owned()).font(T::CHROME),
-        IconKind::Url | IconKind::Builtin | IconKind::Attachment => rendered(
+        IconKind::Url | IconKind::Builtin | IconKind::Attachment | IconKind::CustomEmoji => rendered(
             s,
             icon.unwrap_or_default(),
             table,
@@ -478,6 +506,14 @@ mod tests {
         assert_eq!(classify(Some("https://example.com/a.png")), IconKind::Url);
         assert_eq!(classify(Some("/icons/music_gray.svg")), IconKind::Builtin);
         assert_eq!(classify(Some("attachment:id:name")), IconKind::Attachment);
+        let custom = "notion://custom_emoji/0dd972c4-057d-413e-abaa-dfb4a161d119/18fb710a-2ac4-80e3-88d7-007a9c6ce4a4";
+        assert_eq!(classify(Some(custom)), IconKind::CustomEmoji);
+        assert_eq!(
+            custom_emoji(custom),
+            Some(("0dd972c4-057d-413e-abaa-dfb4a161d119", "18fb710a-2ac4-80e3-88d7-007a9c6ce4a4"))
+        );
+        assert_eq!(classify(Some("notion://custom_emoji/a/../b")), IconKind::None);
+        assert!(is_image(custom) && is_image("notion://unknown/x") && !is_image("🌻"));
         assert_eq!(classify(Some("unexpected")), IconKind::None);
         assert_eq!(classify(Some("")), IconKind::None);
     }

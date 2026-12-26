@@ -437,6 +437,17 @@ fn signed_file_urls_posts_urls_array() {
 }
 
 #[test]
+fn custom_emoji_url_reads_the_record() {
+    let (c, t) = client();
+    t.push_json(200, json!({"recordMap": {"custom_emoji": {"e-1": {"value": {"value": {"id": "e-1", "url": "https://x/e.png"}, "role": "reader"}}}}}));
+    assert_eq!(c.custom_emoji_url("space-2", "e-1").unwrap().as_deref(), Some("https://x/e.png"));
+    let body = fake::body_of(&t.seen_at(0));
+    assert_eq!(body["requests"][0]["pointer"], json!({"table": "custom_emoji", "id": "e-1", "spaceId": "space-2"}));
+    t.push_json(200, json!({"recordMap": {}}));
+    assert_eq!(c.custom_emoji_url("space-2", "e-2").unwrap(), None);
+}
+
+#[test]
 fn per_space_calls_override_active_space_without_mutating_it() {
     let (c, t) = client();
     t.push_json(200, json!({"recordMap": {}, "fanoutData": [{"headers": {"x-notion-cell": "cell-2"}, "request": {"requests": []}}]}));

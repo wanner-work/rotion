@@ -38,6 +38,14 @@ fn sections_group_like_notion_and_filter_by_name() {
 }
 
 #[test]
+fn custom_emoji_icon_is_an_image_not_text() {
+    let custom = "notion://custom_emoji/0dd972c4-057d-413e-abaa-dfb4a161d119/18fb710a-2ac4-80e3-88d7-007a9c6ce4a4";
+    assert!(crate::icon::is_image(custom) && !crate::icon::is_emoji(custom));
+    let rt = with_icon(custom);
+    assert!(rt.find("page-icon").is_some());
+}
+
+#[test]
 fn add_icon_sets_a_random_emoji() {
     let mut rt = Runtime::new(state(), view, (1000.0, 800.0), Env::new(false, 1.0));
     rt.frame(0.0);

@@ -108,7 +108,13 @@ pub(crate) fn is_emoji(icon: &str) -> bool {
     !icon.is_empty() && !is_image(icon)
 }
 pub(crate) fn is_image(icon: &str) -> bool {
-    icon.starts_with("http://") || icon.starts_with("https://") || icon.starts_with('/') || icon.starts_with("attachment:")
+    // `notion://custom_emoji/<space>/<emoji>`: a workspace's custom emoji, an image the host
+    // resolves (any other `notion://` reference also stays out of the text).
+    icon.starts_with("http://")
+        || icon.starts_with("https://")
+        || icon.starts_with('/')
+        || icon.starts_with("attachment:")
+        || icon.starts_with("notion://")
 }
 
 /// One titled group of the picker grid.

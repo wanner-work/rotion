@@ -167,11 +167,7 @@ fn rich_text(value: &serde_json::Value) -> Option<String> {
 /// The 78 pt database page icon, emoji or Notion image/icon, like a regular page header.
 fn db_page_icon(s: &AppState, icon: &str, block_id: &str, pal: &'static Pal) -> El {
     const SIZE: f32 = 78.0;
-    let emoji = !icon.starts_with("https://")
-        && !icon.starts_with("http://")
-        && !icon.starts_with("/icons/")
-        && !icon.starts_with("attachment:");
-    let content = if emoji {
+    let content = if !crate::icon_view::is_image(icon) {
         text(icon.to_owned())
             .font(rune::TextStyle::new(SIZE, 400.0).lh(SIZE * 1.1))
             .color(pal.text)
