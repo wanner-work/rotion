@@ -292,7 +292,7 @@ fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
 }
 
 #[test]
-fn stored_column_widths_stay_narrow_and_wide_tables_scroll() {
+fn narrow_tables_fill_the_text_column_and_wide_tables_scroll() {
     let narrow = table_with_format(
         &[("r1", &["A", "B"]), ("r2", &["C", "D"])],
         &["ca", "cb"],
@@ -302,9 +302,11 @@ fn stored_column_widths_stay_narrow_and_wide_tables_scroll() {
     rt.frame(0.0);
     let elements = rt.elements();
     let cell = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
-    assert_eq!(cell("table-cell-r1-ca")[2], 120.0);
-    assert_eq!(cell("table-cell-r1-cb")[2], 180.0);
-    assert_eq!(cell("table-grid-table")[2], 300.0);
+    // Never narrower than the text column (708pt here): the columns stretch in proportion.
+    let grid = cell("table-grid-table")[2];
+    assert!((grid - 708.0).abs() < 0.01, "{grid}");
+    let (a, b) = (cell("table-cell-r1-ca")[2], cell("table-cell-r1-cb")[2]);
+    assert!((a / b - 120.0 / 180.0).abs() < 0.001, "{a} {b}");
 
     let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -317,16 +319,18 @@ fn stored_column_widths_stay_narrow_and_wide_tables_scroll() {
     let cell = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
     assert_eq!(cell("table-cell-r1-c0").rect[2], 120.0);
     assert_eq!(cell("table-cell-r1-c11").rect[2], 120.0);
-    assert_eq!(cell("table-grid-table").rect[2], 1440.0);
+    // The frame adds the card inset on both sides.
+    assert_eq!(cell("table-grid-table").rect[2], 1444.0);
     let scroller = cell("table-table");
     assert_eq!(scroller.scroll_axes[0], true);
     assert!(cell("table-cell-r1-c11").rect[0] + 120.0 > scroller.rect[0] + scroller.rect[2]);
 
     // A header word stays on one line instead of breaking inside the word.
     let narrow_header = table_with_format(
-        &[("r1", &["Spalte"])],
-        &["ca"],
-        json!({"table_block_column_header":true,"table_block_column_format":{"ca":{"width":60}}}),
+        // Wider than the page in total, so the 60pt column isn't stretched.
+        &[("r1", &["Spalte", ""])],
+        &["ca", "cb"],
+        json!({"table_block_column_header":true,"table_block_column_format":{"ca":{"width":60},"cb":{"width":800}}}),
     );
     let mut rt = Runtime::new(narrow_header, view, (1000.0, 800.0), Env::new(false, 1.0));
     rt.frame(0.0);
@@ -338,9 +342,29 @@ fn stored_column_widths_stay_narrow_and_wide_tables_scroll() {
 }
 
 #[test]
-fn table_draws_a_square_grid_with_grey_headers_and_normal_text() {
+fn tables_a_little_wider_than_the_column_fit_it() {
+    // Notion's default 3 × 240pt is 720pt, a little more than the 708pt column: it fits.
+    let s = table_with_format(&[("r1", &["A", "B", "C"])], &["ca", "cb", "cc"], json!({"table_block_column_format": {"ca":{"width":240},"cb":{"width":240},"cc":{"width":240}}}));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let grid = element(&rt, "table-grid-table").rect[2];
+    assert!((grid - 708.0).abs() < 0.01, "{grid}");
+    // 10% wider still scrolls at its stored widths.
+    let s = table_with_format(&[("r1", &["A", "B", "C"])], &["ca", "cb", "cc"], json!({"table_block_column_format": {"ca":{"width":260},"cb":{"width":260},"cc":{"width":260}}}));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "table-grid-table").rect[2], 780.0);
+    // The scroll bar under it shows the arrow, not the text cursor.
+    let grid = element(&rt, "table-grid-table").rect;
+    rt.pointer_move(grid[0] + 100.0, grid[1] + grid[3] + 10.0);
+    rt.frame(0.1);
+    assert_eq!(rt.cursor(), rune::Cursor::Default);
+}
+
+#[test]
+fn header_row_takes_the_database_look() {
     let s = table_with_format(
-        &[("r1", &["H1", "H2"]), ("r2", &["A", "B"])],
+        &[("r1", &["H1", "H2"]), ("r2", &["A", "B"]), ("r3", &["C", "D"])],
         &["ca", "cb"],
         json!({
             "table_block_column_header": true,
@@ -351,25 +375,60 @@ fn table_draws_a_square_grid_with_grey_headers_and_normal_text() {
     let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
     rt.frame(0.0);
     let p = notion_ui::Pal::new(false);
-    let grid = element(&rt, "table-grid-table");
-    assert_eq!(grid.radius, 0.0);
-    assert_eq!(grid.fill, p.table_card_bg);
-    assert_eq!(grid.border_color, Some(p.table_card_border));
+    // A rounded, tinted frame holds the header; the body rows sit in a rounded card inside it.
+    let frame = element(&rt, "table-grid-table");
+    assert_eq!(frame.radius, 10.0);
+    assert_eq!(frame.fill, p.table_frame_bg);
+    assert_eq!(frame.border_color, Some(p.table_frame_border));
+    assert_eq!(frame.rect[2], 708.0);
+    let card = element(&rt, "table-card-table");
+    assert_eq!(card.radius, 8.0);
+    assert_eq!(card.fill, p.table_card_bg);
+    assert_eq!(card.border_color, Some(p.table_card_border));
     let cell = |key: &str| element(&rt, key);
-    assert_eq!(cell("table-cell-r1-ca").fill, p.table_frame_bg);
-    assert_eq!(cell("table-cell-r1-cb").fill, p.table_frame_bg);
+    // Header cells line up with the body's columns and draw no lines of their own.
+    assert_eq!(cell("table-cell-r1-ca").rect[0], cell("table-cell-r2-ca").rect[0]);
+    assert_eq!(cell("table-cell-r1-cb").rect[0], cell("table-cell-r2-cb").rect[0]);
+    assert_eq!(cell("table-cell-r1-ca").rect[3], 32.0);
+    assert_eq!(cell("table-cell-r1-ca").fill.a, 0.0);
+    assert_eq!(cell("table-cell-r1-ca").border_color, None);
+    // The header column stays grey in the body, and the body has hairlines between cells.
     assert_eq!(cell("table-cell-r2-ca").fill, p.table_frame_bg);
     assert_eq!(cell("table-cell-r2-cb").fill.a, 0.0);
-    assert_eq!(cell("table-cell-r1-ca").border_color, Some(p.table_card_border));
-    assert_eq!(cell("table-cell-r1-cb").border_color, Some(p.table_card_border));
+    assert_eq!(cell("table-cell-r2-ca").border_color, Some(p.table_row_divider));
     let elements = rt.elements();
     let heading = elements.iter().find(|e| e.text.as_deref() == Some("H1")).unwrap();
-    assert_eq!(heading.text_color, Some(p.text));
+    assert_eq!(heading.text_color, Some(p.text_muted));
     let style = heading.text_style.as_ref().expect("text style");
-    assert_eq!(style.weight, 400.0);
+    assert_eq!((style.size, style.weight), (notion_ui::TextStyles::CHROME_SMALL.size, notion_ui::TextStyles::CHROME_SMALL.weight));
     let body = elements.iter().find(|e| e.text.as_deref() == Some("B")).unwrap();
     assert_eq!(body.text_color, Some(p.text));
     assert_eq!(body.text_style.as_ref().unwrap().weight, 400.0);
+}
+
+#[test]
+fn table_without_header_row_is_just_the_card() {
+    let s = table_with_format(&[("r1", &["A", "B"])], &["ca", "cb"], json!({"table_block_column_format": {"ca":{"width":200},"cb":{"width":200}}}));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let p = notion_ui::Pal::new(false);
+    let grid = element(&rt, "table-grid-table");
+    assert_eq!(grid.radius, 8.0);
+    assert_eq!(grid.fill, p.table_card_bg);
+    assert_eq!(grid.rect[2], 708.0);
+    assert!(rt.find("table-card-table").is_none());
+}
+
+#[test]
+fn resize_handle_line_is_centred_on_the_column_edge() {
+    let s = table_with_format(&[("r1", &["A", "B"]), ("r2", &["C", "D"])], &["ca", "cb"], json!({"table_block_column_header": true, "table_block_column_format": {"ca":{"width":200},"cb":{"width":200}}}));
+    let mut rt = Runtime::new(s, view, (1000.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let edge = element(&rt, "table-cell-r2-cb").rect[0];
+    for key in ["table-resize-0-ca", "table-resize-1-ca"] {
+        let strip = element(&rt, key).rect;
+        assert_eq!(strip[0] + strip[2] / 2.0, edge, "{key}");
+    }
 }
 
 #[test]
@@ -392,8 +451,9 @@ fn column_format_colors_tint_cells_and_text() {
     let elements = rt.elements();
     let ink = elements.iter().find(|e| e.text.as_deref() == Some("B")).unwrap();
     assert_eq!(ink.text_color, Some(p.notion_color("blue")));
+    // A header cell keeps the database header's muted ink on a background colour.
     let tinted = elements.iter().find(|e| e.text.as_deref() == Some("A")).unwrap();
-    assert_eq!(tinted.text_color, Some(p.text));
+    assert_eq!(tinted.text_color, Some(p.text_muted));
 }
 
 #[test]

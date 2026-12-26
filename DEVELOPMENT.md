@@ -223,9 +223,12 @@ Hovering a destructive item tints what it removes. Cells select by drag, shift-c
 and ⌘A (twice: the whole table); ⌫ clears a selection, right-click opens the cell menu.
 Keys: ⌥⌘+arrows insert, ⇧⌘+arrows move, Tab/Enter past the end add a row, Esc leaves the table
 and Enter goes back in. New tables get a header row; while editing, a floating box above the
-table toggles header row and header column. Tables always fill the page width: stored column
-widths only set proportions, a new column takes an even share without growing the total, and
-dragging a column border trades width with the neighbour. Scenes `table`, `table-no-header`,
+table toggles header row and header column. With a header row a table looks like a database:
+the header (database header font, muted) in a rounded tinted frame, the body rows in a rounded
+card inside it. A table is never narrower than the text column: narrower stored widths stretch
+in proportion, and one at most 5% wider shrinks to fit. A wider table keeps its widths and scrolls sideways under a
+scroll bar (`rune-kit`). A new column takes an even share without growing the
+total, and dragging a column border trades width with the neighbour. Scenes `table`, `table-no-header`,
 `table-wide` and `table-mixed` of `cargo run -p notion-editor --example demo` with `examples/scripts/table-*.json`
 (`hover`: insertion previews, `rail`: column menu and delete preview, `select`: drag selection
 and row drag, `corner`: table menu); tests: `cargo test -p notion-editor table`.

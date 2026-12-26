@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 rune.workspace = true
 rune-edit.workspace = true
+rune-kit.workspace = true
 notion-model.workspace = true
 notion-ui.workspace = true
 rustc-hash.workspace = true
