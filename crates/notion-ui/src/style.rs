@@ -6,7 +6,7 @@ pub const HOVER_FADE: Anim = Anim::new(Curve::tween(0.15, Easing::EASE));
 pub const PANEL_RADIUS: f32 = 10.0;
 pub const POPOVER_RADIUS: f32 = 12.0;
 pub const CONTROL_H: f32 = 28.0;
-pub const SIDEBAR_ROW_H: f32 = 28.0;
+pub const SIDEBAR_ROW_H: f32 = 26.0;
 pub const SHELL_GUTTER: f32 = 6.0;
 
 /// OpenCode's main frame edge (`--v2-elevation-raised`): no border, a 0.5 pt ring outside the

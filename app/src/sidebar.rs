@@ -10,10 +10,10 @@ use rune::{Color, Cx, El, col, row, text};
 
 const SECTION_H: f32 = 24.0;
 pub const SIDEBAR_W: f32 = 240.0;
-/// Horizontal inset of the sidebar rows from the sidebar column, left and right alike.
-/// Chosen so the row icons (gutter 6 + pad + row pl 2 + half the 22 pt icon column) centre
-/// under the traffic lights (LIGHTS_X + 7), as in opencode.
-pub const SIDEBAR_PAD: f32 = crate::titlebar::LIGHTS_X + 7.0 - notion_ui::style::SHELL_GUTTER - 2.0 - 11.0;
+/// OpenCode's sidebar end inset. The titlebar toggle also keys its centring off this value.
+pub const SIDEBAR_PAD: f32 = 3.0;
+/// OpenCode's sidebar start inset. With the shell gutter it leaves the 226 pt row pill width.
+const SIDEBAR_PAD_L: f32 = 11.0;
 
 pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> El {
     let scroll = s.sidebar.dnd.scroll.clone();
@@ -25,7 +25,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         SectionKind::Teamspaces,
         SectionKind::Private,
     ];
-    let mut list = col().w_full().gap(14.0);
+    let mut list = col().w_full().gap(10.0);
     for kind in sections {
         let rows = sidebar_tree::section_rows(&s.records, kind, view.as_ref(), &s.sidebar);
         if rows.is_empty() && kind != SectionKind::Private {
@@ -35,7 +35,8 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         if s.sidebar.dnd.drag.as_ref().and_then(|d| d.target.as_ref()).is_some_and(|t| t.row.is_none() && t.kind == kind) {
             header = header.fill(pal.accent.alpha(0.15)).radius(4.0);
         }
-        let mut section = col().w_full().child(header);
+        let section = col().w_full().gap(8.0).child(header);
+        let mut rows_col = col().w_full().gap(1.0);
         for item in &rows {
             let selected = s
                 .tabs
@@ -44,9 +45,9 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 .is_some_and(|entry| entry.location.page_id() == item.page_id);
             let mut item = item.clone();
             item.key = crate::sidebar_dnd::row_key(kind, &item);
-            section = section.child(crate::sidebar_dnd::decorate(sidebar_row_el(s, &item, selected, kind, pal), s, &item, pal));
+            rows_col = rows_col.child(crate::sidebar_dnd::decorate(sidebar_row_el(s, &item, selected, kind, pal), s, &item, pal));
         }
-        list = list.child(section);
+        list = list.child(section.child(rows_col));
     }
 
     let contents = col()
@@ -57,7 +58,8 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         .child(
             col()
                 .w_full()
-                .px(SIDEBAR_PAD)
+                .pl(SIDEBAR_PAD_L)
+                .pr(SIDEBAR_PAD)
                 .child(quick_find_row(pal)),
         )
         .child(
@@ -83,9 +85,10 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .pt(14.0)
+                .pt(16.0)
                 .pb(6.0)
-                .px(SIDEBAR_PAD)
+                .pl(SIDEBAR_PAD_L)
+                .pr(SIDEBAR_PAD)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
@@ -95,7 +98,7 @@ pub fn sidebar_view(s: &AppState, _cx: &mut Cx<AppState>, pal: &'static Pal) -> 
         )
         .child(sidebar_footer(s, pal))
         // Workspace switcher at the bottom of the sidebar; search is the first row.
-        .child(col().w_full().px(SIDEBAR_PAD).pb(8.0).child(workspace_switcher(s, pal)));
+        .child(col().w_full().pl(SIDEBAR_PAD_L).pr(SIDEBAR_PAD).pb(8.0).child(workspace_switcher(s, pal)));
 
     col()
         .key("sidebar")
@@ -118,12 +121,12 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
     row()
         .key("workspace-switcher")
         .w_full()
-        .h(32.0)
-        // Even 6 pt around the 20 pt icon: left as top and bottom.
-        .pl(6.0)
+        .h(28.0)
+        .pl(8.0)
         .pr(7.0)
         .gap(8.0)
         .center_y()
+        .hover_group()
         .fill(if s.workspace_menu {
             pal.active
         } else {
@@ -131,7 +134,7 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
         })
         .hover_fill(pal.hover)
         .hover_motion(HOVER_FADE, HOVER_FADE)
-        .radius(7.0)
+        .radius(6.0)
         .role("button")
         .label("Switch workspace")
         .focusable(true)
@@ -148,12 +151,13 @@ fn workspace_switcher(s: &AppState, pal: &'static Pal) -> El {
             &name,
             space.map(|v| v.id.as_str()).unwrap_or_default(),
             pal,
-            20.0,
+            16.0,
         ))
         .child(
             text(name)
-                .font(T::CHROME_MEDIUM)
-                .color(pal.text)
+                .font(T::CHROME)
+                .color(if s.workspace_menu { pal.text } else { pal.text_muted })
+                .group_color(pal.text)
                 .truncate()
                 .grow(1.0)
                 .shrink()
@@ -169,9 +173,9 @@ fn quick_find_row(pal: &'static Pal) -> El {
         .key("sidebar-search")
         .w_full()
         .h(notion_ui::style::SIDEBAR_ROW_H)
-        .pl(2.0)
-        .pr(6.0)
-        .gap(2.0)
+        .pl(8.0)
+        .pr(8.0)
+        .gap(8.0)
         .center_y()
         .radius(6.0)
         .hover_group()
@@ -186,11 +190,12 @@ fn quick_find_row(pal: &'static Pal) -> El {
         .on_press_tx(|s: &mut AppState, tx| {
             crate::menu_quick_find(s, tx);
         })
-        .child(row().size(22.0, 24.0).center().child(icons::ic(&icons::SEARCH, 15.0, pal.text_muted)))
+        .child(row().size(16.0, 16.0).center().child(icons::ic(&icons::SEARCH, 16.0, pal.text_faint).group_color(pal.text)))
         .child(
             text("Search")
                 .font(T::CHROME)
-                .color(pal.text_muted)
+                .color(pal.text_faint)
+                .group_color(pal.text)
                 .grow(1.0),
         )
         .child(
@@ -205,14 +210,15 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
         .key(format!("section-{:?}", kind.label()))
         .w_full()
         .h(SECTION_H)
-        // The label starts on the traffic lights' left edge (gutter 6 + pad 6 + 6 = 18).
-        .pl(6.0)
+        // The label aligns with the row icons' start edge.
+        .pl(8.0)
         .pr(4.0)
         .center_y()
         .child(
             text(kind.label())
-                .font(T::CHROME_SMALL)
-                .color(pal.text_faint)
+                .font(T::CHROME_MEDIUM)
+                .color(pal.text_muted)
+                .group_color(pal.text)
                 .truncate()
                 .grow(1.0),
         );
@@ -230,7 +236,7 @@ fn section_header(pal: &'static Pal, kind: SectionKind) -> El {
                 },
             )
             .key("sidebar-private-new")
-            .size(22.0, 22.0)
+            .size(20.0, 20.0)
             .group_opacity(0.0, 1.0)
             .opacity_motion(HOVER_FADE),
         );
@@ -248,6 +254,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
     let is_team = item.is_team;
     let expandable = item.is_team || item.has_children || !item.children_known;
     let expanded = s.sidebar.is_expanded(&item.page_id);
+    let icon_color = if selected { pal.text } else { pal.text_faint };
     let icon = match &item.icon {
         Some(icon) => crate::icon_view::record(
             s,
@@ -255,7 +262,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
             if is_team { "team" } else { "block" },
             &item.page_id,
             pal,
-            18.0,
+            16.0,
         ),
         None => icons::ic(
             if item.is_team {
@@ -263,8 +270,8 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
             } else {
                 &icons::FILE_TEXT
             },
-            15.0,
-            pal.text_muted,
+            16.0,
+            icon_color,
         ),
     };
     let chevron = expandable.then(|| {
@@ -292,7 +299,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
                 widgets::icon_button(
                     pal,
                     "New subpage",
-                    icons::ic(&icons::PLUS, 13.0, pal.text_muted),
+                    icons::ic(&icons::PLUS, 14.0, pal.text_muted),
                     move |s: &mut AppState, tx| {
                         if let Some(new_id) = s.create_subpage(&plus_id, tx) {
                             s.open_location(Location::Page(new_id), false, tx);
@@ -300,7 +307,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
                         }
                     },
                 )
-                .size(20.0, 22.0),
+                .size(20.0, 20.0),
             )
             .child(
                 widgets::icon_button(
@@ -316,7 +323,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
                         tx.instant();
                     },
                 )
-                .size(20.0, 22.0),
+                .size(20.0, 20.0),
             )
     });
     widgets::sidebar_row_with_title_surface(
@@ -367,7 +374,7 @@ fn sidebar_row_el(s: &AppState, item: &SidebarRow, selected: bool, kind: Section
 }
 
 fn sidebar_footer(s: &AppState, pal: &'static Pal) -> El {
-    let mut footer = col().w_full().px(SIDEBAR_PAD).pb(8.0).gap(4.0);
+    let mut footer = col().w_full().pl(SIDEBAR_PAD_L).pr(SIDEBAR_PAD).pb(8.0).gap(4.0);
     if s.wq.is_read_only() {
         footer = footer.child(
             col()

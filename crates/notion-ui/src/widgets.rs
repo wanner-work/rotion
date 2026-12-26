@@ -211,8 +211,8 @@ pub fn disclosure<S: 'static>(
 ) -> El {
     let label = if expanded { "Collapse" } else { "Expand" };
     let arrow = if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-    icon_button(p, label, icons::ic(arrow, 13.0, p.text_muted), toggle)
-        .size(18.0, 22.0)
+    icon_button(p, label, icons::ic(arrow, 14.0, p.text_faint), toggle)
+        .size(16.0, 16.0)
         .group_opacity(if expanded { 1.0 } else { 0.0 }, 1.0)
         .opacity_motion(HOVER_FADE)
         .expanded(expanded)
@@ -237,10 +237,9 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
     row()
         .h(crate::style::SIDEBAR_ROW_H)
         .w_full()
-        .pl(2.0 + item.depth as f32 * 14.0)
+        .pl(8.0 + item.depth as f32 * 14.0)
         .pr(4.0)
         .center_y()
-        .gap(2.0)
         .radius(6.0)
         .hover_group()
         .fill(if item.selected {
@@ -254,11 +253,11 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
         // page icon while the row is hovered (only when the row has children). Section
         // labels are inset to this icon column (see app sidebar `section_header`).
         .child({
-            let slot = row().size(22.0, 24.0).center();
+            let slot = row().size(16.0, 16.0).center().mr(8.0);
             match item.chevron {
                 Some(chevron) => slot
-                    .child(row().size(22.0, 24.0).center().group_opacity(1.0, 0.0).child(item.icon))
-                    .child(row().absolute(0.0, 0.0).size(22.0, 24.0).center().group_opacity(0.0, 1.0).child(chevron)),
+                    .child(row().size(16.0, 16.0).center().group_opacity(1.0, 0.0).child(item.icon))
+                    .child(row().absolute(0.0, 0.0).size(16.0, 16.0).center().group_opacity(0.0, 1.0).child(chevron)),
                 None => slot.child(item.icon),
             }
         })
@@ -268,7 +267,6 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
                 .min_w(0.0)
                 .h_full()
                 .center_y()
-                .gap(7.0)
                 .role("button")
                 .label(item.title)
                 .focusable(true)
@@ -282,12 +280,12 @@ pub fn sidebar_row_with_title_surface<S: 'static>(
                     } else {
                         text(item.title)
                             .font(T::CHROME)
-                            .color(if item.selected { p.text } else { p.text_muted })
+                            .color(if item.selected { p.text } else { p.text_faint })
                             .truncate().shrink().min_w(0.0)
                     },
                 ),
         ))
-        .children(item.actions.map(|actions| actions.group_opacity(0.0, 1.0)))
+        .children(item.actions.map(|actions| actions.ml(2.0).group_opacity(0.0, 1.0)))
 }
 
 /// Menu data uses stable ids so reordered search results keep the correct pointer target.
