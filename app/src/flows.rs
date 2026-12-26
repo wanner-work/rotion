@@ -216,7 +216,7 @@ impl AppState {
             return true;
         }
         self.merge_records(&response);
-        let remote = crate::quick_find::parse_remote(&response);
+        let remote = crate::quick_find::parse_remote(self, &response);
         let local = crate::quick_find::local_hits(self, &query);
         self.quick_find.mix_hits(local, remote);
         true
@@ -558,7 +558,7 @@ impl AppState {
                     }
                     return merged > 0;
                 }
-                let remote = crate::quick_find::parse_remote(&value);
+                let remote = crate::quick_find::parse_remote(self, &value);
                 let local = crate::quick_find::local_hits(self, &query);
                 self.quick_find.mix_hits(local, remote);
                 true

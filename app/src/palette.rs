@@ -159,7 +159,7 @@ fn find_row(s: &AppState, hit: &FindHit, index: usize, selected: bool, pal: &'st
                 .font(T::CHROME_SMALL)
                 .color(pal.text_faint)
                 .truncate()
-                .max_w(190.0)
+                .max_w(240.0)
                 .w_fit()
         }))
 }

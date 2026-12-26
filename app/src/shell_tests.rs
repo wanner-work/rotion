@@ -920,3 +920,16 @@ fn quick_find_path_skips_layout_blocks_and_follows_database_rows() {
     let path = row.breadcrumb.expect("database row path");
     assert!(path.starts_with("Tasks"), "{path}");
 }
+
+#[test]
+fn quick_find_remote_hits_show_the_cached_path() {
+    let mut s = AppState::new();
+    scene::install_world(&mut s);
+    let response = serde_json::json!({ "results": [{ "id": "row-1", "highlight": {} }], "recordMap": {} });
+    let hits = crate::quick_find::parse_remote(&s, &response);
+    let path = hits[0].breadcrumb.as_deref().expect("remote hit path");
+    assert!(path.starts_with("Tasks"), "{path}");
+
+    let response = serde_json::json!({ "results": [{ "id": "unknown", "highlight": { "pathText": "Elsewhere" } }], "recordMap": {} });
+    assert_eq!(crate::quick_find::parse_remote(&s, &response)[0].breadcrumb.as_deref(), Some("Elsewhere"));
+}

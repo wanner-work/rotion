@@ -169,8 +169,10 @@ fn recent_hits(s: &AppState) -> Vec<FindHit> {
 }
 
 /// Parses the quick-find search response. Titles come from the response's
-/// own recordMap, so pages that are not cached yet still show.
-pub fn parse_remote(response: &Value) -> Vec<FindHit> {
+/// own recordMap, so pages that are not cached yet still show. The path
+/// comes from the cached ancestors (the response's records are merged
+/// first), falling back to Notion's own `pathText`.
+pub fn parse_remote(s: &AppState, response: &Value) -> Vec<FindHit> {
     response["results"]
         .as_array()
         .into_iter()
@@ -179,7 +181,13 @@ pub fn parse_remote(response: &Value) -> Vec<FindHit> {
             let page_id = result["id"].as_str()?.to_owned();
             let record = &response["recordMap"]["block"][&page_id]["value"]["value"];
             let title = title_of(record);
-            let breadcrumb = result["highlight"]["pathText"].as_str().map(str::to_owned);
+            let breadcrumb = breadcrumb_of(s, &page_id).or_else(|| {
+                result["highlight"]["pathText"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned)
+            });
             Some(FindHit {
                 page_id,
                 title: if title.is_empty() { "New page".to_owned() } else { title },
