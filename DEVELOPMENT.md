@@ -350,6 +350,12 @@ Secrets: `NOTION_UPDATE_SIGNING_KEY`, `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
 `NOTARY_KEY_P8`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` (local copies in
 `~/.config/notion-rune/`).
 
+The workflow runs on a self-hosted runner on Jonas's Mac (labels `self-hosted, macOS, ARM64,
+rotion-release`; installed in `~/actions-runner` as a launchd service, `./svc.sh status|start|stop`),
+because GitHub's hosted macOS arm64 runners were often unavailable. The Mac has to be awake and
+logged in for a release to build. The release notes list the commits since the last published
+release, so they include tags whose release failed.
+
 Started outside the Applications folders (from the disk image, Downloads), the app offers to
 move itself there (`app/src/move_prompt.rs`, `notion_update::move_app`): it copies itself to
 `/Applications` (asking for an administrator password if needed), trashes the original or

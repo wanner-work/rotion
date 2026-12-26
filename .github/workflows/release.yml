@@ -25,7 +25,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-15
+    # Jonas's Mac (~/actions-runner, launchd service): GitHub's hosted macOS arm64 runners
+    # often were not available.
+    runs-on: [self-hosted, macOS, ARM64, rotion-release]
     timeout-minutes: 90
     env:
       TAG: ${{ github.ref_name }}
@@ -102,15 +104,21 @@ jobs:
           ls -l dist
 
       - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          # Since the last published release, so the notes include tags whose release failed.
+          prev="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          if [ -z "$prev" ] || [ "$prev" = "$TAG" ] || ! git rev-parse -q --verify "refs/tags/$prev" >/dev/null; then
+            prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          fi
           {
             echo "## Rotion $VERSION"
             echo
             if [ -n "$prev" ]; then
-              git log --no-merges --format='- %s' "$prev..$TAG" | grep -v '^- Release v' || true
+              git log --no-merges --format='- %s' "$prev..$TAG" | grep -v -E '^- (Release v|chore\(release\))' || true
             else
-              git log --no-merges --format='- %s' -n 30 "$TAG" | grep -v '^- Release v' || true
+              git log --no-merges --format='- %s' -n 30 "$TAG" | grep -v -E '^- (Release v|chore\(release\))' || true
             fi
             echo
             echo "**Install:** download \`$(basename "$DMG")\`, open it and drag Rotion into Applications. Installed apps update themselves."
