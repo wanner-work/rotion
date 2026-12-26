@@ -64,7 +64,8 @@ notion_api::auth::login::open_login_window(Box::new(|result| {
 
 Opens a native window with a WKWebView on `https://app.notion.com/login`
 (persistent default `WKWebsiteDataStore`, Safari-like user agent so Google/SSO
-work as well as possible). An `NSTimer` polls `WKHTTPCookieStore::getAllCookies`
+work as well as possible; a `WKUIDelegate` opens `window.open` sign-in popups,
+e.g. Microsoft or Apple, in their own window). An `NSTimer` polls `WKHTTPCookieStore::getAllCookies`
 every 500 ms; once `token_v2` and `notion_user_id` exist for a notion.com
 domain the window closes and the callback gets the `Session` with the cookie
 expiry date. Closing the window first yields `LoginError::Canceled`.

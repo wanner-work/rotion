@@ -31,8 +31,8 @@ application shell around the sibling crates:
 
 The first frame renders immediately (splash); the keychain/session load starts
 after it, on a worker. Without a stored session you get the onboarding screen:
-**Log in with Notion** opens the native WKWebView login window (Google/SSO work
-when the site allows them); if your login method is blocked, paste `token_v2` and
+**Log in with Notion** opens the native WKWebView login window (Google, Microsoft,
+Apple and SSO work when the site allows them; popups open in their own window); if your login method is blocked, paste `token_v2` and
 `notion_user_id` cookie values from a signed-in browser instead.
 
 ## Headless verification

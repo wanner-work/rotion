@@ -6,6 +6,11 @@
 //! date) to the completion callback. The WKWebsiteDataStore is the DEFAULT,
 //! persistent one so Google/SSO logins work as well as possible.
 //!
+//! Providers that sign in through a popup (Microsoft, Apple, some SSO) call
+//! window.open: a WKUIDelegate opens those in their own window with the
+//! configuration WebKit hands over (so window.opener and postMessage work) and
+//! closes it when the page calls window.close().
+//!
 //! open_login_window() must be called on the main thread -- the app runs
 //! inside Rune/winit's NSApplication, so that is where the UI lives. The
 //! callback fires on the main thread too; marshal the Session to a worker
@@ -34,7 +39,8 @@ use objc2_foundation::{
     NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
-    WKHTTPCookieStore, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKHTTPCookieStore, WKNavigationAction, WKUIDelegate, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use crate::error::LoginError;
@@ -47,6 +53,8 @@ const SAFARI_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
 /// Cookie polling interval (seconds).
 const POLL_INTERVAL: f64 = 0.5;
+/// Popup size when the page does not ask for one.
+const POPUP_SIZE: (f64, f64) = (500.0, 640.0);
 
 /// Completion callback handed to open_login_window.
 /// It may run on a worker thread (the cookies are verified against the API first).
@@ -60,6 +68,8 @@ struct LoginState {
     webview: Option<Retained<WKWebView>>,
     data_store: Option<Retained<WKWebsiteDataStore>>,
     timer: Option<Retained<NSTimer>>,
+    /// Sign-in popups (window.open) and their web views, newest last.
+    popups: Vec<(Retained<NSWindow>, Retained<WKWebView>)>,
 }
 
 type Shared = Arc<Mutex<LoginState>>;
@@ -69,6 +79,116 @@ type Shared = Arc<Mutex<LoginState>>;
 // one-shot thing).
 thread_local! {
     static DELEGATES: RefCell<Vec<Retained<LoginWindowDelegate>>> = const { RefCell::new(Vec::new()) };
+    // WKWebView.UIDelegate is weak too.
+    static UI_DELEGATES: RefCell<Vec<Retained<LoginUIDelegate>>> = const { RefCell::new(Vec::new()) };
+}
+
+define_class!(
+    // SAFETY:
+    // - The superclass NSObject does not have any subclassing requirements.
+    // - LoginUIDelegate does not implement Drop.
+    // - The method signatures match WKUIDelegate.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = LoginDelegateIvars]
+    struct LoginUIDelegate;
+
+    unsafe impl NSObjectProtocol for LoginUIDelegate {}
+
+    unsafe impl WKUIDelegate for LoginUIDelegate {
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn create_web_view(
+            &self,
+            _web_view: &WKWebView,
+            configuration: &WKWebViewConfiguration,
+            _navigation_action: &WKNavigationAction,
+            window_features: &WKWindowFeatures,
+        ) -> Option<Retained<WKWebView>> {
+            unsafe { open_popup(self, configuration, window_features) }
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn web_view_did_close(&self, web_view: &WKWebView) {
+            close_popup(&self.ivars().shared, web_view);
+        }
+    }
+);
+
+/// window.open from a login page: a new window whose web view uses the configuration
+/// WebKit passes in (required, and what keeps window.opener connected).
+unsafe fn open_popup(
+    delegate: &LoginUIDelegate,
+    configuration: &WKWebViewConfiguration,
+    features: &WKWindowFeatures,
+) -> Option<Retained<WKWebView>> {
+    let mtm = delegate.mtm();
+    let shared = &delegate.ivars().shared;
+    let (parent_frame, done) = {
+        let state = shared.lock().unwrap();
+        (state.window.as_ref().map(|w| w.frame()), state.done)
+    };
+    if done {
+        return None;
+    }
+    let width = features.width().map_or(POPUP_SIZE.0, |n| n.doubleValue()).max(320.0);
+    let height = features.height().map_or(POPUP_SIZE.1, |n| n.doubleValue()).max(320.0);
+    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+
+    let webview = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
+    webview.setCustomUserAgent(Some(&NSString::from_str(SAFARI_USER_AGENT)));
+    // Popups may open popups of their own.
+    webview.setUIDelegate(Some(ProtocolObject::from_ref(delegate)));
+
+    let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+        NSWindow::alloc(mtm),
+        frame,
+        NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // Owned through the Retained handle, as the main login window.
+    window.setReleasedWhenClosed(false);
+    window.setTitle(&NSString::from_str("Log in to Notion"));
+    let content_view: &NSView = webview.as_ref();
+    window.setContentView(Some(content_view));
+    match parent_frame {
+        // Cascade it over the login window.
+        Some(parent) => window.setFrameTopLeftPoint(NSPoint::new(
+            parent.origin.x + 32.0,
+            parent.origin.y + parent.size.height - 32.0,
+        )),
+        None => window.center(),
+    }
+    window.makeKeyAndOrderFront(None);
+
+    shared.lock().unwrap().popups.push((window, webview.clone()));
+    Some(webview)
+}
+
+/// window.close() in a popup: close its window. The web view and window stay retained
+/// (until the login ends): this runs inside the web view's own callback.
+fn close_popup(shared: &Shared, web_view: &WKWebView) {
+    let window = {
+        let state = shared.lock().unwrap();
+        state
+            .popups
+            .iter()
+            .find(|(_, view)| std::ptr::eq::<WKWebView>(&**view, web_view))
+            .map(|(window, _)| window.clone())
+    };
+    if let Some(window) = window {
+        window.close();
+    }
+}
+
+/// Closes every popup window (when the login ends either way). Call without the lock held.
+fn close_popups(popups: &[(Retained<NSWindow>, Retained<WKWebView>)]) {
+    for (window, _) in popups {
+        window.close();
+    }
 }
 
 struct LoginDelegateIvars {
@@ -119,6 +239,8 @@ unsafe fn open_login_window_inner(mtm: MainThreadMarker, on_done: LoginDone) -> 
     let data_store = WKWebsiteDataStore::defaultDataStore(mtm);
     let config = WKWebViewConfiguration::new(mtm);
     config.setWebsiteDataStore(&data_store);
+    // Sign-in buttons open their popup from script; WebKit blocks that by default.
+    config.preferences().setJavaScriptCanOpenWindowsAutomatically(true);
 
     let webview = WKWebView::initWithFrame_configuration(
         WKWebView::alloc(mtm),
@@ -153,7 +275,16 @@ unsafe fn open_login_window_inner(mtm: MainThreadMarker, on_done: LoginDone) -> 
         webview: Some(webview.clone()),
         data_store: Some(data_store),
         timer: None,
+        popups: Vec::new(),
     }));
+
+    // UI delegate: sign-in popups (window.open / window.close).
+    let ui_delegate: Retained<LoginUIDelegate> = {
+        let this = LoginUIDelegate::alloc(mtm).set_ivars(LoginDelegateIvars { shared: shared.clone() });
+        unsafe { msg_send![super(this), init] }
+    };
+    UI_DELEGATES.with(|d| d.borrow_mut().push(ui_delegate.clone()));
+    webview.setUIDelegate(Some(ProtocolObject::from_ref(&*ui_delegate)));
 
     // Delegate for the "window closed before login" case.
     let delegate: Retained<LoginWindowDelegate> = {
@@ -284,8 +415,10 @@ fn handle_cookies(shared: &Shared, cookies: &NSArray<NSHTTPCookie>) {
     // delegate): this runs inside their own cookie-store completion, and releasing them
     // here would free objects WebKit is still calling into.
     let window = state.window.clone();
+    let popups = state.popups.clone();
     let on_done = state.on_done.take();
     drop(state);
+    close_popups(&popups);
     if let Some(window) = window {
         // Triggers windowWillClose, which sees done=true and stays quiet.
         window.close();
@@ -342,8 +475,10 @@ fn window_was_closed(shared: &Shared) {
     state.window = None;
     state.webview = None;
     state.data_store = None;
+    let popups = std::mem::take(&mut state.popups);
     let on_done = state.on_done.take();
     drop(state);
+    close_popups(&popups);
     if let Some(on_done) = on_done {
         on_done(Err(LoginError::Canceled));
     }
