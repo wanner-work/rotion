@@ -134,6 +134,9 @@ impl AppState {
         self.db_views.clear();
         self.wq.step(crate::sync::WqEvent::Logout);
         self.sync.disconnect();
+        // Sign the login web view out too, or the next login would reuse its session.
+        #[cfg(target_os = "macos")]
+        notion_api::auth::login::clear_login_data();
         // Wipe keychain + store off the UI thread.
         if let Some(store) = self.store.take() {
             self.logout_job = std::thread::Builder::new()

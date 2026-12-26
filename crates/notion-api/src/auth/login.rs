@@ -35,7 +35,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSArray, NSHTTPCookie, MainThreadMarker, NSObject, NSObjectProtocol, NSNotification,
+    NSArray, NSDate, NSHTTPCookie, MainThreadMarker, NSObject, NSObjectProtocol, NSNotification,
     NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
@@ -301,6 +301,20 @@ unsafe fn open_login_window_inner(mtm: MainThreadMarker, on_done: LoginDone) -> 
         let _ = webview.loadRequest(&request);
     }
     shared
+}
+
+/// Signs the login web view out (logout): removes every cookie and all other website data
+/// from its persistent store, so the next login window starts at the sign-in page instead of
+/// picking up the old Notion (or Google/Microsoft) session. The store only serves the login
+/// window. Asynchronous; a no-op off the main thread.
+pub fn clear_login_data() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    unsafe {
+        let store = WKWebsiteDataStore::defaultDataStore(mtm);
+        let types = WKWebsiteDataStore::allWebsiteDataTypes(mtm);
+        let done = RcBlock::new(|| log::info!("login web view data cleared"));
+        store.removeDataOfTypes_modifiedSince_completionHandler(&types, &NSDate::distantPast(), &done);
+    }
 }
 
 unsafe fn start_polling(mtm: MainThreadMarker, shared: Shared) {
