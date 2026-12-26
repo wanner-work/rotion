@@ -56,6 +56,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          # On the self-hosted Mac ~/.cargo/bin is the real rustup install: with cache-bin the
+          # post step deletes every file that was there before the job, rustup itself included.
+          cache-bin: false
 
       - name: Updater tests
         run: cargo test -p notion-update
